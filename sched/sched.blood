@@ -1,4 +1,592 @@
 namespace coag.sched
 
-/// Row owner: see ROADMAP.md (lane `sched`). Public contract: ARCHITECTURE.md §6.
+/// Row owner: see ROADMAP.md (lane `sched`). Public contract: ARCHITECTURE.md §6.3.
 pub const coag.sched.MODULE: str = "sched"
+
+/// Scheduling policy for `coag.sched.run`. `.Dpor` is reserved for row R3b; until then it runs the
+/// same PCT schedule as `.Pct`.
+@derive(Copy, Eq)
+pub enum Mode { Pct, Dpor }
+
+/// One schedule configuration: the fiber count, the per-run schedule step budget, the PCT depth
+/// (number of priority-permutation change points), and the policy.
+@derive(Copy)
+pub struct Plan {
+    pub threads: u32 = 2u32,
+    pub steps: u32 = 24u32,
+    pub depth: u32 = 3u32,
+    pub mode: Mode = .Pct,
+}
+
+/// `coag.sched` failures: a malformed or oversized replay token, or a strict replay that drifted.
+@derive(Copy)
+pub enum Error { Malformed, Overflow, Drift }
+
+/// The opaque handle `Sched.fork` returns: the child fiber's stable id.
+@derive(Copy)
+pub struct Task<R> { priv id: u64 }
+
+/// The stable fiber id of a forked task (`0` when the fork was shadowed).
+pub fn Task.id<R>(t: Task<R>) -> u64 { t.id }
+
+/// One recorded operation boundary in the witness history: the client fiber, invoke and return
+/// logical times (`return_t` is `.None` for an operation still in flight), key, caller tag, and
+/// the answer the operation returned.
+@derive(Copy)
+pub struct HistCall {
+    pub client: u16,
+    pub invoke_t: u64,
+    pub return_t: Option<u64>,
+    pub key: u64,
+    pub tag: u64,
+    pub answer: u64,
+}
+
+/// What one `run` produced beside its result: the single `bt1_` witness token, the frame count,
+/// the schedule steps taken, and the tape's draws and frame spans (for `ShrinkCursor.for_frames`).
+pub struct Report {
+    pub token: str,
+    pub frames: u64,
+    pub steps: u64,
+    pub draws: Vec<u64>,
+    pub spans: Vec<std.tape.Span>,
+    pub drifted: bool,
+}
+
+/// A strict replay's answer: the replayed result and whether the tape was read exactly.
+@derive(Copy)
+pub struct Replayed<R> { pub result: R, pub exact: bool }
+
+/// The shared handle every primitive and `Sched.fork` takes. Copy: it is a view of the run's
+/// single-threaded scheduler core, so replayed fibers share it without ownership.
+@derive(Copy)
+pub struct Sched { priv core: view std.sync.Mutex<Core> }
+
+// ---- internal scheduler core ----
+
+priv const MODE_REPLAY: u64 = 0u64
+priv const MODE_LIVE: u64 = 1u64
+priv const MODE_SHADOW: u64 = 2u64
+
+priv struct ThreadState {
+    priv log: Vec<u64>,
+    priv prio: u64,
+    priv done: bool,
+    priv calls: u64,
+    priv shadow: bool,
+    priv advanced: bool,
+    priv ran: bool,
+}
+
+priv struct Core {
+    priv tape: std.Tape,
+    priv plan: Plan,
+    priv threads: Vec<ThreadState>,
+    priv perm: Vec<u64>,
+    priv changes_left: u64,
+    priv next_change: u64,
+    priv step: u64,
+    priv planned: u64,
+    priv frames: u64,
+    priv focus: u64,
+    priv cur_tid: u64,
+    priv pending_idx: u64,
+    priv pending_tid: u64,
+    priv clock: u64,
+    priv calls: Vec<HistCall>,
+}
+
+priv fn draw_perm(mut t: std.Tape, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..n { out.push(i) }
+    for i in 1..n {
+        let j: u64 = t.pick(i + 1u64)
+        let tmp: u64 = out[i]
+        out[i] = out[j]
+        out[j] = tmp
+    }
+    out
+}
+
+priv fn draw_next_change(mut t: std.Tape, step: u64, planned: u64) -> u64 {
+    let after: u64 = step + 1u64
+    if after >= planned { return std.u64.MAX }
+    after + t.uint_span(0u64, planned - after - 1u64)
+}
+
+priv fn Core.init(mut c: Core) {
+    let max_steps: u64 = if c.plan.steps == 0u32 { 1u64 } else { c.plan.steps.to_u64() }
+    let planned: u64 = c.tape.pick(max_steps) + 1u64
+    c.planned = planned
+    let n: u64 = if c.plan.threads == 0u32 { 1u64 } else { c.plan.threads.to_u64() }
+    let perm: Vec<u64> = draw_perm(mut c.tape, n)
+    c.perm = perm.clone()
+    let root_prio: u64 = if perm.len() > 0u64 { perm[0] } else { 0u64 }
+    c.threads.push(ThreadState { log: [], prio: root_prio, done: false, calls: 0u64, shadow: false, advanced: false, ran: false })
+    c.changes_left = c.plan.depth.to_u64()
+    c.next_change = if c.changes_left > 0u64 { draw_next_change(mut c.tape, 0u64, planned) } else { std.u64.MAX }
+    c.step = 0u64
+    c.frames = 0u64
+    c.cur_tid = 1u64
+    c.pending_idx = 0u64
+    c.pending_tid = 1u64
+    c.clock = 0u64
+}
+
+priv fn Core.redraw(mut c: Core) {
+    let n: u64 = c.threads.len()
+    let perm: Vec<u64> = draw_perm(mut c.tape, n)
+    c.perm = perm.clone()
+    for i in 0..n {
+        c.threads[i].prio = perm[i]
+    }
+    if c.changes_left > 0u64 { c.changes_left -= 1u64 }
+    c.next_change = if c.changes_left > 0u64 { draw_next_change(mut c.tape, c.step, c.planned) } else { std.u64.MAX }
+}
+
+priv fn Core.pick_next(mut c: Core) -> u64 {
+    if c.step >= c.planned { return 0u64 }
+    // One schedule decision draw per step, marked as a frame of its own so `for_frames` can
+    // delete a whole step without touching the target's data draws.
+    let frame_at: u64 = c.tape.at
+    let skip: u64 = c.tape.uint_span(0u64, c.plan.depth.to_u64())
+    c.tape.mark(0u64, frame_at)
+    c.frames += 1u64
+    if c.changes_left > 0u64 && c.step >= c.next_change { c.redraw() }
+    c.step += 1u64
+    let n: u64 = 0u64
+    for i in 0..c.threads.len() { if !c.threads[i].done { n += 1u64 } }
+    if n == 0u64 { return 0u64 }
+    // Runnable fibers ordered by PCT priority (lowest rank first, tie by id); the step's draw
+    // selects a depth-bounded skip into that order, 0 being the highest-priority runnable.
+    let order: Vec<u64> = []
+    for _ in 0..n {
+        let bi: u64 = 0u64
+        let bp: u64 = std.u64.MAX
+        for i in 0..c.threads.len() {
+            if c.threads[i].done { continue }
+            let pr: u64 = c.threads[i].prio
+            let taken: bool = false
+            for o in order { if o == i { taken = true } }
+            if taken { continue }
+            if pr < bp { bp = pr; bi = i }
+        }
+        order.push(bi)
+    }
+    let idx: u64 = std.num.min<u64>(skip, n - 1u64)
+    order[idx] + 1u64
+}
+
+priv fn Core.begin_pass(mut c: Core, focus: u64) {
+    c.focus = focus
+    for t in mut c.threads {
+        t.calls = 0u64
+        t.shadow = false
+        t.advanced = false
+        t.ran = false
+    }
+    c.cur_tid = 1u64
+}
+
+priv fn Core.finish_pass(mut c: Core) {
+    for i in 0..c.threads.len() {
+        if !c.threads[i].done && c.threads[i].ran && !c.threads[i].shadow && !c.threads[i].advanced && c.threads[i].calls == c.threads[i].log.len() {
+            c.threads[i].done = true
+        }
+    }
+}
+
+priv fn Core.begin_op(mut c: Core) -> u64 {
+    let tid: u64 = c.cur_tid
+    let ti: u64 = tid - 1u64
+    if ti >= c.threads.len() {
+        c.pending_tid = 1u64
+        c.pending_idx = 0u64
+        return MODE_SHADOW
+    }
+    let j: u64 = c.threads[ti].calls
+    c.threads[ti].calls = j + 1u64
+    c.pending_tid = tid
+    c.pending_idx = j
+    let len: u64 = c.threads[ti].log.len()
+    if j < len {
+        MODE_REPLAY
+    } else if tid == c.focus && !c.threads[ti].advanced {
+        c.threads[ti].advanced = true
+        MODE_LIVE
+    } else {
+        c.threads[ti].shadow = true
+        MODE_SHADOW
+    }
+}
+
+priv fn Core.op_value(c: Core) -> u64 {
+    let ti: u64 = c.pending_tid - 1u64
+    if ti < c.threads.len() && c.pending_idx < c.threads[ti].log.len() {
+        c.threads[ti].log[c.pending_idx]
+    } else {
+        0u64
+    }
+}
+
+priv fn Core.op_commit(mut c: Core, v: u64) {
+    let ti: u64 = c.pending_tid - 1u64
+    if ti < c.threads.len() {
+        c.threads[ti].log.push(v)
+    }
+}
+
+priv fn Core.op_block(mut c: Core) {
+    let ti: u64 = c.pending_tid - 1u64
+    if ti < c.threads.len() {
+        c.threads[ti].shadow = true
+    }
+}
+
+priv fn Core.new_fork(mut c: Core) -> u64 {
+    let id: u64 = c.threads.len() + 1u64
+    let idx: u64 = id - 1u64
+    let n: u64 = c.perm.len()
+    let prio: u64 = if idx < n { c.perm[idx] } else if n > 0u64 { c.tape.pick(n) } else { 0u64 }
+    c.threads.push(ThreadState { log: [], prio: prio, done: false, calls: 0u64, shadow: false, advanced: false, ran: false })
+    id
+}
+
+priv fn Sched.op_begin(s: Sched) -> u64 {
+    std.sync.Mutex.with(s.core, { mut c: Core => c.begin_op() })
+}
+priv fn Sched.op_index(s: Sched) -> u64 {
+    std.sync.Mutex.with(s.core, { mut c: Core => c.pending_idx })
+}
+priv fn Sched.op_tid(s: Sched) -> u64 {
+    std.sync.Mutex.with(s.core, { mut c: Core => c.pending_tid })
+}
+priv fn Sched.op_replay(s: Sched) -> u64 {
+    std.sync.Mutex.with(s.core, { mut c: Core => c.op_value() })
+}
+priv fn Sched.op_commit(s: Sched, v: u64) {
+    std.sync.Mutex.with(s.core, { mut c: Core => c.op_commit(v) })
+}
+priv fn Sched.op_block(s: Sched) {
+    std.sync.Mutex.with(s.core, { mut c: Core => c.op_block() })
+}
+
+/// A yield point: one additional cooperative scheduling slot for the calling fiber. Primitives
+/// already schedule at every operation; call this to yield explicitly.
+pub fn Sched.yield_point(s: Sched) {
+    let mode: u64 = s.op_begin()
+    if mode == MODE_LIVE { s.op_commit(0u64) }
+}
+
+/// One data choice in `0..n`, consumed from the same tape as the schedule picks and recorded in
+/// the witness. Returns `0` in shadow passes (`n == 0` also returns `0`).
+pub fn Sched.draw(s: Sched, n: u64) -> u64 {
+    if n == 0u64 { return 0u64 }
+    let mode: u64 = s.op_begin()
+    if mode == MODE_REPLAY { return s.op_replay() }
+    if mode == MODE_LIVE {
+        let v: u64 = std.sync.Mutex.with(s.core, { mut c: Core => c.tape.pick(n) })
+        s.op_commit(v)
+        return v
+    }
+    0u64
+}
+
+/// Opens a witness-history call for this fiber at the current logical time and returns its id.
+pub fn Sched.begin(s: Sched, key: u64, tag: u64) -> u64 {
+    let mode: u64 = s.op_begin()
+    if mode == MODE_REPLAY { return s.op_replay() }
+    if mode == MODE_LIVE {
+        let id: u64 = std.sync.Mutex.with(s.core, { mut c: Core =>
+            let tid: u64 = c.pending_tid
+            let id: u64 = c.calls.len()
+            let inv: u64 = c.clock
+            c.clock = c.clock + 1u64
+            c.calls.push(HistCall { client: tid.to_u16(), invoke_t: inv, return_t: Option.None, key: key, tag: tag, answer: 0u64 })
+            id
+        })
+        s.op_commit(id)
+        return id
+    }
+    0u64
+}
+
+/// Closes the witness-history call `call` with the answer it returned.
+pub fn Sched.end(s: Sched, call: u64, answer: u64) {
+    let mode: u64 = s.op_begin()
+    if mode == MODE_LIVE {
+        std.sync.Mutex.with(s.core, { mut c: Core =>
+            if call < c.calls.len() {
+                let h = c.calls[call]
+                h.return_t = Option.Some(c.clock)
+                h.answer = answer
+                c.calls[call] = h
+                c.clock = c.clock + 1u64
+            }
+            ()
+        })
+        s.op_commit(0u64)
+    }
+}
+
+/// The witness history so far, as `verify.Call` values for `Spec.linearizable`: `f` maps each
+/// recorded operation to the model action `A`.
+pub fn Sched.history<A>(s: Sched, f: |HistCall| -> A) -> Vec<verify.Call<A>> {
+    let calls: Vec<HistCall> = std.sync.Mutex.with(s.core, { mut c: Core => c.calls.clone() })
+    let out: Vec<verify.Call<A>> = []
+    for h in calls {
+        let op: A = f(h)
+        match h.return_t {
+            Option.Some(rt) => out.push(verify.Call.completed<A>(h.client, h.invoke_t, rt, h.key, op)),
+            Option.None => out.push(verify.Call.indeterminate<A>(h.client, h.invoke_t, h.key, op)),
+        }
+    }
+    out
+}
+
+/// The raw recorded operation boundaries.
+pub fn Sched.calls(s: Sched) -> Vec<HistCall> {
+    std.sync.Mutex.with(s.core, { mut c: Core => c.calls.clone() })
+}
+
+/// Forks a child fiber running `f`; returns its stable id in a `Task`. The child body runs in the
+/// same deterministic re-run loop as its parent, and its id is stable across replays.
+pub fn Sched.fork<R>(s: Sched, f: || -> R) -> Task<R> {
+    let mode: u64 = s.op_begin()
+    let child: u64 = 0u64
+    if mode == MODE_REPLAY {
+        child = s.op_replay()
+    } else if mode == MODE_LIVE {
+        child = std.sync.Mutex.with(s.core, { mut c: Core => c.new_fork() })
+        s.op_commit(child)
+    }
+    if child != 0u64 {
+        let saved: u64 = std.sync.Mutex.with(s.core, { mut c: Core =>
+            let prev: u64 = c.cur_tid
+            c.cur_tid = child
+            let ti: u64 = child - 1u64
+            if ti < c.threads.len() {
+                c.threads[ti].ran = true
+            }
+            prev
+        })
+        let _ = f()
+        std.sync.Mutex.with(s.core, { mut c: Core => c.cur_tid = saved })
+    }
+    Task<R> { id: child }
+}
+
+// ---- owned primitives ----
+
+@derive(Copy)
+priv struct CellRead<T> { priv tid: u64, priv at: u64, priv val: T }
+
+/// An owned register cell. Every `get` and `set` is a scheduling operation and a yield point.
+pub struct Cell<T> {
+    priv value: T,
+    priv reads: Vec<CellRead<T>>,
+}
+
+/// A cell holding `value`.
+pub fn Cell.new<T>(move value: T) -> Cell<T> { Cell<T> { value: value, reads: [] } }
+
+/// Reads the cell's current value (logs the observed value so replays see the same answer).
+pub fn Cell.get<T: std.Clone>(mut c: Cell<T>, s: Sched) -> T {
+    let mode: u64 = s.op_begin()
+    if mode == MODE_REPLAY {
+        let at: u64 = s.op_index()
+        let tid: u64 = s.op_tid()
+        for r in c.reads {
+            if r.tid == tid && r.at == at { return r.val.clone() }
+        }
+        return c.value.clone()
+    }
+    if mode == MODE_LIVE {
+        let at: u64 = s.op_index()
+        let tid: u64 = s.op_tid()
+        let v: T = c.value.clone()
+        c.reads.push(CellRead<T> { tid: tid, at: at, val: v.clone() })
+        s.op_commit(0u64)
+        return v
+    }
+    c.value.clone()
+}
+
+/// Writes `v` into the cell.
+pub fn Cell.set<T>(mut c: Cell<T>, s: Sched, move v: T) {
+    let mode: u64 = s.op_begin()
+    if mode == MODE_LIVE {
+        c.value = v
+        s.op_commit(0u64)
+    }
+}
+
+@derive(Copy)
+priv struct ChanRead<T> { priv tid: u64, priv at: u64, priv val: T }
+
+/// An owned FIFO channel. `send`/`recv` are scheduling operations; `cap == 0` is unbounded.
+pub struct Chan<T> {
+    priv items: Vec<T>,
+    priv head: u64,
+    priv cap: u64,
+    priv recvs: Vec<ChanRead<T>>,
+}
+
+/// An empty channel with capacity `cap` (`0` = unbounded).
+pub fn Chan.new<T>(cap: u64) -> Chan<T> { Chan<T> { items: [], head: 0u64, cap: cap, recvs: [] } }
+
+/// Sends `v`; returns `false` when the channel is full (the caller must retry, a blocked op).
+pub fn Chan.send<T>(mut c: Chan<T>, s: Sched, move v: T) -> bool {
+    let mode: u64 = s.op_begin()
+    if mode == MODE_REPLAY { return s.op_replay() != 0u64 }
+    if mode == MODE_LIVE {
+        let len: u64 = c.items.len() - c.head
+        if c.cap != 0u64 && len >= c.cap {
+            s.op_block()
+            return false
+        }
+        c.items.push(v)
+        s.op_commit(1u64)
+        return true
+    }
+    true
+}
+
+/// Receives the oldest value; `.None` when empty (the caller retries, a blocked op).
+pub fn Chan.recv<T: std.Clone + std.Default>(mut c: Chan<T>, s: Sched) -> Option<T> {
+    let mode: u64 = s.op_begin()
+    if mode == MODE_REPLAY {
+        let at: u64 = s.op_index()
+        let tid: u64 = s.op_tid()
+        for r in c.recvs {
+            if r.tid == tid && r.at == at { return Option.Some(r.val.clone()) }
+        }
+        return Option.None
+    }
+    if mode == MODE_LIVE {
+        if c.head >= c.items.len() {
+            s.op_block()
+            return Option.None
+        }
+        let v: T = c.items[c.head].clone()
+        c.head += 1u64
+        let at: u64 = s.op_index()
+        let tid: u64 = s.op_tid()
+        c.recvs.push(ChanRead<T> { tid: tid, at: at, val: v.clone() })
+        s.op_commit(1u64)
+        return Option.Some(v)
+    }
+    Option.Some(std.Default.default())
+}
+
+/// An owned non-reentrant lock.
+pub struct Lock {
+    priv state: std.sync.Atomic<u64>,
+}
+
+/// An unlocked lock.
+pub fn Lock.new() -> Lock { Lock { state: std.sync.Atomic.new<u64>(0u64) } }
+
+/// Tries to take the lock; `false` means it is held by another fiber and the caller must retry.
+pub fn Lock.lock(l: Lock, s: Sched) -> bool {
+    let mode: u64 = s.op_begin()
+    if mode == MODE_REPLAY { return s.op_replay() != 0u64 }
+    if mode == MODE_LIVE {
+        let tid: u64 = s.op_tid()
+        let st: u64 = l.state.load(std.sync.Ordering.Acquire)
+        let owner: u64 = st >> 1u64
+        if (st & 1u64) != 0u64 && owner != tid {
+            s.op_block()
+            return false
+        }
+        l.state.store((tid << 1u64) | 1u64, std.sync.Ordering.Release)
+        s.op_commit(1u64)
+        return true
+    }
+    true
+}
+
+/// Releases the lock.
+pub fn Lock.unlock(l: Lock, s: Sched) {
+    let mode: u64 = s.op_begin()
+    if mode == MODE_LIVE {
+        l.state.store(0u64, std.sync.Ordering.Release)
+        s.op_commit(0u64)
+    }
+}
+
+// ---- run / replay ----
+
+priv fn run_inner<R>(t: std.Tape, plan: Plan, body: |Sched| -> R) -> (R, Report, Option<str>) {
+    let core = Core {
+        tape: t.clone(), plan: plan, threads: [], perm: [], changes_left: 0u64, next_change: std.u64.MAX,
+        step: 0u64, planned: 0u64, frames: 0u64, focus: 1u64, cur_tid: 1u64,
+        pending_idx: 0u64, pending_tid: 1u64, clock: 0u64, calls: [],
+    }
+    let mtx = std.sync.Mutex.new<Core>(core)
+    std.sync.Mutex.with(mtx, { mut c: Core => c.init() })
+    let sched = Sched { core: mtx }
+    let f0: u64 = std.sync.Mutex.with(mtx, { mut c: Core => c.pick_next() })
+    std.sync.Mutex.with(mtx, { mut c: Core => c.begin_pass(f0) })
+    std.sync.Mutex.with(mtx, { mut c: Core => c.threads[0].ran = true })
+    let result: R = body(sched)
+    std.sync.Mutex.with(mtx, { mut c: Core => c.finish_pass() })
+    let more: bool = std.sync.Mutex.with(mtx, { mut c: Core => c.step < c.planned })
+    while more {
+        let f: u64 = std.sync.Mutex.with(mtx, { mut c: Core => c.pick_next() })
+        more = std.sync.Mutex.with(mtx, { mut c: Core => c.step < c.planned })
+        if f == 0u64 {
+            std.sync.Mutex.with(mtx, { mut c: Core => c.begin_pass(1u64) })
+            std.sync.Mutex.with(mtx, { mut c: Core => c.threads[0].ran = true })
+            result = body(sched)
+            std.sync.Mutex.with(mtx, { mut c: Core => c.finish_pass() })
+            continue
+        }
+        std.sync.Mutex.with(mtx, { mut c: Core => c.begin_pass(f) })
+        std.sync.Mutex.with(mtx, { mut c: Core => c.threads[0].ran = true })
+        result = body(sched)
+        std.sync.Mutex.with(mtx, { mut c: Core => c.finish_pass() })
+    }
+    let out: Core = std.sync.Mutex.into_inner(move mtx)
+    let draws: Vec<u64> = out.tape.used_draws()
+    let token: str = std.tape.replay_token("coag.sched", 0u64, draws)
+    let spans: Vec<std.tape.Span> = out.tape.spans.clone()
+    let drift: Option<str> = std.tape.check_exact(out.tape)
+    let drifted: bool = drift is Option.Some { .. }
+    let report = Report { token: token, frames: out.frames, steps: out.step, draws: draws, spans: spans, drifted: drifted }
+    (result, report, drift)
+}
+
+/// Runs `body` under a deterministic PCT scheduler on the tape `t`; the schedule picks and the
+/// data picks share this one tape, and `body`'s root fiber result is returned.
+pub fn coag.sched.run<R>(mut t: std.Tape, plan: Plan, body: |Sched| -> R) -> R {
+    let (result, _, _) = run_inner<R>(t, plan, body)
+    result
+}
+
+/// Like `run`, and also returns the witness report: the single `bt1_` token, frame/step counts,
+/// and the draws and frame spans for `ShrinkCursor.for_frames`.
+pub fn coag.sched.run_report<R>(mut t: std.Tape, plan: Plan, body: |Sched| -> R) -> (R, Report) {
+    let (result, report, _) = run_inner<R>(t, plan, body)
+    (result, report)
+}
+
+/// Strict replay of a witness token: decodes the single `bt1_` token, runs the body on
+/// `std.Tape.replaying_strict` with the recorded draws, and fails `Error.Drift` when the replay
+/// does not read exactly the recorded draws.
+pub fn coag.sched.replay<R>(plan: Plan, token: str, body: |Sched| -> R) -> Replayed<R> fails { Error } {
+    let decoded: std.tape.Replay = try {
+        std.tape.decode_token(token)?
+    } catch {
+        std.Malformed { .. } => fail Error.Malformed,
+        std.Overflow {} => fail Error.Overflow,
+    }
+    let draws: Vec<u64> = decoded.draws.clone()
+    let t: std.Tape = std.Tape.replaying_strict(draws)
+    let (result, _, drift) = run_inner<R>(t, plan, body)
+    match drift {
+        Option.Some(_) => fail Error.Drift,
+        Option.None => (),
+    }
+    Replayed<R> { result: result, exact: true }
+}
