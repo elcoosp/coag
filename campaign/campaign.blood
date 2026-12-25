@@ -1,0 +1,4 @@
+namespace coag.campaign
+
+/// Row owner: see ROADMAP.md (lane `campaign`). Public contract: ARCHITECTURE.md §6.
+pub const coag.campaign.MODULE: str = "campaign"

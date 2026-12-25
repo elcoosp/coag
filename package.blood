@@ -1,0 +1,8 @@
+/// `coag`: the campaign engine that drives Blood's property-testing and fuzzing stack as persistent,
+/// parallel, coverage-guided, schedule-exploring campaigns.
+Package {
+    name: "coag"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+}

@@ -1,0 +1,4 @@
+namespace coag.sched
+
+/// Row owner: see ROADMAP.md (lane `sched`). Public contract: ARCHITECTURE.md §6.
+pub const coag.sched.MODULE: str = "sched"

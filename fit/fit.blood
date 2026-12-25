@@ -1,0 +1,4 @@
+namespace coag.fit
+
+/// Row owner: see ROADMAP.md (lane `fit`). Public contract: ARCHITECTURE.md §6.
+pub const coag.fit.MODULE: str = "fit"

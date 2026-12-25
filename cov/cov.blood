@@ -1,0 +1,4 @@
+namespace coag.cov
+
+/// Row owner: see ROADMAP.md (lane `cov`). Public contract: ARCHITECTURE.md §6.
+pub const coag.cov.MODULE: str = "cov"

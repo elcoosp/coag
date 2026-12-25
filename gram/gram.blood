@@ -1,0 +1,4 @@
+namespace coag.gram
+
+/// Row owner: see ROADMAP.md (lane `gram`). Public contract: ARCHITECTURE.md §6.
+pub const coag.gram.MODULE: str = "gram"

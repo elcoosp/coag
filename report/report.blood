@@ -1,0 +1,4 @@
+namespace coag.report
+
+/// Row owner: see ROADMAP.md (lane `report`). Public contract: ARCHITECTURE.md §6.
+pub const coag.report.MODULE: str = "report"

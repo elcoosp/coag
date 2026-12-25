@@ -1,0 +1,12 @@
+namespace coag.corpus
+
+/// A 32-byte content id: BLAKE3 of a COG1 record body.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct Id { priv limbs: [u32; 8] }
+
+/// The package failure set: every library failure is one of these variants.
+pub enum Error {
+    Corrupt { at: u64, why: str },
+    NotFound,
+    Closed,
+}
