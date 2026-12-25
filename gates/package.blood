@@ -1,0 +1,10 @@
+Package {
+    name: "coag.gates"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "coag.sched" }
+        Dep { name: "verify", source: .Blood }
+    ]
+}
