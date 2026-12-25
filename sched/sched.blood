@@ -930,8 +930,9 @@ priv fn pct_explore<R>(
 
 /// The DPOR half of `explore`: sleep-set depth-first walk over schedule prefixes. A prefix fixes
 /// the choices explored so far; the rest of the execution follows the lowest runnable fiber. At a
-/// choice point every runnable fiber is tried unless a sleep set holds it; taking fiber `t` puts
-/// into the child's sleep set every co-enabled fiber whose next transition conflicts with `t`'s.
+/// choice point every runnable fiber is tried unless a sleep set holds it; a sleeping fiber stays
+/// asleep in the child only when its next transition is independent of the one `t` just took, and
+/// after that child is explored `t` sleeps for the remaining siblings.
 priv fn dpor_node<R>(
     plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R| -> bool,
     prefix: Vec<u64>, sleep: Vec<u64>, mut st: DporState,
