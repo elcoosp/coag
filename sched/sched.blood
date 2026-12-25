@@ -3,8 +3,9 @@ namespace coag.sched
 /// Row owner: see ROADMAP.md (lane `sched`). Public contract: ARCHITECTURE.md §6.3.
 pub const coag.sched.MODULE: str = "sched"
 
-/// Scheduling policy for `coag.sched.run`. `.Dpor` is reserved for row R3b; until then it runs the
-/// same PCT schedule as `.Pct`.
+/// Scheduling policy for `coag.sched.explore`. `.Pct` sweeps seeds (one complete interleaving per
+/// seed); `.Dpor` walks the sleep-set DFS of distinct equivalence classes, using the access sets
+/// the owned primitives record. `run` executes a single tape-driven PCT schedule under either mode.
 @derive(Copy, Eq)
 pub enum Mode { Pct, Dpor }
 
@@ -43,7 +44,8 @@ pub struct HistCall {
 }
 
 /// What one `run` produced beside its result: the single `bt1_` witness token, the frame count,
-/// the schedule steps taken, and the tape's draws and frame spans (for `ShrinkCursor.for_frames`).
+/// the schedule steps taken, the tape's draws and frame spans (for `ShrinkCursor.for_frames`),
+/// and whether the run reached quiescence (every fiber finished) within the step budget.
 pub struct Report {
     pub token: str,
     pub frames: u64,
@@ -51,6 +53,20 @@ pub struct Report {
     pub draws: Vec<u64>,
     pub spans: Vec<std.tape.Span>,
     pub drifted: bool,
+    pub complete: bool,
+}
+
+/// What one `coag.sched.explore` visited: the complete interleavings handed to `visit`, the ones
+/// cut by the per-execution step budget, the choices a sleep set pruned, the reversal candidates
+/// (races) the recorded trace's happens-before clocks exposed, and the runs and steps spent.
+@derive(Copy)
+pub struct Dpor {
+    pub complete: u64,
+    pub truncated: u64,
+    pub pruned: u64,
+    pub races: u64,
+    pub runs: u64,
+    pub steps: u64,
 }
 
 /// A strict replay's answer: the replayed result and whether the tape was read exactly.
@@ -78,6 +94,23 @@ priv struct ThreadState {
     priv ran: bool,
 }
 
+/// One recorded choice point: the runnable fiber ids at that step (ascending) and the fiber the
+/// schedule picked.
+priv struct Choice {
+    priv enabled: Vec<u64>,
+    priv chosen: u64,
+}
+
+/// One recorded access of a live operation on an owned primitive: the object, whether it wrote,
+/// the fiber that made it, and the schedule step it belongs to.
+@derive(Copy)
+priv struct Acc {
+    priv obj: u64,
+    priv write: bool,
+    priv tid: u64,
+    priv step: u64,
+}
+
 priv struct Core {
     priv tape: std.Tape,
     priv plan: Plan,
@@ -94,6 +127,15 @@ priv struct Core {
     priv pending_tid: u64,
     priv clock: u64,
     priv calls: Vec<HistCall>,
+    priv dpor: bool,
+    priv trace: bool,
+    priv forced: Vec<u64>,
+    priv forced_i: u64,
+    priv choices: Vec<Choice>,
+    priv accs: Vec<Acc>,
+    priv obj_next: u64,
+    priv quiescent: bool,
+    priv epoch: u64,
 }
 
 priv fn draw_perm(mut t: std.Tape, n: u64) -> Vec<u64> {
@@ -133,6 +175,39 @@ priv fn Core.init(mut c: Core) {
     c.clock = 0u64
 }
 
+priv fn Core.init_dpor(mut c: Core) {
+    let max_steps: u64 = if c.plan.steps == 0u32 { 1u64 } else { c.plan.steps.to_u64() }
+    c.planned = max_steps
+    c.threads.push(ThreadState { log: [], prio: 0u64, done: false, calls: 0u64, shadow: false, advanced: false, ran: false })
+    c.step = 0u64
+    c.frames = 0u64
+    c.cur_tid = 1u64
+    c.pending_idx = 0u64
+    c.pending_tid = 1u64
+    c.clock = 0u64
+}
+
+/// The DPOR pick: the explicit schedule prefix decides while it lasts, then the lowest runnable
+/// fiber. No tape draw, so data draws are a function of the prefix alone.
+priv fn Core.pick_dpor(mut c: Core) -> u64 {
+    if c.step >= c.planned { return 0u64 }
+    let enabled: Vec<u64> = []
+    for i in 0..c.threads.len() { if !c.threads[i].done { enabled.push(i + 1u64) } }
+    if enabled.len() == 0u64 {
+        c.quiescent = true
+        c.step += 1u64
+        return 0u64
+    }
+    let chosen: u64 = enabled[0]
+    if c.forced_i < c.forced.len() {
+        chosen = c.forced[c.forced_i]
+        c.forced_i += 1u64
+    }
+    c.step += 1u64
+    c.choices.push(Choice { enabled: enabled, chosen: chosen })
+    chosen
+}
+
 priv fn Core.redraw(mut c: Core) {
     let n: u64 = c.threads.len()
     let perm: Vec<u64> = draw_perm(mut c.tape, n)
@@ -156,7 +231,10 @@ priv fn Core.pick_next(mut c: Core) -> u64 {
     c.step += 1u64
     let n: u64 = 0u64
     for i in 0..c.threads.len() { if !c.threads[i].done { n += 1u64 } }
-    if n == 0u64 { return 0u64 }
+    if n == 0u64 {
+        c.quiescent = true
+        return 0u64
+    }
     // Runnable fibers ordered by PCT priority (lowest rank first, tie by id); the step's draw
     // selects a depth-bounded skip into that order, 0 being the highest-priority runnable.
     let order: Vec<u64> = []
@@ -174,7 +252,13 @@ priv fn Core.pick_next(mut c: Core) -> u64 {
         order.push(bi)
     }
     let idx: u64 = std.num.min<u64>(skip, n - 1u64)
-    order[idx] + 1u64
+    let chosen: u64 = order[idx] + 1u64
+    if c.trace {
+        let enabled: Vec<u64> = []
+        for i in 0..c.threads.len() { if !c.threads[i].done { enabled.push(i + 1u64) } }
+        c.choices.push(Choice { enabled: enabled, chosen: chosen })
+    }
+    chosen
 }
 
 priv fn Core.begin_pass(mut c: Core, focus: u64) {
@@ -269,6 +353,34 @@ priv fn Sched.op_commit(s: Sched, v: u64) {
 }
 priv fn Sched.op_block(s: Sched) {
     std.sync.Mutex.with(s.core, { mut c: Core => c.op_block() })
+}
+
+/// The PCT pick when tracing, the DPOR pick when forced.
+priv fn Core.pick(mut c: Core) -> u64 {
+    if c.dpor { c.pick_dpor() } else { c.pick_next() }
+}
+
+/// The object id an owned primitive takes on its first live access under a DPOR run (`0` when
+/// the scheduler is not recording a trace). Ids restart per run, so the k-th first access of one
+/// run names the same object it named in any other run sharing that prefix.
+priv fn Sched.new_obj(s: Sched) -> u64 {
+    std.sync.Mutex.with(s.core, { mut c: Core =>
+        if c.dpor { c.obj_next += 1u64; c.obj_next } else { 0u64 }
+    })
+}
+
+/// The execution epoch of this scheduler run: `explore` gives every execution a fresh one, so the
+/// owned primitives reset themselves to their initial state at the first live access of each.
+priv fn Sched.epoch(s: Sched) -> u64 {
+    std.sync.Mutex.with(s.core, { mut c: Core => c.epoch })
+}
+
+/// Records that the live operation of this step touched `oid`, reading or writing it.
+priv fn Sched.op_access(s: Sched, oid: u64, write: bool) {
+    std.sync.Mutex.with(s.core, { mut c: Core =>
+        if c.dpor { c.accs.push(Acc { obj: oid, write: write, tid: c.pending_tid, step: c.step }) }
+        ()
+    })
 }
 
 /// A yield point: one additional cooperative scheduling slot for the calling fiber. Primitives
@@ -384,11 +496,25 @@ priv struct CellRead<T> { priv tid: u64, priv at: u64, priv val: T }
 /// An owned register cell. Every `get` and `set` is a scheduling operation and a yield point.
 pub struct Cell<T> {
     priv value: T,
+    priv initial: T,
     priv reads: Vec<CellRead<T>>,
+    priv oid: u64,
+    priv epoch: u64,
 }
 
-/// A cell holding `value`.
-pub fn Cell.new<T>(move value: T) -> Cell<T> { Cell<T> { value: value, reads: [] } }
+/// A cell holding `value`. Under `explore` every execution starts again from `value`.
+pub fn Cell.new<T: std.Clone>(move value: T) -> Cell<T> {
+    Cell<T> { value: value.clone(), initial: value, reads: [], oid: 0u64, epoch: 0u64 }
+}
+
+priv fn Cell.renew<T: std.Clone>(mut c: Cell<T>, s: Sched) {
+    let e: u64 = s.epoch()
+    if c.epoch != e {
+        c.value = c.initial.clone()
+        c.reads = []
+        c.epoch = e
+    }
+}
 
 /// Reads the cell's current value (logs the observed value so replays see the same answer).
 pub fn Cell.get<T: std.Clone>(mut c: Cell<T>, s: Sched) -> T {
@@ -402,6 +528,9 @@ pub fn Cell.get<T: std.Clone>(mut c: Cell<T>, s: Sched) -> T {
         return c.value.clone()
     }
     if mode == MODE_LIVE {
+        c.renew(s)
+        if c.oid == 0u64 { c.oid = s.new_obj() }
+        s.op_access(c.oid, false)
         let at: u64 = s.op_index()
         let tid: u64 = s.op_tid()
         let v: T = c.value.clone()
@@ -413,9 +542,12 @@ pub fn Cell.get<T: std.Clone>(mut c: Cell<T>, s: Sched) -> T {
 }
 
 /// Writes `v` into the cell.
-pub fn Cell.set<T>(mut c: Cell<T>, s: Sched, move v: T) {
+pub fn Cell.set<T: std.Clone>(mut c: Cell<T>, s: Sched, move v: T) {
     let mode: u64 = s.op_begin()
     if mode == MODE_LIVE {
+        c.renew(s)
+        if c.oid == 0u64 { c.oid = s.new_obj() }
+        s.op_access(c.oid, true)
         c.value = v
         s.op_commit(0u64)
     }
@@ -430,16 +562,33 @@ pub struct Chan<T> {
     priv head: u64,
     priv cap: u64,
     priv recvs: Vec<ChanRead<T>>,
+    priv oid: u64,
+    priv epoch: u64,
 }
 
 /// An empty channel with capacity `cap` (`0` = unbounded).
-pub fn Chan.new<T>(cap: u64) -> Chan<T> { Chan<T> { items: [], head: 0u64, cap: cap, recvs: [] } }
+pub fn Chan.new<T>(cap: u64) -> Chan<T> {
+    Chan<T> { items: [], head: 0u64, cap: cap, recvs: [], oid: 0u64, epoch: 0u64 }
+}
+
+priv fn Chan.renew<T>(mut c: Chan<T>, s: Sched) {
+    let e: u64 = s.epoch()
+    if c.epoch != e {
+        c.items = []
+        c.head = 0u64
+        c.recvs = []
+        c.epoch = e
+    }
+}
 
 /// Sends `v`; returns `false` when the channel is full (the caller must retry, a blocked op).
 pub fn Chan.send<T>(mut c: Chan<T>, s: Sched, move v: T) -> bool {
     let mode: u64 = s.op_begin()
     if mode == MODE_REPLAY { return s.op_replay() != 0u64 }
     if mode == MODE_LIVE {
+        c.renew(s)
+        if c.oid == 0u64 { c.oid = s.new_obj() }
+        s.op_access(c.oid, true)
         let len: u64 = c.items.len() - c.head
         if c.cap != 0u64 && len >= c.cap {
             s.op_block()
@@ -464,6 +613,9 @@ pub fn Chan.recv<T: std.Clone + std.Default>(mut c: Chan<T>, s: Sched) -> Option
         return Option.None
     }
     if mode == MODE_LIVE {
+        c.renew(s)
+        if c.oid == 0u64 { c.oid = s.new_obj() }
+        s.op_access(c.oid, false)
         if c.head >= c.items.len() {
             s.op_block()
             return Option.None
@@ -482,16 +634,31 @@ pub fn Chan.recv<T: std.Clone + std.Default>(mut c: Chan<T>, s: Sched) -> Option
 /// An owned non-reentrant lock.
 pub struct Lock {
     priv state: std.sync.Atomic<u64>,
+    priv oid: std.sync.Atomic<u64>,
+    priv epoch: std.sync.Atomic<u64>,
 }
 
 /// An unlocked lock.
-pub fn Lock.new() -> Lock { Lock { state: std.sync.Atomic.new<u64>(0u64) } }
+pub fn Lock.new() -> Lock {
+    Lock { state: std.sync.Atomic.new<u64>(0u64), oid: std.sync.Atomic.new<u64>(0u64), epoch: std.sync.Atomic.new<u64>(0u64) }
+}
+
+priv fn Lock.renew(l: Lock, s: Sched) {
+    let e: u64 = s.epoch()
+    if l.epoch.load(std.sync.Ordering.Relaxed) != e {
+        l.state.store(0u64, std.sync.Ordering.Release)
+        l.epoch.store(e, std.sync.Ordering.Relaxed)
+    }
+}
 
 /// Tries to take the lock; `false` means it is held by another fiber and the caller must retry.
 pub fn Lock.lock(l: Lock, s: Sched) -> bool {
     let mode: u64 = s.op_begin()
     if mode == MODE_REPLAY { return s.op_replay() != 0u64 }
     if mode == MODE_LIVE {
+        l.renew(s)
+        if l.oid.load(std.sync.Ordering.Relaxed) == 0u64 { l.oid.store(s.new_obj(), std.sync.Ordering.Relaxed) }
+        s.op_access(l.oid.load(std.sync.Ordering.Relaxed), true)
         let tid: u64 = s.op_tid()
         let st: u64 = l.state.load(std.sync.Ordering.Acquire)
         let owner: u64 = st >> 1u64
@@ -510,6 +677,9 @@ pub fn Lock.lock(l: Lock, s: Sched) -> bool {
 pub fn Lock.unlock(l: Lock, s: Sched) {
     let mode: u64 = s.op_begin()
     if mode == MODE_LIVE {
+        l.renew(s)
+        if l.oid.load(std.sync.Ordering.Relaxed) == 0u64 { l.oid.store(s.new_obj(), std.sync.Ordering.Relaxed) }
+        s.op_access(l.oid.load(std.sync.Ordering.Relaxed), true)
         l.state.store(0u64, std.sync.Ordering.Release)
         s.op_commit(0u64)
     }
@@ -517,43 +687,64 @@ pub fn Lock.unlock(l: Lock, s: Sched) {
 
 // ---- run / replay ----
 
-priv fn run_inner<R>(t: std.Tape, plan: Plan, body: |Sched| -> R) -> (R, Report, Option<str>) {
+priv fn run_core<R>(
+    t: std.Tape, plan: Plan, body: |Sched| -> R, dpor: bool, trace: bool, forced: Vec<u64>, epoch: u64,
+) -> (R, Core) {
     let core = Core {
         tape: t.clone(), plan: plan, threads: [], perm: [], changes_left: 0u64, next_change: std.u64.MAX,
         step: 0u64, planned: 0u64, frames: 0u64, focus: 1u64, cur_tid: 1u64,
         pending_idx: 0u64, pending_tid: 1u64, clock: 0u64, calls: [],
+        dpor: dpor, trace: trace, forced: forced.clone(), forced_i: 0u64, choices: [], accs: [], obj_next: 0u64,
+        quiescent: false, epoch: epoch,
     }
     let mtx = std.sync.Mutex.new<Core>(core)
-    std.sync.Mutex.with(mtx, { mut c: Core => c.init() })
+    if dpor { std.sync.Mutex.with(mtx, { mut c: Core => c.init_dpor() }) }
+    else { std.sync.Mutex.with(mtx, { mut c: Core => c.init() }) }
     let sched = Sched { core: mtx }
-    let f0: u64 = std.sync.Mutex.with(mtx, { mut c: Core => c.pick_next() })
+    let f0: u64 = std.sync.Mutex.with(mtx, { mut c: Core => c.pick() })
     std.sync.Mutex.with(mtx, { mut c: Core => c.begin_pass(f0) })
     std.sync.Mutex.with(mtx, { mut c: Core => c.threads[0].ran = true })
     let result: R = body(sched)
     std.sync.Mutex.with(mtx, { mut c: Core => c.finish_pass() })
-    let more: bool = std.sync.Mutex.with(mtx, { mut c: Core => c.step < c.planned })
-    while more {
-        let f: u64 = std.sync.Mutex.with(mtx, { mut c: Core => c.pick_next() })
-        more = std.sync.Mutex.with(mtx, { mut c: Core => c.step < c.planned })
-        if f == 0u64 {
-            std.sync.Mutex.with(mtx, { mut c: Core => c.begin_pass(1u64) })
+    if dpor {
+        loop {
+            let f: u64 = std.sync.Mutex.with(mtx, { mut c: Core => c.pick_dpor() })
+            if f == 0u64 { break }
+            std.sync.Mutex.with(mtx, { mut c: Core => c.begin_pass(f) })
             std.sync.Mutex.with(mtx, { mut c: Core => c.threads[0].ran = true })
             result = body(sched)
             std.sync.Mutex.with(mtx, { mut c: Core => c.finish_pass() })
-            continue
         }
-        std.sync.Mutex.with(mtx, { mut c: Core => c.begin_pass(f) })
-        std.sync.Mutex.with(mtx, { mut c: Core => c.threads[0].ran = true })
-        result = body(sched)
-        std.sync.Mutex.with(mtx, { mut c: Core => c.finish_pass() })
+    } else {
+        let more: bool = std.sync.Mutex.with(mtx, { mut c: Core => c.step < c.planned })
+        while more {
+            let f: u64 = std.sync.Mutex.with(mtx, { mut c: Core => c.pick_next() })
+            more = std.sync.Mutex.with(mtx, { mut c: Core => c.step < c.planned })
+            if f == 0u64 {
+                std.sync.Mutex.with(mtx, { mut c: Core => c.begin_pass(1u64) })
+                std.sync.Mutex.with(mtx, { mut c: Core => c.threads[0].ran = true })
+                result = body(sched)
+                std.sync.Mutex.with(mtx, { mut c: Core => c.finish_pass() })
+                continue
+            }
+            std.sync.Mutex.with(mtx, { mut c: Core => c.begin_pass(f) })
+            std.sync.Mutex.with(mtx, { mut c: Core => c.threads[0].ran = true })
+            result = body(sched)
+            std.sync.Mutex.with(mtx, { mut c: Core => c.finish_pass() })
+        }
     }
     let out: Core = std.sync.Mutex.into_inner(move mtx)
+    (result, out)
+}
+
+priv fn run_inner<R>(t: std.Tape, plan: Plan, body: |Sched| -> R) -> (R, Report, Option<str>) {
+    let (result, out) = run_core<R>(t, plan, body, false, false, [], 0u64)
     let draws: Vec<u64> = out.tape.used_draws()
     let token: str = std.tape.replay_token("coag.sched", 0u64, draws)
     let spans: Vec<std.tape.Span> = out.tape.spans.clone()
     let drift: Option<str> = std.tape.check_exact(out.tape)
     let drifted: bool = drift is Option.Some { .. }
-    let report = Report { token: token, frames: out.frames, steps: out.step, draws: draws, spans: spans, drifted: drifted }
+    let report = Report { token: token, frames: out.frames, steps: out.step, draws: draws, spans: spans, drifted: drifted, complete: out.quiescent }
     (result, report, drift)
 }
 
@@ -589,4 +780,247 @@ pub fn coag.sched.replay<R>(plan: Plan, token: str, body: |Sched| -> R) -> Repla
         Option.None => (),
     }
     Replayed<R> { result: result, exact: true }
+}
+
+// ---- DPOR exploration ----
+
+/// One step of a recorded trace: the runnable fibers at its choice point (ascending), the fiber
+/// picked, and the accesses of the transition that step performed.
+priv struct StepInfo {
+    priv enabled: Vec<u64>,
+    priv chosen: u64,
+    priv acc: Vec<Acc>,
+}
+
+/// A recorded execution: its per-step choice points and whether it reached quiescence.
+priv struct Trace {
+    priv steps: Vec<StepInfo>,
+    priv complete: bool,
+}
+
+priv fn Trace.of(c: Core) -> Trace {
+    let steps: Vec<StepInfo> = []
+    let accs: Vec<Acc> = c.accs.clone()
+    for i in 0..c.choices.len() {
+        let ch = c.choices[i]
+        let at: u64 = i + 1u64
+        let acc: Vec<Acc> = []
+        for a in accs { if a.step == at { acc.push(a) } }
+        steps.push(StepInfo { enabled: ch.enabled.clone(), chosen: ch.chosen, acc: acc })
+    }
+    Trace { steps: steps, complete: c.quiescent }
+}
+
+/// Two transitions conflict when their access sets touch the same object and one of them writes.
+priv fn conflict(a: Vec<Acc>, b: Vec<Acc>) -> bool {
+    for x in a { for y in b { if x.obj == y.obj && (x.write || y.write) { return true } } }
+    false
+}
+
+priv fn clock_zero(n: u64) -> Vec<u64> {
+    let v: Vec<u64> = []
+    for _ in 0..n { v.push(0u64) }
+    v
+}
+
+/// The trace's width: one vector-clock slot per fiber id up to the largest seen.
+priv fn Trace.width(t: Trace) -> u64 {
+    let m: u64 = 0u64
+    for s in t.steps { if s.chosen + 1u64 > m { m = s.chosen + 1u64 } }
+    m
+}
+
+/// Vector-clock happens-before of the recorded trace: `clocks[i][t]` counts how many transitions
+/// of fiber `t` happen before (or are) step `i` — program order plus every conflicting access.
+priv fn Trace.clocks(t: Trace) -> Vec<Vec<u64>> {
+    let n: u64 = t.width()
+    let cur: Vec<Vec<u64>> = []
+    for _ in 0..n { cur.push(clock_zero(n)) }
+    let out: Vec<Vec<u64>> = []
+    for i in 0..t.steps.len() {
+        let tid: u64 = t.steps[i].chosen
+        let vc: Vec<u64> = cur[tid].clone()
+        vc[tid] = vc[tid] + 1u64
+        let acc_i: Vec<Acc> = t.steps[i].acc.clone()
+        for j in 0..i {
+            if t.steps[j].chosen != tid && conflict(t.steps[j].acc.clone(), acc_i) {
+                for k in 0..n { if out[j][k] > vc[k] { vc[k] = out[j][k] } }
+            }
+        }
+        out.push(vc.clone())
+        cur[tid] = vc.clone()
+    }
+    out
+}
+
+/// Reversal candidates a trace exposes: a transition and the last transition before it by another
+/// fiber that conflicts with it, with no transition of its own fiber in between — the pair the
+/// happens-before clocks leave unordered.
+priv fn Trace.races(t: Trace) -> u64 {
+    let clks: Vec<Vec<u64>> = t.clocks()
+    let cnt: u64 = 0u64
+    for j in 1..t.steps.len() {
+        let tid_j: u64 = t.steps[j].chosen
+        let acc_j: Vec<Acc> = t.steps[j].acc.clone()
+        let k: u64 = j
+        let found: bool = false
+        let idx: u64 = 0u64
+        while k > 0u64 {
+            k -= 1u64
+            if t.steps[k].chosen == tid_j { break }
+            if conflict(t.steps[k].acc.clone(), acc_j) {
+                found = true
+                idx = k
+                break
+            }
+        }
+        if found {
+            let hb: bool = clks[j][t.steps[idx].chosen] >= clks[idx][t.steps[idx].chosen]
+            if hb { cnt += 1u64 }
+        }
+    }
+    cnt
+}
+
+@derive(Copy)
+priv struct DporState {
+    priv complete: u64,
+    priv truncated: u64,
+    priv pruned: u64,
+    priv races: u64,
+    priv runs: u64,
+    priv steps: u64,
+    priv epoch: u64,
+}
+
+priv fn has_tid(xs: Vec<u64>, v: u64) -> bool {
+    for x in xs { if x == v { return true } }
+    false
+}
+
+/// The PCT half of `explore`: seeds `0, 1, 2, ...`, one tape-driven schedule each, until `visit`
+/// returns `false`.
+priv fn pct_explore<R>(
+    plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R| -> bool, mut st: DporState,
+) -> DporState {
+    let seed: u64 = 0u64
+    loop {
+        st.epoch += 1u64
+        let tape = std.tape.fresh(seed)
+        let (res, out) = run_core<R>(tape, plan, body, false, true, [], st.epoch)
+        let quiescent: bool = out.quiescent
+        let steps: u64 = out.step
+        let tr: Trace = Trace.of(out)
+        let sch: Vec<u64> = []
+        for i in 0..tr.steps.len() { sch.push(tr.steps[i].chosen) }
+        let rc: u64 = tr.races()
+        st.runs += 1u64
+        st.steps += steps
+        if quiescent {
+            st.complete += 1u64
+            st.races += rc
+            if !visit(sch, res) { break }
+        } else {
+            st.truncated += 1u64
+        }
+        seed += 1u64
+    }
+    st
+}
+
+/// The DPOR half of `explore`: sleep-set depth-first walk over schedule prefixes. A prefix fixes
+/// the choices explored so far; the rest of the execution follows the lowest runnable fiber. At a
+/// choice point every runnable fiber is tried unless a sleep set holds it; taking fiber `t` puts
+/// into the child's sleep set every co-enabled fiber whose next transition conflicts with `t`'s.
+priv fn dpor_node<R>(
+    plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R| -> bool,
+    prefix: Vec<u64>, sleep: Vec<u64>, mut st: DporState,
+) -> bool {
+    let d: u64 = prefix.len()
+    st.epoch += 1u64
+    let (res, out) = run_core<R>(std.tape.fresh(0u64), plan, body, true, true, prefix.clone(), st.epoch)
+    let steps: u64 = out.step
+    let tr: Trace = Trace.of(out)
+    st.runs += 1u64
+    st.steps += steps
+    if d >= tr.steps.len() {
+        if tr.complete {
+            st.complete += 1u64
+            st.races += tr.races()
+            return visit(prefix, res)
+        }
+        st.truncated += 1u64
+        return true
+    }
+    let enabled: Vec<u64> = tr.steps[d].enabled.clone()
+    let default_chosen: u64 = tr.steps[d].chosen
+    let accs: Vec<Vec<Acc>> = []
+    let known: Vec<bool> = []
+    for u in enabled {
+        if u == default_chosen {
+            accs.push(tr.steps[d].acc.clone())
+            known.push(true)
+        } else {
+            let p2: Vec<u64> = prefix.clone()
+            p2.push(u)
+            st.epoch += 1u64
+            let (_r, out2) = run_core<R>(std.tape.fresh(0u64), plan, body, true, true, p2, st.epoch)
+            let steps2: u64 = out2.step
+            let tr2: Trace = Trace.of(out2)
+            st.runs += 1u64
+            st.steps += steps2
+            if d < tr2.steps.len() {
+                accs.push(tr2.steps[d].acc.clone())
+                known.push(true)
+            } else {
+                accs.push([])
+                known.push(false)
+            }
+        }
+    }
+    let sl: Vec<u64> = sleep.clone()
+    for i in 0..enabled.len() {
+        let t: u64 = enabled[i]
+        if has_tid(sl, t) {
+            st.pruned += 1u64
+            continue
+        }
+        let acc_t: Vec<Acc> = accs[i].clone()
+        let cs: Vec<u64> = []
+        for j in 0..enabled.len() {
+            let u: u64 = enabled[j]
+            if u == t { continue }
+            if has_tid(sl, u) {
+                let independent: bool = known[i] && known[j] && !conflict(acc_t, accs[j])
+                if independent { cs.push(u) }
+            }
+        }
+        let p2: Vec<u64> = prefix.clone()
+        p2.push(t)
+        let cont: bool = dpor_node<R>(plan, body, visit, p2, cs, mut st)
+        if !cont { return false }
+        sl.push(t)
+    }
+    true
+}
+
+/// Explores `body`'s bounded schedule space under `plan.mode`, calling `visit` once per complete
+/// interleaving with its fiber-choice schedule and its result; `visit` returning `false` stops.
+/// Every execution gets a fresh epoch, so the owned primitives a `body` closure captures start
+/// again from their initial state. Under `.Pct` this sweeps seeds; under `.Dpor` it runs the
+/// sleep-set DFS over the access sets the owned primitives record.
+pub fn coag.sched.explore<R>(
+    plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R| -> bool,
+) -> Dpor {
+    let st: DporState = DporState {
+        complete: 0u64, truncated: 0u64, pruned: 0u64, races: 0u64, runs: 0u64, steps: 0u64, epoch: 0u64,
+    }
+    let out: DporState = match plan.mode {
+        Mode.Pct => pct_explore<R>(plan, body, visit, mut st),
+        Mode.Dpor => {
+            let _ = dpor_node<R>(plan, body, visit, [], [], mut st)
+            st
+        },
+    }
+    Dpor { complete: out.complete, truncated: out.truncated, pruned: out.pruned, races: out.races, runs: out.runs, steps: out.steps }
 }
