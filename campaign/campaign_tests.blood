@@ -1,0 +1,118 @@
+namespace coag.campaign.tests
+
+@derive(Copy)
+priv struct FailOnFive {}
+impl coag.campaign.Target for FailOnFive {
+    fn name() -> str { "fail-on-five" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 7u64)
+        let b: u64 = tape.uint_span(0u64, 7u64)
+        if a == 5u64 && b == 3u64 {
+            let id: verify.FailureId = verify.FailureId.in_suite("campaign.tests", "fail_on_five", verify.FailureKind.Custom("five-three"))
+            return coag.campaign.Coverage.fail(id, "a=5 b=3")
+        }
+        coag.campaign.Coverage.pass()
+    }
+}
+
+@derive(Copy)
+priv struct AlwaysFail {}
+impl coag.campaign.Target for AlwaysFail {
+    fn name() -> str { "always-fail" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let id: verify.FailureId = verify.FailureId.in_suite("campaign.tests", "always_fail", verify.FailureKind.Custom("always"))
+        coag.campaign.Coverage.fail(id, "every iteration fails")
+    }
+}
+
+@derive(Copy)
+priv struct PurePass {}
+impl coag.campaign.Target for PurePass {
+    fn name() -> str { "pure-pass" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        coag.campaign.Coverage.pass()
+    }
+}
+
+test "seed algebra follows the worker then iteration splitmix ladder" {
+    let seed: u64 = 0xC0A9_0001u64
+    assert coag.campaign.worker_seed(seed, 0u64) == std.rand.splitmix_word(seed, 1u64)
+    assert coag.campaign.worker_seed(seed, 7u64) == std.rand.splitmix_word(seed, 8u64)
+    assert coag.campaign.trial_seed(seed, 3u64, 0u64) == std.rand.splitmix_word(std.rand.splitmix_word(seed, 4u64), 1u64)
+    assert coag.campaign.trial_seed(seed, 3u64, 9u64) == std.rand.splitmix_word(std.rand.splitmix_word(seed, 4u64), 10u64)
+    assert coag.campaign.worker_seed(seed, 0u64) != coag.campaign.worker_seed(seed, 1u64)
+    assert coag.campaign.trial_seed(seed, 0u64, 0u64) != coag.campaign.trial_seed(seed, 0u64, 1u64)
+}
+
+test "run records a strictly replayed failure and replay reproduces its FailureId" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let opts: coag.campaign.Options = coag.campaign.Options {
+                        name: "unit",
+                        seed: 11u64,
+                        workers: 2u64,
+                        max_execs: 400u64,
+                        stop_on_failure: true,
+                        corpus: coag.corpus.Options { dir: "/unit-corpus", max_entries: 1024u64 },
+                    }
+                    let r: coag.campaign.Run = coag.campaign.run<FailOnFive>(opts)?
+                    assert r.failures.len() >= 1u64
+                    assert r.stats.recorded == r.failures.len()
+                    assert r.stats.replayed == r.stats.failures
+                    assert r.proof is verify.Proof.Violated { .. }
+                    let w: coag.campaign.Witness = r.failures[0]
+                    assert w.token.starts_with("bt1_")
+                    let rec: coag.campaign.Run = coag.campaign.replay<FailOnFive>(opts, w.token.clone())
+                    match rec.proof {
+                        verify.Proof.Violated { id, .. } => assert id == w.id,
+                        _ => assert false,
+                    }
+                    let store: coag.corpus.Store = match try coag.corpus.Store.open(opts.corpus) {
+                        .Ok(s) => s,
+                        .Err(_) => { assert false; return }
+                    }
+                    assert coag.corpus.Store.len(store) >= 1u64
+                }
+            }
+        }
+    }
+}
+
+test "replay refuses a malformed token with Unknown InvalidSpec" {
+    let opts: coag.campaign.Options = coag.campaign.Options { name: "unit", seed: 1u64 }
+    let r: coag.campaign.Run = coag.campaign.replay<FailOnFive>(opts, "bt9_bad")
+    assert r.proof is verify.Proof.Unknown { reason: verify.UnknownReason.InvalidSpec, .. }
+}
+
+test "driver loop allocates no heap over 10^4 steady-state iterations" {
+    provide { std.sys.Clock.Live } {
+        provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+            let done: u64 = coag.campaign.budget_check<PurePass>(0x5EEDu64, 10_000u64)
+            assert done == 10_000u64
+        }
+    }
+}
+
+test "cancellation stops every worker within one iteration" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let opts: coag.campaign.Options = coag.campaign.Options {
+                        name: "cancel",
+                        seed: 3u64,
+                        workers: 4u64,
+                        max_execs: 1_000_000u64,
+                        stop_on_failure: true,
+                        corpus: coag.corpus.Options { dir: "/cancel-corpus", max_entries: 1024u64 },
+                    }
+                    let r: coag.campaign.Run = coag.campaign.run<AlwaysFail>(opts)?
+                    assert r.stats.cancelled
+                    assert r.stats.execs <= 4u64
+                }
+            }
+        }
+    }
+}
