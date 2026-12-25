@@ -1,0 +1,393 @@
+namespace coag.cov
+
+/// The engine identifiers recorded in the ledger's engine tuple. Two modes are runnable in
+/// this build: strict replay of the recorded draws, and a fresh tape re-seeded from the
+/// witness seed. Native and WASM are named for the ledger but are deferred (see
+/// `wasm_available` and `coag.cov.native_available`).
+pub const ENGINE_VM_DRAWS: str = "vm/draws"
+pub const ENGINE_VM_SEED: str = "vm/seed"
+pub const ENGINE_NATIVE: str = "native"
+pub const ENGINE_WASM: str = "wasm"
+
+/// `schema_version` of a differential ledger line, matching `coag.report.SCHEMA_VERSION`.
+pub const DIFF_SCHEMA_VERSION: u32 = 1u32
+
+/// A failure while reading a differential fixture corpus.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    Malformed { line: u64 },
+}
+
+/// The engine identifier tuple a ledger line records: the ordered engine names that produced
+/// the compared verdicts.
+@derive(std.Json, std.Eq, std.Show)
+pub struct EngineTuple {
+    pub engines: Vec<str>,
+}
+
+/// The engines runnable in this build, in ledger order.
+pub fn EngineTuple.available() -> EngineTuple {
+    EngineTuple { engines: [ENGINE_VM_DRAWS, ENGINE_VM_SEED] }
+}
+
+/// The engines named by the contract but deferred in this build.
+pub fn EngineTuple.deferred() -> EngineTuple {
+    EngineTuple { engines: [ENGINE_NATIVE, ENGINE_WASM] }
+}
+
+pub fn EngineTuple.contains(t: EngineTuple, name: str) -> bool {
+    for e in t.engines {
+        if e == name { return true }
+    }
+    false
+}
+
+/// The tuple as one comma-separated ledger label.
+pub fn EngineTuple.text(t: EngineTuple) -> str {
+    let out: str = ""
+    for i in 0..t.engines.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(t.engines[i])
+    }
+    out
+}
+
+/// How one engine evaluates a recorded case.
+@derive(Copy, Eq, Show)
+pub enum EngineMode {
+    /// `std.Tape.replaying_strict` over the recorded draws.
+    Draws,
+    /// `std.tape.fresh(seed)`, then compare the draws it produced with the record.
+    Seed,
+}
+
+/// The engine mode named by an engine identifier, or `.None` when the engine is deferred.
+pub fn engine_mode(name: str) -> Option<EngineMode> {
+    if name == ENGINE_VM_DRAWS { Option.Some(EngineMode.Draws) }
+    else if name == ENGINE_VM_SEED { Option.Some(EngineMode.Seed) }
+    else { Option.None }
+}
+
+/// Whether the WASM engine is available to this build. It is not: `blood build --target
+/// wasm32-unknown-unknown` links with the host `wasm-ld` (LLD 22) against LLVM 23 bitcode and
+/// fails, and a `blood test` process has no WASM executor. See evidence/G8.md for the probe.
+pub fn wasm_available() -> bool { false }
+
+/// What one target evaluation decided. `verdict` is the byte string compared across engines.
+@derive(Eq, Show)
+pub struct Outcome {
+    pub verdict: str,
+    pub detail: str,
+}
+
+pub fn Outcome.pass() -> Outcome { Outcome { verdict: "pass", detail: "" } }
+pub fn Outcome.reject() -> Outcome { Outcome { verdict: "reject", detail: "" } }
+pub fn Outcome.fail(move detail: str) -> Outcome { Outcome { verdict: "fail", detail: detail } }
+
+/// The verdict bytes an engine produced, compared byte-for-byte across engines.
+pub fn Outcome.bytes(o: Outcome) -> str { o.verdict.clone() }
+
+/// A deterministic property evaluated from a tape. `mode` names the engine so a target can
+/// ignore it (the normal case); a target that branches on it is a planted engine divergence.
+pub trait DiffTarget {
+    fn name() -> str;
+    fn eval(mut tape: std.Tape, mode: EngineMode) -> Outcome;
+}
+
+/// One fixture case: a witness name, the seed and draws that reproduce it, and its expected
+/// verdict bytes.
+@derive(Eq, Show)
+pub struct Case {
+    pub name: str,
+    pub seed: u64,
+    pub draws: Vec<u64>,
+    pub expected: str,
+}
+
+/// A fixture corpus of recorded cases.
+@derive(Eq, Show)
+pub struct Corpus {
+    pub cases: Vec<Case>,
+}
+
+priv fn parse_u64_field(tok: str, line: u64) -> u64 fails { Error } {
+    let parsed: Option<u64> = try {
+        .Some(std.num.parse_u64(tok)?)
+    } catch {
+        std.Malformed { .. } => Option.None,
+        std.Overflow { .. } => Option.None,
+    }
+    match parsed {
+        .Some(v) => v,
+        .None => fail Error.Malformed { line: line },
+    }
+}
+
+priv fn parse_draws(tok: str, line: u64) -> Vec<u64> fails { Error } {
+    let out: Vec<u64> = []
+    if tok == "-" { return out }
+    for part in tok.split(",") {
+        out.push(parse_u64_field(part, line)?)
+    }
+    out
+}
+
+/// Parses the fixture format: `name seed draws expected`, where `draws` is a comma-separated
+/// list of u64 choices (or `-` for none), `#` starts a comment, and blank lines are ignored.
+pub fn parse_corpus(text: str) -> Corpus fails { Error } {
+    let cases: Vec<Case> = []
+    let line_no: u64 = 0u64
+    for raw in text.lines() {
+        line_no += 1u64
+        let line = raw.trim()
+        if line.len() > 0u64 && !line.starts_with("#") {
+            let parts = line.split(" ")
+            if parts.len() != 4u64 { fail Error.Malformed { line: line_no } }
+            let seed: u64 = parse_u64_field(parts[1], line_no)?
+            let draws: Vec<u64> = parse_draws(parts[2], line_no)?
+            cases.push(Case {
+                name: parts[0].clone(),
+                seed: seed,
+                draws: draws,
+                expected: parts[3].clone(),
+            })
+        }
+    }
+    Corpus { cases: cases }
+}
+
+/// One case's replayed verdict bytes under every engine in the tuple, plus whether they agree.
+@derive(std.Eq, std.Show)
+pub struct CaseResult {
+    pub name: str,
+    pub token: str,
+    pub verdicts: Vec<str>,
+    pub agreed: bool,
+    pub expected: str,
+}
+
+/// The differential payload carried by `verify.Proof`.
+@derive(Copy, Eq, Show)
+pub enum DiffVerdict {
+    Agreed,
+    Diverged,
+}
+
+/// The differential run's outcome: the upstream proof lattice plus the per-case verdicts.
+pub struct DiffRun {
+    pub proof: verify.Proof<DiffVerdict>,
+    pub engines: EngineTuple,
+    pub cases: Vec<CaseResult>,
+    pub replayed: u64,
+    pub agreed: u64,
+    pub diverged: u64,
+}
+
+fn join_str(xs: [str], sep: str) -> str {
+    let out: str = ""
+    for i in 0..xs.len() {
+        if i > 0u64 { out.push(sep) }
+        out.push(xs[i])
+    }
+    out
+}
+
+priv fn vec_u64(xs: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in xs { out.push(x) }
+    out
+}
+
+priv fn eval_on_engine<T: DiffTarget>(draws: [u64], seed: u64, mode: EngineMode) -> str {
+    match mode {
+        EngineMode.Draws => {
+            let tape: std.Tape = std.Tape.replaying_strict(vec_u64(draws))
+            let out: Outcome = T.eval(mut tape, EngineMode.Draws)
+            match std.tape.check_exact(tape) {
+                .Some(why) => "drift:${why}",
+                .None => out.verdict.clone(),
+            }
+        },
+        EngineMode.Seed => {
+            let tape: std.Tape = std.tape.fresh(seed)
+            let out: Outcome = T.eval(mut tape, EngineMode.Seed)
+            let got: Vec<u64> = std.Tape.used_draws(tape)
+            if got == vec_u64(draws) { out.verdict.clone() } else { "seed-drift" }
+        },
+    }
+}
+
+/// Replays every case in `corpus` under every engine in `engines` and compares the verdict
+/// bytes. A case whose engines disagree turns the result into `Proof.Violated` with
+/// `FailureKind.DiffDiverge`. A token is built with `std.tape.replay_token` for each case and
+/// decoded with `std.tape.decode_token`, so the replay follows the upstream witness codec.
+pub fn replay_corpus<T: DiffTarget>(corpus: Corpus, engines: EngineTuple) -> DiffRun {
+    let cases_out: Vec<CaseResult> = []
+    let replayed: u64 = 0u64
+    let agreed_n: u64 = 0u64
+    let diverged_n: u64 = 0u64
+    let first_divergence: Option<(str, str, str)> = Option.None
+    let mode_supported: bool = {
+        let ok: bool = true
+        for name in engines.engines.clone() {
+            match engine_mode(name) {
+                .None => ok = false,
+                .Some(_) => (),
+            }
+        }
+        ok
+    }
+    if !mode_supported || engines.engines.len() == 0u64 {
+        return DiffRun {
+            proof: verify.Proof.Unknown {
+                reason: verify.UnknownReason.InvalidSpec,
+                detail: "diff: engine tuple names an engine unavailable in this build",
+            },
+            engines: engines.clone(),
+            cases: [],
+            replayed: 0u64,
+            agreed: 0u64,
+            diverged: 0u64,
+        }
+    }
+    for c in corpus.cases {
+        let token: str = std.tape.replay_token(c.name, c.seed, c.draws)
+        let decoded: Option<std.tape.Replay> = try {
+            .Some(std.tape.decode_token(token)?)
+        } catch {
+            std.Malformed { .. } => Option.None,
+            std.Overflow { .. } => Option.None,
+        }
+        let rp: std.tape.Replay = match decoded {
+            .Some(v) => v,
+            .None => {
+                return DiffRun {
+                    proof: verify.Proof.Unknown {
+                        reason: verify.UnknownReason.InvalidSpec,
+                        detail: "diff: witness token did not decode",
+                    },
+                    engines: engines.clone(),
+                    cases: cases_out,
+                    replayed: replayed,
+                    agreed: agreed_n,
+                    diverged: diverged_n,
+                }
+            },
+        }
+        let verdicts: Vec<str> = []
+        for ei in 0..engines.engines.len() {
+            let name: str = engines.engines[ei]
+            let mode: EngineMode = match engine_mode(name) {
+                .Some(m) => m,
+                .None => EngineMode.Draws,
+            }
+            verdicts.push(eval_on_engine<T>(rp.draws.view_of(), rp.seed, mode))
+        }
+        let case_agreed: bool = true
+        for i in 1..verdicts.len() {
+            if verdicts[i] != verdicts[0u64] { case_agreed = false }
+        }
+        replayed += 1u64
+        if case_agreed {
+            agreed_n += 1u64
+        } else {
+            diverged_n += 1u64
+            if first_divergence is .None {
+                first_divergence = Option.Some((
+                    c.name.clone(),
+                    join_str(verdicts.view_of(), "|"),
+                    token.clone(),
+                ))
+            }
+        }
+        cases_out.push(CaseResult {
+            name: c.name,
+            token: token,
+            verdicts: verdicts,
+            agreed: case_agreed,
+            expected: c.expected,
+        })
+    }
+    let proof: verify.Proof<DiffVerdict> = match first_divergence {
+        .Some((name, joined, tok)) => verify.Proof.Violated {
+            id: verify.FailureId.in_suite(T.name(), "diff", verify.FailureKind.DiffDiverge),
+            detail: "diff: ${name} diverged across ${EngineTuple.text(engines)}: ${joined} (${tok})",
+            witness: verify.Witness<DiffVerdict>.Trace { steps: [DiffVerdict.Diverged] },
+            secondary: [],
+        },
+        .None => if replayed == 0u64 {
+            verify.Proof.Unknown {
+                reason: verify.UnknownReason.NoTrials,
+                detail: "diff: fixture corpus had no cases",
+            }
+        } else {
+            verify.Proof.Sampled { accepted: agreed_n, rejected: 0u64, masked: 0u64 }
+        },
+    }
+    DiffRun {
+        proof: proof,
+        engines: engines.clone(),
+        cases: cases_out,
+        replayed: replayed,
+        agreed: agreed_n,
+        diverged: diverged_n,
+    }
+}
+
+/// One failure row of a differential ledger line, matching `coag.report.Failure`.
+@derive(std.Json, std.Eq, std.Show)
+pub struct LedgerFailure {
+    pub id: str,
+    pub kind: str,
+    pub token: str,
+    pub minimised: bool,
+}
+
+/// A differential ledger line: the fields of `coag.report.Entry` that describe a verdict,
+/// plus the engine identifier tuple `engines`.
+@derive(std.Json, std.Eq, std.Show)
+pub struct LedgerEntry {
+    pub schema_version: u32,
+    pub campaign: str,
+    pub run: str,
+    pub execs: u64,
+    pub engines: Vec<str>,
+    pub verdict: str,
+    pub failures: Vec<LedgerFailure>,
+}
+
+/// Builds the ledger line for a differential run. The engine tuple is copied into `engines`.
+pub fn ledger_entry(result: DiffRun, campaign: str, run: str) -> LedgerEntry {
+    let verdict: str = match result.proof {
+        verify.Proof.Proved { .. } => "Proved",
+        verify.Proof.Bounded { .. } => "Bounded",
+        verify.Proof.Sampled { .. } => "Sampled",
+        verify.Proof.Violated { .. } => "Violated",
+        verify.Proof.Unknown { .. } => "Unknown",
+    }
+    let failures: Vec<LedgerFailure> = []
+    if result.diverged > 0u64 {
+        let token: str = {
+            let t: str = ""
+            for c in result.cases {
+                if !c.agreed { t = c.token.clone() }
+            }
+            t
+        }
+        failures.push(LedgerFailure {
+            id: "diff.diverge",
+            kind: "DiffDiverge",
+            token: token,
+            minimised: false,
+        })
+    }
+    LedgerEntry {
+        schema_version: DIFF_SCHEMA_VERSION,
+        campaign: campaign.clone(),
+        run: run.clone(),
+        execs: result.replayed,
+        engines: result.engines.engines.clone(),
+        verdict: verdict,
+        failures: failures,
+    }
+}

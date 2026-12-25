@@ -1,0 +1,141 @@
+namespace coag.gates
+
+// Gate G8 — engine differential over a fixture corpus: byte-identical verdicts across the
+// available engines, a planted engine divergence surfaced as Violated(DiffDiverge), the engine
+// tuple recorded in the ledger, and the WASM/native engines documented as deferred.
+
+priv fn g8_outcome(mut tape: std.Tape) -> coag.cov.Outcome {
+    let a: u64 = tape.uint_span(0u64, 999u64)
+    let b: u64 = tape.uint_span(0u64, 999u64)
+    let flag: bool = tape.bool()
+    if a == 999u64 {
+        coag.cov.Outcome { verdict: "fail:magic", detail: "a == 999" }
+    } else if flag && a > b {
+        coag.cov.Outcome { verdict: "reject", detail: "" }
+    } else {
+        coag.cov.Outcome { verdict: "pass", detail: "" }
+    }
+}
+
+@derive(Copy)
+priv struct G8Target {}
+impl coag.cov.DiffTarget for G8Target {
+    fn name() -> str { "diff-g8" }
+    fn eval(mut tape: std.Tape, mode: coag.cov.EngineMode) -> coag.cov.Outcome {
+        g8_outcome(mut tape)
+    }
+}
+
+/// The planted engine divergence: the `vm/seed` engine passes every case while `vm/draws`
+/// returns the real verdict, so the engines disagree on the reject and fail cases.
+@derive(Copy)
+priv struct G8Divergent {}
+impl coag.cov.DiffTarget for G8Divergent {
+    fn name() -> str { "diff-g8-divergent" }
+    fn eval(mut tape: std.Tape, mode: coag.cov.EngineMode) -> coag.cov.Outcome {
+        let real: coag.cov.Outcome = g8_outcome(mut tape)
+        match mode {
+            coag.cov.EngineMode.Draws => real,
+            coag.cov.EngineMode.Seed => coag.cov.Outcome.pass(),
+        }
+    }
+}
+
+test "gate G8: fixture corpus replays with byte-identical verdicts across available engines" {
+    let text: str = provide { std.sys.Host } {
+        std.sys.Fs.read_text("cov/fixtures/diff_corpus.txt")?
+    }
+    let corpus: coag.cov.Corpus = coag.cov.parse_corpus(text)?
+    assert corpus.cases.len() == 12u64
+    let engines: coag.cov.EngineTuple = coag.cov.EngineTuple.available()
+    assert coag.cov.EngineTuple.text(engines) == "vm/draws,vm/seed"
+    assert !coag.cov.wasm_available()
+    assert !coag.cov.native_available()
+    assert coag.cov.EngineTuple.contains(coag.cov.EngineTuple.deferred(), coag.cov.ENGINE_WASM)
+    assert coag.cov.EngineTuple.contains(coag.cov.EngineTuple.deferred(), coag.cov.ENGINE_NATIVE)
+
+    let run: coag.cov.DiffRun = coag.cov.replay_corpus<G8Target>(corpus, engines)
+    match run.proof {
+        verify.Proof.Sampled { accepted, rejected, .. } => {
+            assert accepted == 12u64
+            assert rejected == 0u64
+        },
+        _ => assert false,
+    }
+    assert run.replayed == 12u64
+    assert run.agreed == 12u64
+    assert run.diverged == 0u64
+    for c in run.cases {
+        assert c.verdicts.len() == 2u64
+        assert c.verdicts[0u64] == c.verdicts[1u64]
+        assert c.verdicts[0u64] == c.expected
+        assert c.agreed
+        assert c.token.starts_with("bt1_")
+    }
+}
+
+test "gate G8: planted engine divergence is detected as Violated with kind DiffDiverge" {
+    let text: str = provide { std.sys.Host } {
+        std.sys.Fs.read_text("cov/fixtures/diff_corpus.txt")?
+    }
+    let corpus: coag.cov.Corpus = coag.cov.parse_corpus(text)?
+    let run: coag.cov.DiffRun = coag.cov.replay_corpus<G8Divergent>(corpus, coag.cov.EngineTuple.available())
+    assert run.replayed == 12u64
+    assert run.diverged == 8u64
+    assert run.agreed == 4u64
+    match run.proof {
+        verify.Proof.Violated { id, detail, .. } => {
+            assert id.kind is verify.FailureKind.DiffDiverge
+            assert id.op == "diff"
+            assert verify.FailureId.text(id) == "diff-g8-divergent diff diff.diverge"
+            assert detail.contains("diverged across vm/draws,vm/seed")
+            assert detail.contains("|")
+        },
+        _ => assert false,
+    }
+    let disagreed: u64 = 0u64
+    for c in run.cases {
+        if !c.agreed {
+            disagreed += 1u64
+            assert c.verdicts[0u64] != c.verdicts[1u64]
+        }
+    }
+    assert disagreed == run.diverged
+    assert disagreed > 0u64
+}
+
+test "gate G8: ledger entry records the engine tuple and round-trips through std.json" {
+    let text: str = provide { std.sys.Host } {
+        std.sys.Fs.read_text("cov/fixtures/diff_corpus.txt")?
+    }
+    let corpus: coag.cov.Corpus = coag.cov.parse_corpus(text)?
+    let engines: coag.cov.EngineTuple = coag.cov.EngineTuple.available()
+    let agree: coag.cov.DiffRun = coag.cov.replay_corpus<G8Target>(corpus, engines)
+    let ledger: coag.cov.LedgerEntry = coag.cov.ledger_entry(agree, "diff-g8", "2026-12-25T18:00:00Z")
+    let raw: str = std.json.encode(ledger)
+    assert raw.contains("\"engines\":[\"vm/draws\",\"vm/seed\"]")
+    let back: coag.cov.LedgerEntry = std.json.decode<coag.cov.LedgerEntry>(raw)?
+    assert back.schema_version == 1u32
+    assert back.campaign == "diff-g8"
+    assert back.run == "2026-12-25T18:00:00Z"
+    assert back.execs == 12u64
+    assert back.engines.len() == 2u64
+    assert back.engines[0u64] == "vm/draws"
+    assert back.engines[1u64] == "vm/seed"
+    assert back.verdict == "Sampled"
+    assert back.failures.len() == 0u64
+
+    let text2: str = provide { std.sys.Host } {
+        std.sys.Fs.read_text("cov/fixtures/diff_corpus.txt")?
+    }
+    let corpus2: coag.cov.Corpus = coag.cov.parse_corpus(text2)?
+    let diverge: coag.cov.DiffRun = coag.cov.replay_corpus<G8Divergent>(corpus2, engines)
+    let dledger: coag.cov.LedgerEntry = coag.cov.ledger_entry(diverge, "diff-g8", "2026-12-25T18:00:00Z")
+    assert dledger.verdict == "Violated"
+    assert dledger.engines.len() == 2u64
+    assert dledger.failures.len() == 1u64
+    assert dledger.failures[0u64].kind == "DiffDiverge"
+    assert dledger.failures[0u64].id == "diff.diverge"
+    assert dledger.failures[0u64].token.starts_with("bt1_")
+    assert !dledger.failures[0u64].minimised
+}
