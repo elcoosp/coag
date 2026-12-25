@@ -1,0 +1,13 @@
+# Differential fixture corpus: name seed draws expected
+case-1 1 465,519,0 pass
+case-2 2 110,226,1 pass
+case-3 3 53,561,1 pass
+case-4 4 978,304,1 reject
+case-5 5 618,344,1 reject
+case-6 6 592,833,0 pass
+case-11 11 813,545,1 reject
+case-15 15 941,496,1 reject
+case-217 217 999,598,0 fail:magic
+case-1083 1083 999,205,1 fail:magic
+case-2098 2098 999,144,0 fail:magic
+case-3626 3626 999,812,0 fail:magic

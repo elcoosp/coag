@@ -1,0 +1,63 @@
+namespace coag.cov
+
+@derive(Copy)
+priv struct DiffPassTarget {}
+impl DiffTarget for DiffPassTarget {
+    fn name() -> str { "diff-test-pass" }
+    fn eval(mut tape: std.Tape, mode: EngineMode) -> Outcome {
+        let x: u64 = tape.uint_span(0u64, 7u64)
+        if x == 0u64 { Outcome.reject() } else { Outcome.pass() }
+    }
+}
+
+test "diff corpus parser reads cases and rejects malformed lines" {
+    let corpus: Corpus = parse_corpus("# comment\n\na 7 1,2,3 pass\nb 9 - reject\n")?
+    assert corpus.cases.len() == 2u64
+    assert corpus.cases[0u64].name == "a"
+    assert corpus.cases[0u64].seed == 7u64
+    assert corpus.cases[0u64].draws.len() == 3u64
+    assert corpus.cases[0u64].draws[2u64] == 3u64
+    assert corpus.cases[0u64].expected == "pass"
+    assert corpus.cases[1u64].draws.len() == 0u64
+    let bad: Option<Corpus> = try {
+        .Some(parse_corpus("only three fields here")?)
+    } catch {
+        Error.Malformed { .. } => Option.None,
+    }
+    assert bad is .None
+}
+
+test "engine tuple lists available and deferred engines by name" {
+    let avail: EngineTuple = EngineTuple.available()
+    assert EngineTuple.text(avail) == "vm/draws,vm/seed"
+    assert EngineTuple.contains(avail, ENGINE_VM_DRAWS)
+    assert EngineTuple.contains(avail, ENGINE_VM_SEED)
+    assert !EngineTuple.contains(avail, ENGINE_WASM)
+    assert !EngineTuple.contains(avail, ENGINE_NATIVE)
+    let deferred: EngineTuple = EngineTuple.deferred()
+    assert EngineTuple.text(deferred) == "native,wasm"
+    assert engine_mode(ENGINE_VM_DRAWS) is .Some(EngineMode.Draws)
+    assert engine_mode(ENGINE_VM_SEED) is .Some(EngineMode.Seed)
+    assert engine_mode(ENGINE_WASM) is .None
+    assert !wasm_available()
+}
+
+test "outcome bytes are the exact substring compared across engines" {
+    assert Outcome.bytes(Outcome.pass()) == "pass"
+    assert Outcome.bytes(Outcome.reject()) == "reject"
+    assert Outcome.bytes(Outcome.fail("x")) == "fail"
+}
+
+test "unknown engine and empty corpus are Unknown, not Sampled" {
+    let bad: EngineTuple = EngineTuple { engines: [ENGINE_WASM] }
+    let run: DiffRun = replay_corpus<DiffPassTarget>(Corpus { cases: [] }, bad)
+    match run.proof {
+        verify.Proof.Unknown { reason, .. } => assert reason is verify.UnknownReason.InvalidSpec,
+        _ => assert false,
+    }
+    let empty: DiffRun = replay_corpus<DiffPassTarget>(Corpus { cases: [] }, EngineTuple.available())
+    match empty.proof {
+        verify.Proof.Unknown { reason, .. } => assert reason is verify.UnknownReason.NoTrials,
+        _ => assert false,
+    }
+}
