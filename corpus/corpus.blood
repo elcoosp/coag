@@ -1,12 +1,638 @@
 namespace coag.corpus
 
-/// A 32-byte content id: BLAKE3 of a COG1 record body.
+/// A 32-byte content id: BLAKE3 of the COG1 record body (the bytes after the 16-byte header).
 @derive(Copy, Eq, Ord, Hash, Show)
 pub struct Id { priv limbs: [u32; 8] }
+
+/// One novelty pair in a record's edge set: an edge slot and the bucket class it reached.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct EdgeBucket {
+    pub slot: u32,
+    pub bucket: u8,
+}
+
+/// One COG1 corpus record, as defined by ARCHITECTURE §5.1.
+pub struct Record {
+    pub draws: Vec<u64>,
+    pub spans: Vec<std.tape.Span>,
+    pub tags: Vec<u64>,
+    pub edges: Vec<EdgeBucket>,
+    pub failure: u64,
+    pub energy: u32,
+    pub exec_ns: u64,
+}
+
+/// Store configuration.
+pub struct Options {
+    pub dir: str = ".coag/corpus",
+    pub max_entries: u64 = 65536,
+}
 
 /// The package failure set: every library failure is one of these variants.
 pub enum Error {
     Corrupt { at: u64, why: str },
     NotFound,
     Closed,
+    Io { why: str },
+    Full,
+}
+
+/// The edge slots `minimise` must preserve. An empty `slots` list means every slot in the store.
+pub struct Slots {
+    pub slots: Vec<u32>,
+}
+
+/// What `Store.minimise` kept: the kept content ids (sorted), the covered slots, and the
+/// fraction of records reduced.
+pub struct Minimised {
+    pub kept: Vec<Id>,
+    pub covered: Vec<u32>,
+    pub headroom: f64,
+}
+
+/// Coverage summary for a set of records.
+pub struct Overview {
+    pub covered: Vec<u32>,
+    pub reduced: Vec<Id>,
+    pub headroom: f64,
+}
+
+/// The top-8 edge-slot signature used as the second component of the failure dedup key.
+@derive(Eq, Show)
+pub struct TopSig {
+    pub slots: Vec<u32>,
+}
+
+/// The persistent append-only corpus store.
+pub struct Store {
+    priv dir: str,
+    priv max_entries: u64,
+    priv next_seg: u32,
+    priv ids: Vec<Id>,
+    priv records: Vec<Record>,
+}
+
+priv const COG1_HEADER: u64 = 16u64
+
+/// Builds a content id from the 32-byte BLAKE3 digest, little-endian limb order.
+priv fn id_from_digest(d: [u8; 32]) -> Id {
+    let limbs: [u32; 8] = [0u32; 8]
+    for i in 0..8u64 {
+        let b: u64 = i * 4u64
+        let w: u32 = d[b].to_u32()
+            | (d[b + 1u64].to_u32() << 8u32)
+            | (d[b + 2u64].to_u32() << 16u32)
+            | (d[b + 3u64].to_u32() << 24u32)
+        limbs[i] = w
+    }
+    Id { limbs: limbs }
+}
+
+/// The content id of an encoded COG1 record: BLAKE3 over the body, excluding the 16-byte header.
+pub fn coag.corpus.id_of(encoded: [u8]) -> Id {
+    if encoded.len() <= COG1_HEADER {
+        return id_from_digest(std.hash.blake3([]))
+    }
+    id_from_digest(std.hash.blake3(encoded[COG1_HEADER .. encoded.len()]))
+}
+
+/// The content id of `r` (encodes then hashes the body).
+pub fn coag.corpus.record_id(r: Record) -> Id {
+    let bytes: Vec<u8> = coag.corpus.encode(r)
+    coag.corpus.id_of(bytes.view_of())
+}
+
+/// Encodes `r` into a fresh COG1 record buffer: fixed 16-byte header plus the canonical body.
+pub fn coag.corpus.encode(r: Record) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64 + r.draws.len() * 8u64 + r.edges.len() * 5u64 + r.tags.len() * 8u64 + r.spans.len() * 8u64)
+    let _: u64 = coag.corpus.encode_into(r, mut out)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Appends the COG1 encoding of `r` to the caller-provided buffer and returns the bytes written.
+/// Performs zero heap allocations when `out` has spare capacity for the record.
+pub fn coag.corpus.encode_into(r: Record, mut out: std.bytes.Bytes) -> u64 {
+    let start: u64 = out.len()
+    out.push_byte('C')
+    out.push_byte('O')
+    out.push_byte('G')
+    out.push_byte('1')
+    out.push_byte(1u8)
+    let kind: u8 = if r.failure != 0u64 { 2u8 } else { 0u8 }
+    out.push_byte(kind)
+    let flags: u8 = 0u8
+    if r.failure != 0u64 { flags = flags | 1u8 }
+    if r.spans.len() > 0u64 { flags = flags | 2u8 }
+    if r.tags.len() > 0u64 { flags = flags | 4u8 }
+    if r.edges.len() > 0u64 { flags = flags | 8u8 }
+    out.push_byte(flags)
+    out.push_byte(0u8)
+    out.push_u32_le(0u32)
+    out.push_u32_le(0u32)
+    out.push_u32_le(r.draws.len().to_u32())
+    for i in 0..r.draws.len() {
+        out.push_u64_le(r.draws[i])
+    }
+    out.push_u16_le(r.spans.len().to_u16())
+    for i in 0..r.spans.len() {
+        let s: std.tape.Span = r.spans[i]
+        out.push_u32_le(s.len_slot.to_u32())
+        out.push_u32_le(s.start.to_u32())
+    }
+    out.push_u16_le(r.tags.len().to_u16())
+    for i in 0..r.tags.len() {
+        out.push_u64_le(r.tags[i])
+    }
+    out.push_u16_le(r.edges.len().to_u16())
+    for i in 0..r.edges.len() {
+        out.push_u32_le(r.edges[i].slot)
+        out.push_byte(r.edges[i].bucket)
+    }
+    out.push_u64_le(r.failure)
+    out.push_u32_le(r.energy)
+    out.push_u64_le(r.exec_ns)
+    out.len() - start
+}
+
+priv fn need(bytes: [u8], at: u64, n: u64) -> bool {
+    at <= bytes.len() && bytes.len() - at >= n
+}
+
+/// Decodes a COG1 record, failing closed with `Error.Corrupt` on any malformed input.
+pub fn coag.corpus.decode(bytes: [u8]) -> Record fails { Error } {
+    if bytes.len() < COG1_HEADER {
+        fail Error.Corrupt { at: bytes.len(), why: "short COG1 header" }
+    }
+    if bytes[0] != 'C' || bytes[1] != 'O' || bytes[2] != 'G' || bytes[3] != '1' {
+        fail Error.Corrupt { at: 0u64, why: "bad COG1 magic" }
+    }
+    if bytes[4] != 1u8 {
+        fail Error.Corrupt { at: 4u64, why: "unsupported COG1 version" }
+    }
+    if bytes[7] != 0u8 {
+        fail Error.Corrupt { at: 7u64, why: "nonzero reserved byte" }
+    }
+    let at: u64 = COG1_HEADER
+    if !need(bytes, at, 4u64) {
+        fail Error.Corrupt { at: at, why: "truncated draws length" }
+    }
+    let n_draws: u64 = std.bytes.load_u32_le(bytes, at).to_u64()
+    at += 4u64
+    if !need(bytes, at, n_draws * 8u64) {
+        fail Error.Corrupt { at: at, why: "truncated draws" }
+    }
+    let draws: Vec<u64> = []
+    for _ in 0..n_draws {
+        draws.push(std.bytes.load_u64_le(bytes, at))
+        at += 8u64
+    }
+    if !need(bytes, at, 2u64) {
+        fail Error.Corrupt { at: at, why: "truncated spans length" }
+    }
+    let n_spans: u64 = std.bytes.load_u16_le(bytes, at).to_u64()
+    at += 2u64
+    if !need(bytes, at, n_spans * 8u64) {
+        fail Error.Corrupt { at: at, why: "truncated spans" }
+    }
+    let spans: Vec<std.tape.Span> = []
+    for _ in 0..n_spans {
+        let len_slot: u64 = std.bytes.load_u32_le(bytes, at).to_u64()
+        let start: u64 = std.bytes.load_u32_le(bytes, at + 4u64).to_u64()
+        spans.push(std.tape.Span { len_slot: len_slot, start: start, end: start })
+        at += 8u64
+    }
+    if !need(bytes, at, 2u64) {
+        fail Error.Corrupt { at: at, why: "truncated tags length" }
+    }
+    let n_tags: u64 = std.bytes.load_u16_le(bytes, at).to_u64()
+    at += 2u64
+    if !need(bytes, at, n_tags * 8u64) {
+        fail Error.Corrupt { at: at, why: "truncated tags" }
+    }
+    let tags: Vec<u64> = []
+    for _ in 0..n_tags {
+        tags.push(std.bytes.load_u64_le(bytes, at))
+        at += 8u64
+    }
+    if !need(bytes, at, 2u64) {
+        fail Error.Corrupt { at: at, why: "truncated edges length" }
+    }
+    let n_edges: u64 = std.bytes.load_u16_le(bytes, at).to_u64()
+    at += 2u64
+    if !need(bytes, at, n_edges * 5u64) {
+        fail Error.Corrupt { at: at, why: "truncated edges" }
+    }
+    let edges: Vec<EdgeBucket> = []
+    for _ in 0..n_edges {
+        let slot: u32 = std.bytes.load_u32_le(bytes, at)
+        let bucket: u8 = bytes[at + 4u64]
+        edges.push(EdgeBucket { slot: slot, bucket: bucket })
+        at += 5u64
+    }
+    if !need(bytes, at, 20u64) {
+        fail Error.Corrupt { at: at, why: "truncated trailing fields" }
+    }
+    let failure: u64 = std.bytes.load_u64_le(bytes, at)
+    at += 8u64
+    let energy: u32 = std.bytes.load_u32_le(bytes, at)
+    at += 4u64
+    let exec_ns: u64 = std.bytes.load_u64_le(bytes, at)
+    at += 8u64
+    if at != bytes.len() {
+        fail Error.Corrupt { at: at, why: "trailing bytes after COG1 record" }
+    }
+    Record {
+        draws: draws,
+        spans: spans,
+        tags: tags,
+        edges: edges,
+        failure: failure,
+        energy: energy,
+        exec_ns: exec_ns,
+    }
+}
+
+priv fn has_id(ids: [Id], id: Id) -> bool {
+    for i in 0..ids.len() {
+        if ids[i] == id { return true }
+    }
+    false
+}
+
+priv fn sort_ids(mut xs: Vec<Id>) {
+    let i: u64 = 1u64
+    while i < xs.len() {
+        let key: Id = xs[i]
+        let j: u64 = i
+        while j > 0u64 && key < xs[j - 1u64] {
+            xs[j] = xs[j - 1u64]
+            j -= 1u64
+        }
+        xs[j] = key
+        i += 1u64
+    }
+}
+
+priv fn sort_u32s(mut xs: Vec<u32>) {
+    let i: u64 = 1u64
+    while i < xs.len() {
+        let key: u32 = xs[i]
+        let j: u64 = i
+        while j > 0u64 && key < xs[j - 1u64] {
+            xs[j] = xs[j - 1u64]
+            j -= 1u64
+        }
+        xs[j] = key
+        i += 1u64
+    }
+}
+
+priv fn sort_u64s(mut xs: Vec<u64>) {
+    let i: u64 = 1u64
+    while i < xs.len() {
+        let key: u64 = xs[i]
+        let j: u64 = i
+        while j > 0u64 && key < xs[j - 1u64] {
+            xs[j] = xs[j - 1u64]
+            j -= 1u64
+        }
+        xs[j] = key
+        i += 1u64
+    }
+}
+
+priv fn seg_file_name(n: u32) -> str {
+    let d: str = "${n}"
+    let out: str = "seg-"
+    let pad: u64 = if d.len() < 4u64 { 4u64 - d.len() } else { 0u64 }
+    for _ in 0..pad { out.push_byte('0') }
+    out.push(d)
+    out.push(".cog")
+    out
+}
+
+priv fn parse_seg_number(name: str) -> Option<u32> {
+    if name.len() < 9u64 { return Option.None }
+    if !name.starts_with("seg-") || !name.ends_with(".cog") { return Option.None }
+    let inner: str = name[4u64 .. (name.len() - 4u64)]
+    let parsed: Option<u64> = try {
+        .Some(std.num.parse_u64(inner)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    match parsed {
+        .Some(n) => if n <= std.u32.MAX.to_u64() { .Some(n.to_u32()) } else { .None },
+        .None => .None,
+    }
+}
+
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    let res: Result<Vec<u8>, std.sys.IoError> = try std.sys.Fs.read(path)
+    match res {
+        .Ok(b) => b,
+        .Err(_) => fail Error.Io { why: "read failed: ${path}" },
+    }
+}
+
+priv fn write_file(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Error } {
+    let res: Result<(), std.sys.IoError> = try {
+        std.sys.Fs.write(path, bytes)?
+        .Ok(())
+    } catch {
+        e => .Err(e),
+    }
+    match res {
+        .Ok(_) => (),
+        .Err(_) => fail Error.Io { why: "write failed: ${path}" },
+    }
+}
+
+priv fn append_bytes(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Error } {
+    let open_res: Result<std.os.Fd, std.sys.IoError> = try std.sys.Fs.open(path, std.sys.OpenHow.Append)
+    let fd: std.os.Fd = match open_res {
+        .Ok(f) => f,
+        .Err(_) => fail Error.Io { why: "open append failed: ${path}" },
+    }
+    let wr: Result<(), std.sys.IoError> = try {
+        std.sys.Fs.write_all(fd, bytes)?
+        .Ok(())
+    } catch {
+        e => .Err(e),
+    }
+    let cl: Result<(), std.sys.IoError> = try std.sys.Fs.close(move fd)
+    match wr {
+        .Ok(_) => (),
+        .Err(_) => fail Error.Io { why: "append write failed: ${path}" },
+    }
+    match cl {
+        .Ok(_) => (),
+        .Err(_) => fail Error.Io { why: "append close failed: ${path}" },
+    }
+}
+
+/// Opens (creating if needed) the segmented store under `opts.dir`, scanning every segment and
+/// verifying every frame. Any corrupt frame fails closed with `Error.Corrupt` and never truncates.
+pub fn coag.corpus.Store.open(options: Options) -> Store needs { std.sys.Fs } fails { Error } {
+    let dir: str = options.dir.clone()
+    let mk: Result<(), std.sys.IoError> = try std.sys.Fs.make_dir_all(dir)
+    if mk is .Err { fail Error.Io { why: "mkdir failed: ${dir}" } }
+    let listed: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try std.sys.Fs.list(dir)
+    let entries: Vec<std.sys.DirEntry> = match listed {
+        .Ok(v) => v,
+        .Err(_) => fail Error.Io { why: "list failed: ${dir}" },
+    }
+    let segs: Vec<u32> = []
+    for i in 0..entries.len() {
+        let name: str = entries[i].name.clone()
+        match parse_seg_number(name) {
+            .Some(n) => segs.push(n),
+            .None => (),
+        }
+    }
+    sort_u32s(mut segs)
+    let ids: Vec<Id> = []
+    let records: Vec<Record> = []
+    let max_seg: u32 = 0u32
+    let have_seg: bool = false
+    for si in 0..segs.len() {
+        let seg: u32 = segs[si]
+        if !have_seg || seg > max_seg {
+            max_seg = seg
+            have_seg = true
+        }
+        let path: str = "${dir}/${seg_file_name(seg)}"
+        let bytes: Vec<u8> = read_file(path)?
+        let at: u64 = 0u64
+        while at < bytes.len() {
+            if bytes.len() - at < 8u64 {
+                fail Error.Corrupt { at: at, why: "truncated frame header" }
+            }
+            let flen: u64 = std.bytes.load_u32_le(bytes.view_of(), at).to_u64()
+            let crc: u32 = std.bytes.load_u32_le(bytes.view_of(), at + 4u64)
+            let body_at: u64 = at + 8u64
+            if bytes.len() - body_at < flen {
+                fail Error.Corrupt { at: at, why: "truncated frame body" }
+            }
+            let body: [u8] = bytes.view_of()[body_at .. (body_at + flen)]
+            if std.hash.crc32c(body) != crc {
+                fail Error.Corrupt { at: at, why: "frame crc32c mismatch" }
+            }
+            let rec: Record = coag.corpus.decode(body)?
+            let id: Id = coag.corpus.id_of(body)
+            if !has_id(ids.view_of(), id) {
+                ids.push(id)
+                records.push(rec)
+            }
+            at = body_at + flen
+        }
+    }
+    let next_seg: u32 = if have_seg { max_seg + 1u32 } else { 0u32 }
+    Store {
+        dir: dir,
+        max_entries: options.max_entries,
+        next_seg: next_seg,
+        ids: ids,
+        records: records,
+    }
+}
+
+/// Stores `r`, returning its content id. Idempotent: a record already present is not written.
+pub fn coag.corpus.Store.put(mut s: Store, move r: Record) -> Id needs { std.sys.Fs } fails { Error } {
+    let body: Vec<u8> = coag.corpus.encode(r)
+    let id: Id = coag.corpus.id_of(body.view_of())
+    if has_id(s.ids.view_of(), id) { return id }
+    if s.ids.len() >= s.max_entries { fail Error.Full }
+    let crc: u32 = std.hash.crc32c(body.view_of())
+    let frame: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8u64 + body.len())
+    frame.push_u32_le(body.len().to_u32())
+    frame.push_u32_le(crc)
+    frame.push_bytes(body.view_of())
+    let seg: u32 = s.next_seg
+    let path: str = "${s.dir}/${seg_file_name(seg)}"
+    append_bytes(path, std.bytes.Bytes.view_of(frame))?
+    s.records.push(r)
+    s.ids.push(id)
+    id
+}
+
+/// Looks up a record by content id.
+pub fn coag.corpus.Store.get(s: Store, id: Id) -> Option<view Record> {
+    for i in 0..s.ids.len() {
+        if s.ids[i] == id {
+            return Option<view Record>.Some { value: s.records[i] }
+        }
+    }
+    Option<view Record>.None
+}
+
+/// Number of distinct records in the store.
+pub fn coag.corpus.Store.len(s: Store) -> u64 {
+    s.ids.len()
+}
+
+/// Every content id in the store, sorted ascending.
+pub fn coag.corpus.Store.ids(s: Store) -> Vec<Id> {
+    let out: Vec<Id> = []
+    for i in 0..s.ids.len() { out.push(s.ids[i]) }
+    sort_ids(mut out)
+    out
+}
+
+priv fn slots_contains(slots: [u32], slot: u32) -> bool {
+    for i in 0..slots.len() {
+        if slots[i] == slot { return true }
+    }
+    false
+}
+
+priv fn edge_key(e: EdgeBucket) -> u64 {
+    (e.slot.to_u64() << 8u64) | e.bucket.to_u64()
+}
+
+priv fn key_in(keys: [u64], k: u64) -> bool {
+    for i in 0..keys.len() {
+        if keys[i] == k { return true }
+    }
+    false
+}
+
+priv fn record_keys(r: Record, target: [u32], all_slots: bool) -> Vec<u64> {
+    let keys: Vec<u64> = []
+    for i in 0..r.edges.len() {
+        let e: EdgeBucket = r.edges[i]
+        if all_slots || slots_contains(target, e.slot) {
+            let k: u64 = edge_key(e)
+            if !key_in(keys.view_of(), k) { keys.push(k) }
+        }
+    }
+    keys
+}
+
+/// Greedy set-cover over edge slots (slot,bucket pairs), ties broken by content id ascending.
+/// Deterministic: the kept list is sorted by content id.
+pub fn coag.corpus.Store.minimise(s: Store, target: Slots) -> Minimised {
+    let total: u64 = s.ids.len()
+    let all_slots: bool = target.slots.len() == 0u64
+    let universe: Vec<u64> = []
+    for i in 0..total {
+        let keys: Vec<u64> = record_keys(s.records[i], target.slots.view_of(), all_slots)
+        for j in 0..keys.len() {
+            if !key_in(universe.view_of(), keys[j]) { universe.push(keys[j]) }
+        }
+    }
+    let covered: Vec<u64> = []
+    let kept: Vec<Id> = []
+    while covered.len() < universe.len() {
+        let best_i: u64 = 0u64
+        let best_gain: u64 = 0u64
+        let have_best: bool = false
+        for i in 0..total {
+            let keys: Vec<u64> = record_keys(s.records[i], target.slots.view_of(), all_slots)
+            let gain: u64 = 0u64
+            for j in 0..keys.len() {
+                if key_in(universe.view_of(), keys[j]) && !key_in(covered.view_of(), keys[j]) {
+                    gain += 1u64
+                }
+            }
+            if gain > 0u64 {
+                if !have_best || gain > best_gain || (gain == best_gain && s.ids[i] < s.ids[best_i]) {
+                    best_i = i
+                    best_gain = gain
+                    have_best = true
+                }
+            }
+        }
+        if !have_best { break }
+        kept.push(s.ids[best_i])
+        let keys: Vec<u64> = record_keys(s.records[best_i], target.slots.view_of(), all_slots)
+        for j in 0..keys.len() {
+            if key_in(universe.view_of(), keys[j]) && !key_in(covered.view_of(), keys[j]) {
+                covered.push(keys[j])
+            }
+        }
+    }
+    sort_ids(mut kept)
+    let slot_list: Vec<u32> = []
+    for i in 0..covered.len() {
+        let slot: u32 = (covered[i] >> 8u64).to_u32()
+        if !slots_contains(slot_list.view_of(), slot) { slot_list.push(slot) }
+    }
+    sort_u32s(mut slot_list)
+    let headroom: f64 = if total == 0u64 { 0.0 } else { 1.0 - (kept.len().to_f64() / total.to_f64()) }
+    Minimised { kept: kept, covered: slot_list, headroom: headroom }
+}
+
+/// Sorted unique edge slots of `edges`, keeping at most the lowest eight.
+pub fn coag.corpus.top_sig(edges: [EdgeBucket]) -> TopSig {
+    let slots: Vec<u32> = []
+    for i in 0..edges.len() {
+        let slot: u32 = edges[i].slot
+        if !slots_contains(slots.view_of(), slot) { slots.push(slot) }
+    }
+    sort_u32s(mut slots)
+    let out: Vec<u32> = []
+    let n: u64 = if slots.len() < 8u64 { slots.len() } else { 8u64 }
+    for i in 0..n { out.push(slots[i]) }
+    TopSig { slots: out }
+}
+
+/// All ids whose record has the same failure id and top-8 edge signature, sorted by content id.
+pub fn coag.corpus.Store.duplicates(s: Store, failure: u64, sig: TopSig) -> Vec<Id> {
+    let out: Vec<Id> = []
+    for i in 0..s.ids.len() {
+        if s.records[i].failure == failure {
+            let ts: TopSig = coag.corpus.top_sig(s.records[i].edges.view_of())
+            if ts == sig { out.push(s.ids[i]) }
+        }
+    }
+    sort_ids(mut out)
+    out
+}
+
+priv fn index_of_id(s: Store, id: Id) -> Option<u64> {
+    for i in 0..s.ids.len() {
+        if s.ids[i] == id { return .Some(i) }
+    }
+    Option.None
+}
+
+/// The kept record of a crash-dedup group: the ShortLex smallest draws (`std.tape.shortlex_lt`),
+/// with content-id order as the tie-break.
+pub fn coag.corpus.Store.kept(s: Store, failure: u64, sig: TopSig) -> Option<Id> {
+    let dups: Vec<Id> = s.duplicates(failure, sig)
+    if dups.len() == 0u64 { return Option.None }
+    let best: Id = dups[0]
+    let best_idx: u64 = match index_of_id(s, best) {
+        .Some(i) => i,
+        .None => 0u64,
+    }
+    for i in 1..dups.len() {
+        let cand: Id = dups[i]
+        let ci: u64 = match index_of_id(s, cand) {
+            .Some(i2) => i2,
+            .None => continue,
+        }
+        let cand_draws: Vec<u64> = s.records[ci].draws.clone()
+        let best_draws: Vec<u64> = s.records[best_idx].draws.clone()
+        if std.tape.shortlex_lt(cand_draws, best_draws) {
+            best = cand
+            best_idx = ci
+        }
+    }
+    Option.Some(best)
+}
+
+/// One promoted failure as a `regress:` line carrying a `bt1_` token from std.tape.replay_token.
+pub fn coag.corpus.regress_line(suite: str, seed: u64, r: Record) -> str {
+    let tok: str = std.tape.replay_token(suite, seed, r.draws)
+    "regress:${tok}"
+}
+
+/// Appends one promotion line to `path`, creating the file on first use.
+pub fn coag.corpus.append_regress(path: str, suite: str, seed: u64, r: Record) needs { std.sys.Fs } fails { Error } {
+    let line: str = coag.corpus.regress_line(suite, seed, r)
+    let out: str = "${line}\n"
+    let bytes: Vec<u8> = std.bytes.of_str(out)
+    append_bytes(path, bytes.view_of())?
 }
