@@ -1,0 +1,248 @@
+namespace coag.gates;
+
+// Gate G6 — `coag.gram` tape-driven EBNF derivation.
+//
+// The reference language is a JSON subset: `value = object | array | string | number | true |
+// false | null`, no whitespace, lowercase-only string letters, non-negative integers without a
+// leading zero. `json_parse(bytes, mode)` is the reference parser (`mode == 0`) and the planted
+// fixture mutant (`mode == 1`: rejects any number with more than one digit).
+
+priv const JSON_EBNF: str = r#"
+value = object | array | string | number | "true" | "false" | "null" ;
+object = "{" members? "}" ;
+members = pair ("," pair)* ;
+pair = string ":" value ;
+array = "[" elements? "]" ;
+elements = value ("," value)* ;
+string = "\"" letters? "\"" ;
+letters = [a-z]+ ;
+number = "0" | [1-9] digits? ;
+digits = [0-9]+ ;
+"#;
+
+priv const JSON_DEPTH: u32 = 32u32;
+priv const JSON_SEEDS: u64 = 1000u64;
+
+priv struct coag.gates.JsonP {
+    priv bs: Vec<u8>,
+    priv at: u64,
+    priv deep: u64,
+    priv mode: u8,
+}
+
+priv fn coag.gates.json_lit(mut p: JsonP, w: [u8]) -> bool {
+    if p.at + w.len() > p.bs.len() { return false }
+    for i in 0..w.len() {
+        if p.bs[p.at + i] != w[i] { return false }
+    }
+    p.at += w.len()
+    true
+}
+
+priv fn coag.gates.json_number(mut p: JsonP) -> bool {
+    if p.at >= p.bs.len() { return false }
+    let first: u8 = p.bs[p.at]
+    if first == '0' {
+        p.at += 1u64
+        return true
+    }
+    if first < '1' || first > '9' { return false }
+    p.at += 1u64
+    while p.at < p.bs.len() && p.bs[p.at] >= '0' && p.bs[p.at] <= '9' {
+        if p.mode == 1u8 { return false }
+        p.at += 1u64
+    }
+    true
+}
+
+priv fn coag.gates.json_string(mut p: JsonP) -> bool {
+    if p.at >= p.bs.len() || p.bs[p.at] != '"' { return false }
+    p.at += 1u64
+    while p.at < p.bs.len() && p.bs[p.at] >= 'a' && p.bs[p.at] <= 'z' {
+        p.at += 1u64
+    }
+    if p.at >= p.bs.len() || p.bs[p.at] != '"' { return false }
+    p.at += 1u64
+    true
+}
+
+priv fn coag.gates.json_value(mut p: JsonP, depth: u64) -> bool {
+    if p.at >= p.bs.len() { return false }
+    let b: u8 = p.bs[p.at]
+    if b == '{' {
+        let nd: u64 = depth + 1u64
+        if nd > p.deep { p.deep = nd }
+        p.at += 1u64
+        if p.at < p.bs.len() && p.bs[p.at] == '}' {
+            p.at += 1u64
+            return true
+        }
+        if !json_pair(mut p, nd) { return false }
+        while p.at < p.bs.len() && p.bs[p.at] == ',' {
+            p.at += 1u64
+            if !json_pair(mut p, nd) { return false }
+        }
+        if p.at >= p.bs.len() || p.bs[p.at] != '}' { return false }
+        p.at += 1u64
+        return true
+    }
+    if b == '[' {
+        let nd: u64 = depth + 1u64
+        if nd > p.deep { p.deep = nd }
+        p.at += 1u64
+        if p.at < p.bs.len() && p.bs[p.at] == ']' {
+            p.at += 1u64
+            return true
+        }
+        if !json_value(mut p, nd) { return false }
+        while p.at < p.bs.len() && p.bs[p.at] == ',' {
+            p.at += 1u64
+            if !json_value(mut p, nd) { return false }
+        }
+        if p.at >= p.bs.len() || p.bs[p.at] != ']' { return false }
+        p.at += 1u64
+        return true
+    }
+    if b == '"' { return json_string(mut p) }
+    if b == 't' { return json_lit(mut p, b"true") }
+    if b == 'f' { return json_lit(mut p, b"false") }
+    if b == 'n' { return json_lit(mut p, b"null") }
+    if b >= '0' && b <= '9' { return json_number(mut p) }
+    false
+}
+
+priv fn coag.gates.json_pair(mut p: JsonP, depth: u64) -> bool {
+    if !json_string(mut p) { return false }
+    if p.at >= p.bs.len() || p.bs[p.at] != ':' { return false }
+    p.at += 1u64
+    json_value(mut p, depth)
+}
+
+/// Accepts a whole JSON-subset document and returns its container nesting depth, or `None`.
+/// `mode == 0` is the reference parser; `mode == 1` plants the fixture mutant that rejects any
+/// number with more than one digit.
+priv fn coag.gates.json_parse(bytes: Vec<u8>, mode: u8) -> Option<u64> {
+    if bytes.len() == 0u64 { return .None }
+    let p: JsonP = JsonP { bs: bytes.clone(), at: 0u64, deep: 0u64, mode: mode }
+    if !json_value(mut p, 0u64) { return .None }
+    if p.at != p.bs.len() { return .None }
+    .Some(p.deep)
+}
+
+test "gate G6 generated JSON-subset inputs are always accepted and deep branches are reached" {
+    let g = coag.gram.Grammar.parse(JSON_EBNF)?
+    let hist: Vec<u64> = []
+    for _ in 0..13u64 { hist.push(0u64) }
+    let accepted: u64 = 0u64
+    let deep_max: u64 = 0u64
+    for seed in 0..JSON_SEEDS {
+        let t = std.tape.fresh(seed)
+        let text = coag.gram.dir_str(g, mut t, JSON_DEPTH)
+        let bytes = std.bytes.of_str(text)
+        if json_parse(bytes, 0u8) is .Some(d) {
+            accepted += 1u64
+            if d > deep_max { deep_max = d }
+            let slot: u64 = if d >= 12u64 { 12u64 } else { d }
+            hist[slot] += 1u64
+        }
+    }
+    let _ = dbg(accepted)
+    let _ = dbg(deep_max)
+    let _ = dbg(hist.clone())
+    assert accepted == JSON_SEEDS
+    assert deep_max >= 4u64
+    assert hist[4] + hist[5] + hist[6] + hist[7] + hist[8] + hist[9] + hist[10] + hist[11] + hist[12] >= 20u64
+}
+
+test "gate G6 derivation is deterministic and replays from the recorded draws" {
+    let g = coag.gram.Grammar.parse(JSON_EBNF)?
+    let t1 = std.tape.fresh(77u64)
+    let s1 = coag.gram.dir_str(g, mut t1, JSON_DEPTH)
+    let t2 = std.tape.fresh(77u64)
+    let s2 = coag.gram.dir_str(g, mut t2, JSON_DEPTH)
+    assert s1 == s2
+    let replay = std.Tape.replaying_strict(t1.used_draws())
+    let s3 = coag.gram.dir_str(g, mut replay, JSON_DEPTH)
+    assert s1 == s3
+    assert json_parse(std.bytes.of_str(s1), 0u8) is .Some
+}
+
+test "gate G6 one-span deletion shrinks a derivation in one probe" {
+    let g = coag.gram.Grammar.parse(JSON_EBNF)?
+    let chosen: u64 = 0u64
+    let found: bool = false
+    for seed in 0..64u64 {
+        let t = std.tape.fresh(seed)
+        let text = coag.gram.dir_str(g, mut t, JSON_DEPTH)
+        if text.len() >= 24u64 {
+            chosen = seed
+            found = true
+            break
+        }
+    }
+    assert found
+    let t0 = std.tape.fresh(chosen)
+    let first = coag.gram.dir_str(g, mut t0, JSON_DEPTH)
+    let cur = std.tape.ShrinkCursor.new(t0, 64u64)
+    let .Some(seed_cand) = cur.next_candidate() else { assert false; return }
+    let replayed = coag.gram.dir_str(g, mut seed_cand, JSON_DEPTH)
+    assert replayed == first
+    let _ = cur.record_tape(move seed_cand)
+    let .Some(del_cand) = cur.next_candidate() else { assert false; return }
+    let del_text = coag.gram.dir_str(g, mut del_cand, JSON_DEPTH)
+    let stats = cur.stats()
+    let _ = dbg(first.len())
+    let _ = dbg(del_text.len())
+    let _ = dbg(stats.steps)
+    assert json_parse(std.bytes.of_str(del_text), 0u8) is .Some
+    assert del_text.len() < first.len()
+    assert stats.steps == 2u64
+}
+
+test "gate G6 seeded parser bug is found by derivation and shrunk small" {
+    let g = coag.gram.Grammar.parse(JSON_EBNF)?
+    let found_seed: u64 = 0u64
+    let found: bool = false
+    for seed in 0..256u64 {
+        let t = std.tape.fresh(seed)
+        let text = coag.gram.dir_str(g, mut t, JSON_DEPTH)
+        let bytes = std.bytes.of_str(text)
+        let ref_ok = json_parse(bytes, 0u8) is .Some
+        let bug_rejects = json_parse(bytes, 1u8) is .None
+        if ref_ok && bug_rejects {
+            found_seed = seed
+            found = true
+            break
+        }
+    }
+    assert found
+    let t0 = std.tape.fresh(found_seed)
+    let original = coag.gram.dir_str(g, mut t0, JSON_DEPTH)
+    let cur = std.tape.ShrinkCursor.new(t0, 256u64)
+    loop {
+        let .Some(cand) = cur.next_candidate() else { break }
+        let text = coag.gram.dir_str(g, mut cand, JSON_DEPTH)
+        let bytes = std.bytes.of_str(text)
+        let ref_ok = json_parse(bytes, 0u8) is .Some
+        let bug_rejects = json_parse(bytes, 1u8) is .None
+        if ref_ok && bug_rejects {
+            let _ = cur.record_tape(move cand)
+        } else {
+            cur.record_reject()
+        }
+    }
+    let best_draws: Vec<u64> = cur.best().used_draws()
+    let best_tape = std.Tape.replaying_strict(best_draws)
+    let small = coag.gram.dir_str(g, mut best_tape, JSON_DEPTH)
+    let small_bytes = std.bytes.of_str(small)
+    let ref_ok = json_parse(small_bytes, 0u8) is .Some
+    let bug_rejects = json_parse(small_bytes, 1u8) is .None
+    let stats = cur.stats()
+    let _ = dbg(original.len())
+    let _ = dbg(small.len())
+    let _ = dbg(stats.steps)
+    assert ref_ok
+    assert bug_rejects
+    assert small.len() <= 4u64
+    assert small.len() < original.len()
+}

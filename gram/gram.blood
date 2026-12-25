@@ -1,4 +1,549 @@
 namespace coag.gram
 
-/// Row owner: see ROADMAP.md (lane `gram`). Public contract: ARCHITECTURE.md §6.
+/// Row owner: see ROADMAP.md (lane `gram`). Public contract: ARCHITECTURE.md §6.6.
+///
+/// A small EBNF reader for a documented subset (alternatives, sequences, repetition `* + ?`,
+/// groups, literal strings, char classes) plus a tape-driven derivation. Each alternative choice
+/// is `t.pick(n)`, each repetition count is one `t.pick`, each char-class run length is one
+/// `t.uint_span(1, cap)`, and every repeat iteration is a `Tape.mark` span, so deleting one span
+/// shrinks one iteration in a single probe.
 pub const coag.gram.MODULE: str = "gram"
+
+/// Longest char-class run one class atom emits, drawn with `std.Tape.uint_span(1, cap)`.
+pub const coag.gram.TERMINAL_RUN_CAP: u64 = 8u64
+
+/// Most iterations one `*` or `+` repetition may emit (`?` stays at 1).
+pub const coag.gram.MAX_REPEAT: u64 = 8u64
+
+/// What the EBNF reader rejects: malformed syntax, an empty source, a duplicate production, a
+/// reference to no production, or a production with no finite derivation.
+@derive(Copy, std.Eq, std.Show)
+pub enum coag.gram.Error {
+    Empty,
+    Syntax { at: u64 },
+    Duplicate { at: u64 },
+    UnknownRule { at: u64 },
+    Unproductive { at: u64 },
+}
+
+/// One compiled node of the grammar arena. Payload vectors live in `Grammar` so the node stays
+/// `Copy` and a derivation never clones an AST.
+@derive(Copy)
+priv enum coag.gram.Expr {
+    Empty,
+    Lit(u64),
+    Class(u64),
+    RefName { idx: u64, at: u64 },
+    Ref { body: u64, at: u64 },
+    Seq(u64),
+    Alt(u64),
+    Rep { child: u64, min: u32, max: u32 },
+}
+
+/// A compiled grammar: node arena, the start node, and the shortest derivation of every node
+/// (used when `max_depth` is reached so a derivation always terminates in the language).
+pub struct coag.gram.Grammar {
+    priv exprs: Vec<Expr>,
+    priv lits: Vec<Vec<u8>>,
+    priv classes: Vec<Vec<u8>>,
+    priv kids: Vec<Vec<u64>>,
+    priv start: u64,
+    priv minimal: Vec<Vec<u8>>,
+}
+
+priv struct coag.gram.Parser {
+    priv bytes: Vec<u8>,
+    priv at: u64,
+    priv exprs: Vec<Expr>,
+    priv lits: Vec<Vec<u8>>,
+    priv classes: Vec<Vec<u8>>,
+    priv kids: Vec<Vec<u64>>,
+    priv ref_words: Vec<Vec<u8>>,
+    priv rule_names: Vec<Vec<u8>>,
+    priv rule_bodies: Vec<u64>,
+    priv rule_at: Vec<u64>,
+}
+
+/// Parses the documented EBNF subset:
+///
+/// `grammar = { production } ; production = IDENT "=" alt ";" ; alt = seq { "|" seq } ;`
+/// `seq = { repeat } ; repeat = atom [ "*" | "+" | "?" ] ;`
+/// `atom = "(" alt ")" | STRING | CLASS | IDENT | "ε" ;`
+///
+/// `STRING` is double-quoted with `\\ \" \n \r \t \0` escapes. `CLASS` is `[` [`^`] items `]`
+/// where an item is one byte or a `lo-hi` range. The first production is the start rule.
+pub fn coag.gram.Grammar.parse(src: str) -> Grammar fails { Error } {
+    let p: Parser = Parser {
+        bytes: std.bytes.of_str(src),
+        at: 0u64,
+        exprs: [],
+        lits: [],
+        classes: [],
+        kids: [],
+        ref_words: [],
+        rule_names: [],
+        rule_bodies: [],
+        rule_at: [],
+    }
+    loop {
+        skip_ws(mut p)
+        if p.at >= p.bytes.len() { break }
+        let start_at: u64 = p.at
+        let name: Vec<u8> = expect_word(mut p)?
+        for i in 0..p.rule_names.len() {
+            if p.rule_names[i] == name { fail .Duplicate { at: start_at } }
+        }
+        skip_ws(mut p)
+        if p.at >= p.bytes.len() || p.bytes[p.at] != '=' { fail .Syntax { at: p.at } }
+        p.at += 1u64
+        let body: u64 = parse_alt(mut p)?
+        skip_ws(mut p)
+        if p.at >= p.bytes.len() || p.bytes[p.at] != ';' { fail .Syntax { at: p.at } }
+        p.at += 1u64
+        p.rule_names.push(name)
+        p.rule_bodies.push(body)
+        p.rule_at.push(start_at)
+    }
+    if p.rule_bodies.len() == 0u64 { fail .Empty }
+    resolve_refs(mut p)?
+    let minimal: Vec<Vec<u8>> = compute_minimal(p)?
+    let g: Grammar = Grammar {
+        exprs: p.exprs,
+        lits: p.lits,
+        classes: p.classes,
+        kids: p.kids,
+        start: p.rule_bodies[0],
+        minimal: minimal,
+    }
+    g
+}
+
+/// Derives one byte string from `g` on `t`: the output is a pure function of the tape. Each
+/// alternative draws `t.pick(alternatives)`, each repetition draws its count once, each char-class
+/// atom draws a run length with `t.uint_span(1, TERMINAL_RUN_CAP)` and one `t.pick(class.len())`
+/// per byte, and every repetition iteration is marked with `Tape.mark(len_slot, start)`.
+/// At `max_depth` nested rule references the derivation emits the precomputed shortest
+/// derivation of that rule, so the result is always in the language.
+pub fn coag.gram.dir(g: Grammar, mut t: std.Tape, max_depth: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let pos: u64 = t.used_draws().len()
+    derive_node(g, g.start, mut t, 0u32, max_depth, mut pos, mut out)
+    out
+}
+
+/// `dir` decoded as UTF-8, replacing ill-formed bytes with U+FFFD.
+pub fn coag.gram.dir_str(g: Grammar, mut t: std.Tape, max_depth: u32) -> str {
+    let bytes: Vec<u8> = dir(g, mut t, max_depth)
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+priv fn coag.gram.add_expr(mut p: Parser, e: Expr) -> u64 {
+    p.exprs.push(e)
+    p.exprs.len() - 1u64
+}
+
+priv fn coag.gram.skip_ws(mut p: Parser) {
+    loop {
+        if p.at >= p.bytes.len() { break }
+        let b: u8 = p.bytes[p.at]
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            p.at += 1u64
+        } else if b == '#' {
+            while p.at < p.bytes.len() && p.bytes[p.at] != '\n' {
+                p.at += 1u64
+            }
+        } else {
+            break
+        }
+    }
+}
+
+priv fn coag.gram.is_ident_start(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+priv fn coag.gram.is_ident_char(b: u8) -> bool {
+    is_ident_start(b) || (b >= '0' && b <= '9')
+}
+
+priv fn coag.gram.parse_word(mut p: Parser) -> Option<Vec<u8>> {
+    skip_ws(mut p)
+    if p.at >= p.bytes.len() || !is_ident_start(p.bytes[p.at]) { return .None }
+    let out: Vec<u8> = []
+    while p.at < p.bytes.len() && is_ident_char(p.bytes[p.at]) {
+        out.push(p.bytes[p.at])
+        p.at += 1u64
+    }
+    .Some(out)
+}
+
+priv fn coag.gram.expect_word(mut p: Parser) -> Vec<u8> fails { Error } {
+    match parse_word(mut p) {
+        .Some(w) => w,
+        .None => fail .Syntax { at: p.at },
+    }
+}
+
+priv fn coag.gram.parse_quoted(mut p: Parser) -> Vec<u8> fails { Error } {
+    p.at += 1u64
+    let out: Vec<u8> = []
+    loop {
+        if p.at >= p.bytes.len() { fail .Syntax { at: p.at } }
+        let b: u8 = p.bytes[p.at]
+        p.at += 1u64
+        if b == '"' { break }
+        if b == '\\' {
+            if p.at >= p.bytes.len() { fail .Syntax { at: p.at } }
+            let e: u8 = p.bytes[p.at]
+            p.at += 1u64
+            if e == 'n' {
+                out.push(10u8)
+            } else if e == 't' {
+                out.push(9u8)
+            } else if e == 'r' {
+                out.push(13u8)
+            } else if e == '\\' {
+                out.push(92u8)
+            } else if e == '"' {
+                out.push(34u8)
+            } else if e == '0' {
+                out.push(0u8)
+            } else {
+                fail .Syntax { at: p.at - 1u64 }
+            }
+        } else {
+            out.push(b)
+        }
+    }
+    out
+}
+
+priv fn coag.gram.parse_class_byte(mut p: Parser) -> u8 fails { Error } {
+    if p.at >= p.bytes.len() { fail .Syntax { at: p.at } }
+    let b: u8 = p.bytes[p.at]
+    p.at += 1u64
+    if b != '\\' { return b }
+    if p.at >= p.bytes.len() { fail .Syntax { at: p.at } }
+    let e: u8 = p.bytes[p.at]
+    p.at += 1u64
+    if e == 'n' {
+        10u8
+    } else if e == 't' {
+        9u8
+    } else if e == 'r' {
+        13u8
+    } else if e == '\\' {
+        92u8
+    } else if e == ']' {
+        93u8
+    } else if e == '-' {
+        45u8
+    } else if e == '0' {
+        0u8
+    } else {
+        fail .Syntax { at: p.at - 1u64 }
+    }
+}
+
+priv fn coag.gram.parse_class(mut p: Parser) -> Vec<u8> fails { Error } {
+    p.at += 1u64
+    let neg: bool = false
+    if p.at < p.bytes.len() && p.bytes[p.at] == '^' {
+        neg = true
+        p.at += 1u64
+    }
+    let set: Vec<bool> = []
+    for _ in 0..256u64 { set.push(false) }
+    let items: u64 = 0u64
+    loop {
+        if p.at >= p.bytes.len() { fail .Syntax { at: p.at } }
+        if p.bytes[p.at] == ']' {
+            p.at += 1u64
+            break
+        }
+        let lo: u8 = parse_class_byte(mut p)?
+        if p.at + 1u64 < p.bytes.len() && p.bytes[p.at] == '-' && p.bytes[p.at + 1u64] != ']' {
+            p.at += 1u64
+            let hi: u8 = parse_class_byte(mut p)?
+            if hi < lo { fail .Syntax { at: p.at } }
+            for v in lo.to_u64()..=hi.to_u64() {
+                set[v] = true
+            }
+        } else {
+            set[lo.to_u64()] = true
+        }
+        items += 1u64
+    }
+    if items == 0u64 { fail .Syntax { at: p.at } }
+    let out: Vec<u8> = []
+    for v in 0..256u64 {
+        if set[v] != neg { out.push(v.to_u8()) }
+    }
+    if out.len() == 0u64 { fail .Syntax { at: p.at } }
+    out
+}
+
+priv fn coag.gram.parse_atom(mut p: Parser) -> u64 fails { Error } {
+    skip_ws(mut p)
+    if p.at >= p.bytes.len() { fail .Syntax { at: p.at } }
+    let b: u8 = p.bytes[p.at]
+    if b == '(' {
+        p.at += 1u64
+        let inner: u64 = parse_alt(mut p)?
+        skip_ws(mut p)
+        if p.at >= p.bytes.len() || p.bytes[p.at] != ')' { fail .Syntax { at: p.at } }
+        p.at += 1u64
+        return inner
+    }
+    if b == '"' {
+        let lit: Vec<u8> = parse_quoted(mut p)?
+        p.lits.push(lit)
+        return add_expr(mut p, Expr.Lit(p.lits.len() - 1u64))
+    }
+    if b == '[' {
+        let cls: Vec<u8> = parse_class(mut p)?
+        p.classes.push(cls)
+        return add_expr(mut p, Expr.Class(p.classes.len() - 1u64))
+    }
+    if b == 0xceu8 && p.at + 1u64 < p.bytes.len() && p.bytes[p.at + 1u64] == 0xb5u8 {
+        p.at += 2u64
+        return add_expr(mut p, Expr.Empty)
+    }
+    if is_ident_start(b) {
+        let w: Vec<u8> = expect_word(mut p)?
+        p.ref_words.push(w)
+        let at: u64 = p.at
+        return add_expr(mut p, Expr.RefName { idx: p.ref_words.len() - 1u64, at: at })
+    }
+    fail .Syntax { at: p.at }
+}
+
+priv fn coag.gram.parse_repeat(mut p: Parser) -> u64 fails { Error } {
+    let atom: u64 = parse_atom(mut p)?
+    skip_ws(mut p)
+    if p.at >= p.bytes.len() { return atom }
+    let b: u8 = p.bytes[p.at]
+    if b == '*' {
+        p.at += 1u64
+        add_expr(mut p, Expr.Rep { child: atom, min: 0u32, max: MAX_REPEAT.to_u32() })
+    } else if b == '+' {
+        p.at += 1u64
+        add_expr(mut p, Expr.Rep { child: atom, min: 1u32, max: MAX_REPEAT.to_u32() })
+    } else if b == '?' {
+        p.at += 1u64
+        add_expr(mut p, Expr.Rep { child: atom, min: 0u32, max: 1u32 })
+    } else {
+        atom
+    }
+}
+
+priv fn coag.gram.parse_seq(mut p: Parser) -> u64 fails { Error } {
+    let kids: Vec<u64> = []
+    loop {
+        skip_ws(mut p)
+        if p.at >= p.bytes.len() { break }
+        let b: u8 = p.bytes[p.at]
+        if b == '|' || b == ')' || b == ';' { break }
+        kids.push(parse_repeat(mut p)?)
+    }
+    if kids.len() == 0u64 { return add_expr(mut p, Expr.Empty) }
+    if kids.len() == 1u64 { return kids[0] }
+    p.kids.push(kids)
+    add_expr(mut p, Expr.Seq(p.kids.len() - 1u64))
+}
+
+priv fn coag.gram.parse_alt(mut p: Parser) -> u64 fails { Error } {
+    let first: u64 = parse_seq(mut p)?
+    let kids: Vec<u64> = [first]
+    loop {
+        skip_ws(mut p)
+        if p.at < p.bytes.len() && p.bytes[p.at] == '|' {
+            p.at += 1u64
+            kids.push(parse_seq(mut p)?)
+        } else {
+            break
+        }
+    }
+    if kids.len() == 1u64 { return first }
+    p.kids.push(kids)
+    add_expr(mut p, Expr.Alt(p.kids.len() - 1u64))
+}
+
+priv fn coag.gram.resolve_refs(mut p: Parser) -> () fails { Error } {
+    for i in 0..p.exprs.len() {
+        let e: Expr = p.exprs[i]
+        match e {
+            .RefName { idx, at } => {
+                let found: u64 = p.rule_names.len()
+                for j in 0..p.rule_names.len() {
+                    if p.rule_names[j] == p.ref_words[idx] {
+                        found = j
+                        break
+                    }
+                }
+                if found == p.rule_names.len() { fail .UnknownRule { at: at } }
+                p.exprs[i] = Expr.Ref { body: p.rule_bodies[found], at: at }
+            },
+            _ => {},
+        }
+    }
+}
+
+priv fn coag.gram.compute_minimal(p: Parser) -> Vec<Vec<u8>> fails { Error } {
+    let n: u64 = p.exprs.len()
+    let mins: Vec<Vec<u8>> = []
+    let have: Vec<bool> = []
+    for _ in 0..n {
+        mins.push([])
+        have.push(false)
+    }
+    for _pass in 0..(n + 2u64) {
+        let changed: bool = false
+        for i in 0..n {
+            let e: Expr = p.exprs[i]
+            let ok: bool = false
+            let cand: Vec<u8> = []
+            match e {
+                .Empty => { ok = true },
+                .Lit(idx) => {
+                    cand = p.lits[idx].clone()
+                    ok = true
+                },
+                .Class(idx) => {
+                    if p.classes[idx].len() > 0u64 {
+                        cand = [p.classes[idx][0]]
+                        ok = true
+                    }
+                },
+                .Ref { body, at } => {
+                    if have[body] {
+                        cand = mins[body].clone()
+                        ok = true
+                    }
+                },
+                .Seq(idx) => {
+                    let all: bool = true
+                    let acc: Vec<u8> = []
+                    for j in 0..p.kids[idx].len() {
+                        let k: u64 = p.kids[idx][j]
+                        if !have[k] {
+                            all = false
+                            break
+                        }
+                        for b in mins[k] { acc.push(b) }
+                    }
+                    if all {
+                        cand = acc
+                        ok = true
+                    }
+                },
+                .Alt(idx) => {
+                    let any: bool = false
+                    for j in 0..p.kids[idx].len() {
+                        let k: u64 = p.kids[idx][j]
+                        if !have[k] { continue }
+                        if !any || mins[k].len() < cand.len() {
+                            cand = mins[k].clone()
+                            any = true
+                        }
+                    }
+                    if any { ok = true }
+                },
+                .Rep { child, min, max } => {
+                    if min == 0u32 {
+                        ok = true
+                    } else if have[child] {
+                        let acc: Vec<u8> = []
+                        for _ in 0..min.to_u64() {
+                            for b in mins[child] { acc.push(b) }
+                        }
+                        cand = acc
+                        ok = true
+                    }
+                },
+                .RefName { idx, at } => {},
+            }
+            if ok && (!have[i] || mins[i] != cand) {
+                mins[i] = cand
+                have[i] = true
+                changed = true
+            }
+        }
+        if !changed { break }
+    }
+    for i in 0..p.rule_bodies.len() {
+        let b: u64 = p.rule_bodies[i]
+        if !have[b] { fail .Unproductive { at: p.rule_at[i] } }
+    }
+    mins
+}
+
+priv fn coag.gram.derive_node(
+    g: Grammar,
+    node: u64,
+    mut t: std.Tape,
+    depth: u32,
+    max_depth: u32,
+    mut pos: u64,
+    mut out: Vec<u8>,
+) {
+    match g.exprs[node] {
+        .Empty => {},
+        .Lit(idx) => {
+            for i in 0..g.lits[idx].len() {
+                out.push(g.lits[idx][i])
+            }
+        },
+        .Class(idx) => {
+            let n: u64 = g.classes[idx].len()
+            let run: u64 = t.uint_span(1u64, TERMINAL_RUN_CAP)
+            pos += 1u64
+            for _ in 0..run {
+                let k: u64 = t.pick(n)
+                pos += 1u64
+                out.push(g.classes[idx][k])
+            }
+        },
+        .Ref { body, at } => {
+            if depth >= max_depth {
+                for i in 0..g.minimal[body].len() {
+                    out.push(g.minimal[body][i])
+                }
+            } else {
+                derive_node(g, body, mut t, depth + 1u32, max_depth, mut pos, mut out)
+            }
+        },
+        .Seq(idx) => {
+            for i in 0..g.kids[idx].len() {
+                let child: u64 = g.kids[idx][i]
+                derive_node(g, child, mut t, depth, max_depth, mut pos, mut out)
+            }
+        },
+        .Alt(idx) => {
+            let pick: u64 = t.pick(g.kids[idx].len())
+            pos += 1u64
+            let child: u64 = g.kids[idx][pick]
+            derive_node(g, child, mut t, depth, max_depth, mut pos, mut out)
+        },
+        .Rep { child, min, max } => {
+            let len_slot: u64 = pos
+            let count: u64 = if max == 0u32 {
+                min.to_u64()
+            } else if min == 0u32 {
+                let c: u64 = t.pick(max.to_u64() + 1u64)
+                pos += 1u64
+                c
+            } else {
+                let c: u64 = 1u64 + t.pick(max.to_u64())
+                pos += 1u64
+                c
+            }
+            for _ in 0..count {
+                let start: u64 = pos
+                derive_node(g, child, mut t, depth, max_depth, mut pos, mut out)
+                t.mark(len_slot, start)
+            }
+        },
+        .RefName { idx, at } => {},
+    }
+}
