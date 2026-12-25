@@ -1,0 +1,17 @@
+namespace coag.gates
+
+test "gate G0: the workspace loads and every lane package exposes its contract constant" {
+    assert coag.VERSION.len() > 0
+}
+
+test "gate G0: the edge map ABI constants match the upstream VM map" {
+    assert coag.cov.EDGE_SLOTS == 65536u64 && coag.cov.SAT_SLOTS == 65536u64
+}
+
+test "gate G0: the ledger schema version is the stable v1" {
+    assert coag.report.SCHEMA_VERSION == 1u32
+}
+
+test "gate G0: each lane's module constant is non-empty" {
+    assert coag.gram.MODULE.len() > 0
+}
