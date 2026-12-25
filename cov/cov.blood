@@ -1,4 +1,202 @@
 namespace coag.cov
 
-/// Row owner: see ROADMAP.md (lane `cov`). Public contract: ARCHITECTURE.md §6.
-pub const coag.cov.MODULE: str = "cov"
+/// One edge map's width: AFL's 64 KiB, matching `compiler/eval/coverage.blood` (`EDGE_MAP_BYTES`).
+pub const EDGE_SLOTS: u64 = 65536
+
+/// Saturating counters one map can hold; equals `EDGE_SLOTS` because a slot holds one `u8` counter.
+pub const SAT_SLOTS: u64 = 65536
+
+/// The bucket class of a raw hit count: `0,1,2,3,4-7,8-15,16-31,32-127,128+`. Copied verbatim from
+/// `compiler/eval/coverage.blood`'s `edge_bucket` (that function is private upstream); golden vectors in
+/// `cov/fixtures/golden.txt` are gate G4's parity check.
+pub fn bucket(count: u8) -> u8 {
+    if count == 0u8 { 0u8 }
+    else if count <= 3u8 { count }
+    else if count <= 7u8 { 4u8 }
+    else if count <= 15u8 { 5u8 }
+    else if count <= 31u8 { 6u8 }
+    else if count <= 127u8 { 7u8 }
+    else { 8u8 }
+}
+
+/// An edge's slot in the 64 KiB map: AFL's `(prev >> 1) ^ next`, masked to the map's width.
+/// Mirrors `edge_slot` in `compiler/eval/coverage.blood`; `prev` and `next` are basic-block
+/// locations, already map-local there, so this takes them map-local here too.
+@inline
+pub fn slot(prev: u32, next: u32) -> u32 { ((prev >> 1u32) ^ next) & 0xffffu32 }
+
+/// What one candidate added: the edge slots whose bucket class rose, the per-bucket-class histogram
+/// of those newly covered edges, and the semantic milestones that rose (empty until `coag.fit` joins
+/// the semantic signal; `coag.cov` never invents milestone ids).
+pub struct Novelty {
+    pub edges: u64,
+    pub histogram: [u64; 9],
+    pub milestones: Vec<u64>,
+}
+
+/// Number of newly covered edges (slots whose bucket class rose). The slot ids themselves stay in
+/// the map (`EdgeMap.novel_slots`) so `finish` moves no buffer and allocates nothing.
+pub fn Novelty.count(n: Novelty) -> u64 { n.edges }
+
+/// Two 64 KiB byte maps plus the run's dirty list: `run` counts the current candidate's hits and
+/// `bits` keeps the highest raw count any earlier candidate reached, exactly as
+/// `EdgeCoverage`'s `run`/`bits` pair does. Allocated once by `EdgeMap.new`; `begin`, `discard`
+/// and `finish` clear `run` through `touched` and never reallocate the two maps.
+pub struct EdgeMap {
+    priv run: Vec<u8>,
+    priv bits: Vec<u8>,
+    priv touched: Vec<u32>,
+    priv novel: Vec<u32>,
+    priv hist: [u64; 9],
+    priv covered: u64,
+}
+
+pub fn EdgeMap.new() -> EdgeMap {
+    EdgeMap {
+        run: Vec.filled(EDGE_SLOTS, 0u8),
+        bits: Vec.filled(EDGE_SLOTS, 0u8),
+        touched: Vec.with_capacity(EDGE_SLOTS),
+        novel: Vec.with_capacity(EDGE_SLOTS),
+        hist: [0u64; 9],
+        covered: 0u64,
+    }
+}
+
+/// Clears the previous run's dirty counters before a new candidate (the VM's `begin_run`).
+pub fn EdgeMap.begin(mut m: EdgeMap) {
+    for at in m.touched { m.run[at.to_u64()] = 0u8 }
+    m.touched.clear()
+    m.novel.clear()
+    m.hist = [0u64; 9]
+}
+
+/// Records one hit on map slot `at` in this run's counters, saturating at 255 (the VM's
+/// `touch_edge` body without the block-to-slot hash, which `slot` supplies).
+@inline
+pub fn EdgeMap.touch(mut m: EdgeMap, at: u32) {
+    let i = at.to_u64()
+    if m.run[i] == 0u8 { m.touched.push(at) }
+    if m.run[i] < 255u8 { m.run[i] += 1u8 }
+}
+
+/// Records one basic-block edge `prev -> next` in this run's map.
+@inline
+pub fn EdgeMap.touch_edge(mut m: EdgeMap, prev: u32, next: u32) {
+    m.touch(slot(prev, next))
+}
+
+/// Adds a raw hit count observed elsewhere (a `Probe.snapshot`) to this run's counter for `at`.
+pub fn EdgeMap.add(mut m: EdgeMap, at: u32, count: u8) {
+    if count == 0u8 { return }
+    let i = at.to_u64()
+    if m.run[i] == 0u8 { m.touched.push(at) }
+    let sum = m.run[i].to_u64() + count.to_u64()
+    m.run[i] = if sum > 255u64 { 255u8 } else { sum.to_u8() }
+}
+
+/// Drops this candidate's run map without folding it into committed coverage (the VM's
+/// `discard_run`): a drifted candidate must not leave buckets behind.
+pub fn EdgeMap.discard(mut m: EdgeMap) {
+    for at in m.touched { m.run[at.to_u64()] = 0u8 }
+    m.touched.clear()
+    m.novel.clear()
+    m.hist = [0u64; 9]
+}
+
+/// Folds the finished candidate into committed coverage (the VM's `finish_run`): a slot is newly
+/// covered when this run's bucket class strictly exceeds the bucket class of the highest earlier
+/// count; `bits` keeps the highest raw count reached. Clears the run map through `touched`.
+pub fn EdgeMap.finish(mut m: EdgeMap) -> Novelty {
+    for at in m.touched {
+        let i = at.to_u64()
+        let r = m.run[i]
+        if r == 0u8 { continue }
+        let was = m.bits[i]
+        let cls = bucket(r)
+        if cls > bucket(was) {
+            m.novel.push(at)
+            m.hist[cls.to_u64()] += 1u64
+        }
+        if was == 0u8 { m.covered += 1u64 }
+        if r > was { m.bits[i] = r }
+        m.run[i] = 0u8
+    }
+    m.touched.clear()
+    let histogram = m.hist
+    m.hist = [0u64; 9]
+    Novelty { edges: m.novel.len(), histogram, milestones: [] }
+}
+
+/// The slots whose bucket class rose in the run just finished. Valid until the next `begin`,
+/// `discard` or `finish`.
+pub fn EdgeMap.novel_slots(m: EdgeMap) -> [u32] { m.novel.view_of() }
+
+/// Distinct edges ever hit across all committed runs.
+pub fn EdgeMap.covered(m: EdgeMap) -> u64 { m.covered }
+
+/// A probe writes one candidate's observed edge hits into `out`; the caller then finishes or
+/// discards `out`. `snapshot` starts a fresh run (`EdgeMap.begin`).
+pub trait Probe {
+    fn snapshot(mut probe: Self, mut out: EdgeMap);
+}
+
+/// The VM probe: an in-library mirror of the interpreter's `EdgeCoverage` run map. The interpreter
+/// exposes no coverage handle to package code (its `EdgeCoverage` lives in `compiler/eval`, not in a
+/// package coag can depend on), so a campaign feeding VM runs records each basic-block transition
+/// here through `record` — the same `slot`, the same saturating counter, the same `finish_run`
+/// bucket rule — and `snapshot` hands the run's raw counts to an `EdgeMap`. Parity with the
+/// interpreter's map is pinned by the golden vectors in `cov/fixtures/golden.txt`.
+pub struct VmProbe {
+    priv run: Vec<u8>,
+    priv touched: Vec<u32>,
+}
+
+pub fn VmProbe.new() -> VmProbe {
+    VmProbe { run: Vec.filled(EDGE_SLOTS, 0u8), touched: Vec.with_capacity(EDGE_SLOTS) }
+}
+
+/// Records one basic-block transition `prev -> next` of the candidate about to be snapshotted.
+@inline
+pub fn VmProbe.record(mut p: VmProbe, prev: u32, next: u32) {
+    let i = slot(prev, next).to_u64()
+    if p.run[i] == 0u8 { p.touched.push(i.to_u32()) }
+    if p.run[i] < 255u8 { p.run[i] += 1u8 }
+}
+
+/// Clears the recorded run so the probe can observe the next candidate.
+pub fn VmProbe.reset(mut p: VmProbe) {
+    for at in p.touched { p.run[at.to_u64()] = 0u8 }
+    p.touched.clear()
+}
+
+/// Number of distinct slots the current recorded run touched.
+pub fn VmProbe.touched_count(p: VmProbe) -> u64 { p.touched.len() }
+
+impl Probe for VmProbe {
+    fn snapshot(mut p: VmProbe, mut out: EdgeMap) {
+        out.begin()
+        for at in p.touched {
+            let c = p.run[at.to_u64()]
+            if c > 0u8 { out.add(at, c) }
+        }
+    }
+}
+
+/// Whether the upstream LLVM pass that emits `__coag_edge(prev, cur)` exists in this toolchain.
+/// It does not yet: `docs/upstream/0001-native-edge-map.md` is a proposal, not a merged PR, so the
+/// native engine reports no coverage and the native/VM throughput ratio is unmeasured.
+pub fn native_available() -> bool { false }
+
+/// The native probe: compiled out until `docs/upstream/0001-native-edge-map.md` lands. Its
+/// `snapshot` contributes nothing; callers must gate on `native_available()` and fall back to
+/// `VmProbe` plus the semantic signal rather than treating an empty snapshot as coverage.
+@derive(Copy)
+pub struct NativeProbe {}
+
+pub fn NativeProbe.new() -> NativeProbe { NativeProbe {} }
+
+impl Probe for NativeProbe {
+    fn snapshot(mut p: NativeProbe, mut out: EdgeMap) {
+        out.begin()
+    }
+}

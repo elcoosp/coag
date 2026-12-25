@@ -1,0 +1,206 @@
+namespace coag.cov
+
+priv const H0: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+
+test "bucket class boundaries match compiler/eval/coverage.blood" {
+    assert coag.cov.bucket(0u8) == 0u8
+    assert coag.cov.bucket(1u8) == 1u8
+    assert coag.cov.bucket(2u8) == 2u8
+    assert coag.cov.bucket(3u8) == 3u8
+    assert coag.cov.bucket(4u8) == 4u8
+    assert coag.cov.bucket(7u8) == 4u8
+    assert coag.cov.bucket(8u8) == 5u8
+    assert coag.cov.bucket(15u8) == 5u8
+    assert coag.cov.bucket(16u8) == 6u8
+    assert coag.cov.bucket(31u8) == 6u8
+    assert coag.cov.bucket(32u8) == 7u8
+    assert coag.cov.bucket(127u8) == 7u8
+    assert coag.cov.bucket(128u8) == 8u8
+    assert coag.cov.bucket(255u8) == 8u8
+}
+
+test "bucket is non-decreasing across every raw count" {
+    let prev: u8 = 0u8
+    for i in 0..256u64 {
+        let cur = coag.cov.bucket(i.to_u8())
+        assert cur >= prev
+        prev = cur
+    }
+}
+
+test "slot is AFL's (prev >> 1) ^ next masked to the 64 KiB map" {
+    assert coag.cov.slot(0u32, 0u32) == 0u32
+    assert coag.cov.slot(1u32, 0u32) == 0u32
+    assert coag.cov.slot(2u32, 0u32) == 1u32
+    assert coag.cov.slot(0u32, 1u32) == 1u32
+    assert coag.cov.slot(4294967295u32, 0u32) == 65535u32
+    assert coag.cov.slot(0u32, 65535u32) == 65535u32
+    assert coag.cov.slot(305419896u32, 2596069104u32) == 62924u32
+    assert coag.cov.slot(65536u32, 0u32) == 32768u32
+    assert coag.cov.slot(131074u32, 3u32) == 2u32
+    assert coag.cov.slot(3735928559u32, 3405691582u32) == 26057u32
+    assert coag.cov.slot(65535u32, 65535u32) == 32768u32
+}
+
+test "slot stays inside the edge map for high block locations" {
+    for i in 0..1024u64 {
+        let p = (i * 2654435761u64).to_u32()
+        let q = (i * 40503u64 + 7u64).to_u32()
+        assert coag.cov.slot(p, q) < 65536u32
+    }
+}
+
+test "EdgeMap treats a bucket class rise as new coverage, not every raw increase" {
+    let m = EdgeMap.new()
+    let at: u32 = 42u32
+    assert EdgeMap.covered(m) == 0u64
+
+    m.begin()
+    m.touch(at)
+    let n1 = m.finish()
+    assert Novelty.count(n1) == 1u64
+    assert n1.histogram == [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+
+    m.begin()
+    m.touch(at)
+    m.touch(at)
+    let n2 = m.finish()
+    assert Novelty.count(n2) == 1u64
+    assert n2.histogram == [0u64, 0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+
+    m.begin()
+    m.touch(at)
+    m.touch(at)
+    m.touch(at)
+    let n3 = m.finish()
+    assert Novelty.count(n3) == 1u64
+
+    m.begin()
+    for _ in 0..4u64 { m.touch(at) }
+    let n4 = m.finish()
+    assert Novelty.count(n4) == 1u64
+    assert n4.histogram == [0u64, 0u64, 0u64, 0u64, 1u64, 0u64, 0u64, 0u64, 0u64]
+
+    m.begin()
+    for _ in 0..5u64 { m.touch(at) }
+    let n5 = m.finish()
+    assert Novelty.count(n5) == 0u64
+
+    m.begin()
+    for _ in 0..8u64 { m.touch(at) }
+    let n6 = m.finish()
+    assert Novelty.count(n6) == 1u64
+    assert n6.histogram == [0u64, 0u64, 0u64, 0u64, 0u64, 1u64, 0u64, 0u64, 0u64]
+
+    m.begin()
+    for _ in 0..128u64 { m.touch(at) }
+    let n7 = m.finish()
+    assert Novelty.count(n7) == 1u64
+    assert n7.histogram == [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 1u64]
+
+    assert EdgeMap.covered(m) == 1u64
+}
+
+test "EdgeMap begin clears the previous run and discard rolls it back" {
+    let m = EdgeMap.new()
+    m.begin()
+    m.touch_edge(10u32, 20u32)
+    m.begin()
+    let n0 = m.finish()
+    assert Novelty.count(n0) == 0u64
+    assert EdgeMap.covered(m) == 0u64
+
+    m.begin()
+    m.touch_edge(10u32, 20u32)
+    m.discard()
+    let n1 = m.finish()
+    assert Novelty.count(n1) == 0u64
+    assert EdgeMap.covered(m) == 0u64
+
+    m.begin()
+    m.touch_edge(10u32, 20u32)
+    let n2 = m.finish()
+    assert Novelty.count(n2) == 1u64
+    assert EdgeMap.covered(m) == 1u64
+}
+
+test "EdgeMap.novel_slots names the slots whose bucket class rose" {
+    let m = EdgeMap.new()
+    m.begin()
+    m.touch_edge(10u32, 20u32)
+    m.touch_edge(30u32, 40u32)
+    let n = m.finish()
+    let slots = EdgeMap.novel_slots(m)
+    assert slots.len() == 2u64
+    assert Novelty.count(n) == 2u64
+    assert slots[0] == slot(10u32, 20u32)
+    assert slots[1] == slot(30u32, 40u32)
+}
+
+test "EdgeMap.add saturates at 255 and counts one touched slot" {
+    let m = EdgeMap.new()
+    m.begin()
+    m.add(7u32, 200u8)
+    m.add(7u32, 200u8)
+    let n = m.finish()
+    assert Novelty.count(n) == 1u64
+    assert n.histogram == [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 1u64]
+}
+
+test "VmProbe snapshot replaces the map's run and leaves committed coverage alone" {
+    let probe = VmProbe.new()
+    let m = EdgeMap.new()
+    probe.record(1u32, 2u32)
+    Probe.snapshot(mut probe, mut m)
+    let n1 = m.finish()
+    assert Novelty.count(n1) == 1u64
+    assert EdgeMap.covered(m) == 1u64
+
+    probe.reset()
+    probe.record(1u32, 2u32)
+    Probe.snapshot(mut probe, mut m)
+    let n2 = m.finish()
+    assert Novelty.count(n2) == 0u64
+    assert EdgeMap.covered(m) == 1u64
+}
+
+test "NativeProbe is compiled out and contributes no coverage" {
+    assert !native_available()
+    let probe = NativeProbe.new()
+    let m = EdgeMap.new()
+    Probe.snapshot(mut probe, mut m)
+    let n = m.finish()
+    assert Novelty.count(n) == 0u64
+    assert EdgeMap.covered(m) == 0u64
+}
+
+@budget(max_heap_allocs: 0)
+priv fn hot_touch_finish(mut m: EdgeMap) -> u64 {
+    m.begin()
+    for i in 0..1024u64 { m.touch_edge((i * 2u64).to_u32(), 0u32) }
+    let n = m.finish()
+    Novelty.count(n)
+}
+
+test "EdgeMap touch loop and finish are allocation-free" {
+    let m = EdgeMap.new()
+    let first = hot_touch_finish(mut m)
+    assert first == 1024u64
+}
+
+@budget(max_heap_allocs: 0)
+priv fn hot_discard(mut m: EdgeMap) -> u64 {
+    m.begin()
+    for i in 0..4096u64 { m.touch_edge(i.to_u32(), (i * 3u64 + 1u64).to_u32()) }
+    m.discard()
+    EdgeMap.covered(m)
+}
+
+test "EdgeMap begin, touch and discard allocate nothing after the map exists" {
+    let m = EdgeMap.new()
+    m.begin()
+    m.touch_edge(1u32, 2u32)
+    m.finish()
+    let covered = hot_discard(mut m)
+    assert covered == 1u64
+}

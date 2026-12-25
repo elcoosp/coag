@@ -1,0 +1,17 @@
+# coag.cov recorded edge corpus for gate G4: one candidate run per non-empty, non-comment line.
+# A line is a space-separated list of `prev,next` basic-block transitions (map-local u32 locations),
+# the transitions a VM run of that corpus entry was recorded to take.
+1,2 2,3 3,4
+1,2 2,3 3,5
+1,2 1,2 1,2 1,2 2,3
+1,2 2,3 3,4 2,3
+1,2 1,2 2,3 3,4 4,5
+1,2 1,2 1,2 2,3 3,4
+1,2 2,3 3,4 4,5 5,6
+1,2 2,3 3,5 5,6
+1,2 1,2 1,2 1,2 1,2 1,2 1,2 1,2 2,3
+1,2 2,3 3,4 4,5 5,6 6,7
+1,2 2,3 3,4 4,5 5,6 6,7 7,8
+1,2 2,3 3,5 5,6 6,7
+1,2 2,3 3,4 4,5 5,6 6,7 7,8 8,9
+1,2 2,3 3,4 4,5 5,6 6,7 7,8 8,9 9,10

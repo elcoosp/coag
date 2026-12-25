@@ -1,0 +1,31 @@
+# coag.cov golden vectors, copied from compiler/eval/coverage.blood (blood 0.0.23 #d1b78d0b):
+#   edge_bucket(count): 0,1,2,3,4-7,8-15,16-31,32-127,128+
+#   edge_slot(prev, next) = ((prev >> 1) ^ next) & 0xffff
+# One vector per line: `bucket <count> <expected>` or `slot <prev> <next> <expected>`.
+bucket 0 0
+bucket 1 1
+bucket 2 2
+bucket 3 3
+bucket 4 4
+bucket 5 4
+bucket 7 4
+bucket 8 5
+bucket 15 5
+bucket 16 6
+bucket 31 6
+bucket 32 7
+bucket 127 7
+bucket 128 8
+bucket 200 8
+bucket 255 8
+slot 0 0 0
+slot 1 0 0
+slot 2 0 1
+slot 0 1 1
+slot 4294967295 0 65535
+slot 0 65535 65535
+slot 305419896 2596069104 62924
+slot 65536 0 32768
+slot 131074 3 2
+slot 3735928559 3405691582 26057
+slot 65535 65535 32768
