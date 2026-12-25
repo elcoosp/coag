@@ -16,7 +16,7 @@ rows:
   - id: R2  status: todo  gate: G2  deps: [R0, R1]    est_agent_days: 4  lane: campaign
   - id: R3  status: todo  gate: G3  deps: [R0]        est_agent_days: 4  lane: sched
   - id: R3b status: todo  gate: G3b deps: [R3]        est_agent_days: 3  lane: sched
-  - id: R4  status: active  gate: G4  deps: [R1]        est_agent_days: 5  lane: cov
+  - id: R4  status: gated  gate: G4  deps: [R1]        est_agent_days: 5  lane: cov
   - id: R5  status: todo  gate: G5  deps: [R1, R2]    est_agent_days: 3  lane: fit
   - id: R6  status: todo  gate: G6  deps: [R0]        est_agent_days: 3  lane: gram
   - id: R7  status: todo  gate: G7  deps: [R2]        est_agent_days: 2  lane: report
