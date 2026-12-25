@@ -3,5 +3,5 @@ Package {
     version: "0.1.0"
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
-    deps: [Dep { name: "coag.cov" }]
+    deps: [Dep { name: "coag.cov" }, Dep { name: "coag.gram" }]
 }
