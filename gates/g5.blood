@@ -1,0 +1,246 @@
+namespace coag.gates
+
+/// G5 fixture coverage model: a decoy class from draw 2 plus a prefix-bit chain on draws 0 and 1
+/// (class `k` when the low `k` bits are all set). Reaching a deeper chain class needs a parent
+/// that already holds the prefix, so parent selection and energy directly steer reach.
+priv fn g5_classes(draws: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = [0u64]
+    let a: u64 = if draws.len() > 0u64 { draws[0] } else { 0u64 }
+    let b: u64 = if draws.len() > 1u64 { draws[1] } else { 0u64 }
+    let c: u64 = if draws.len() > 2u64 { draws[2] } else { 0u64 }
+    out.push(100u64 + (c % 32u64))
+    for k in 1..=32u64 {
+        let mask: u64 = (1u64 << k) - 1u64
+        if (a & mask) == mask { out.push(k) }
+    }
+    for k in 1..=32u64 {
+        let mask: u64 = (1u64 << k) - 1u64
+        if (b & mask) == mask { out.push(50u64 + k) }
+    }
+    out
+}
+
+priv fn g5_has(xs: [u64], v: u64) -> bool {
+    for i in 0..xs.len() {
+        if xs[i] == v { return true }
+    }
+    false
+}
+
+priv struct G5Out {
+    priv covered: Vec<u64>,
+    priv execs: u64,
+    priv picks: u64,
+}
+
+priv fn g5_parent_draws(corp: view coag.corpus.Store, pick: coag.fit.Pick) -> Vec<u64> {
+    match pick.parent {
+        .Some(id) => match corp.get(id) {
+            .Some(rec) => std.slice.to_vec(rec.draws),
+            .None => [0u64, 0u64, 0u64, 0u64],
+        },
+        .None => [0u64, 0u64, 0u64, 0u64],
+    }
+}
+
+priv fn g5_run(seed: u64, sched: coag.fit.Schedule, budget: u64, dir: str) -> G5Out needs { std.sys.Fs } {
+    let opts = coag.corpus.Options { dir: dir.clone(), max_entries: 4096u64 }
+    let store: coag.corpus.Store = match try coag.corpus.Store.open(opts) { .Ok(s) => s, .Err(_) => { assert false; return G5Out { covered: [], execs: 0u64, picks: 0u64 } } }
+    let init_draws: Vec<u64> = [0u64, 0u64, 0u64, 0u64]
+    let init_rec = coag.corpus.Record {
+        draws: init_draws, spans: [], tags: [0u64],
+        edges: [coag.corpus.EdgeBucket { slot: 0u32, bucket: 1u8 }],
+        failure: 0u64, energy: 1u32, exec_ns: 0u64,
+    }
+    let _ = match try store.put(init_rec) { .Ok(v) => v, .Err(_) => { assert false; return G5Out { covered: [], execs: 0u64, picks: 0u64 } } }
+    let fit = coag.fit.Fit.new(seed)
+    let widths: Vec<u64> = [0x1_0000_0000u64, 0x1_0000_0000u64, 0x1_0000_0000u64, 0x1_0000_0000u64]
+    let covered: Vec<u64> = [0u64]
+    let execs: u64 = 0u64
+    let picks: u64 = 0u64
+    while execs < budget {
+        let pick = coag.fit.next(mut fit, sched, store)
+        if pick.parent is .None { break }
+        let base = g5_parent_draws(store, pick)
+        let reps: u32 = if pick.mutations == 0u32 { 1u32 } else { pick.mutations }
+        let new_classes: Vec<u64> = []
+        let ms: u32 = 0u32
+        while ms < reps && execs < budget {
+            let state: u64 = std.rand.splitmix_word(seed ^ 0x9e37_79b9_7f4a_7c15u64, execs + 1u64)
+            let m = coag.fit.mutate(base.view_of(), widths.view_of(), false, state, execs % 4u64, execs / 4u64, [])
+                        execs += 1u64
+            ms += 1u32
+            let cs = g5_classes(m.draws.view_of())
+                                    let fresh: Vec<u64> = []
+            for i in 0..cs.len() {
+                if !g5_has(covered.view_of(), cs[i]) && !g5_has(fresh.view_of(), cs[i]) {
+                    fresh.push(cs[i])
+                }
+            }
+            if fresh.len() > 0u64 {
+                for i in 0..fresh.len() { covered.push(fresh[i]) ; new_classes.push(fresh[i]) }
+                let es: Vec<coag.corpus.EdgeBucket> = []
+                for i in 0..cs.len() {
+                    es.push(coag.corpus.EdgeBucket { slot: cs[i].to_u32(), bucket: 1u8 })
+                }
+                let rec = coag.corpus.Record {
+                    draws: m.draws, spans: [], tags: cs, edges: es,
+                    failure: 0u64, energy: 1u32, exec_ns: 0u64,
+                }
+                let _ = match try store.put(rec) { .Ok(v) => v, .Err(_) => { assert false; break } }
+            }
+        }
+        let nov = coag.cov.Novelty { edges: new_classes.len(), histogram: [0u64; 9], milestones: new_classes }
+        coag.fit.record(mut fit, pick, nov)
+        picks += 1u64
+    }
+    G5Out { covered: covered, execs: execs, picks: picks }
+}
+
+priv fn g5_fill(mut corp: coag.corpus.Store, n: u64) needs { std.sys.Fs } {
+    let rng = std.rand.seeded(0x55aa_1234u64)
+    for i in 0..n {
+        let draws: Vec<u64> = [i, rng.below(1024u64), 0u64, 0u64]
+        let rec = coag.corpus.Record {
+            draws: draws, spans: [], tags: [i % 7u64],
+            edges: [coag.corpus.EdgeBucket { slot: (i % 11u64).to_u32(), bucket: 1u8 }],
+            failure: 0u64, energy: 1u32, exec_ns: 0u64,
+        }
+        match try corp.put(rec) { .Ok(_) => (), .Err(_) => () }
+    }
+}
+
+test "gate G5: .Fast covers strictly more bucket classes than .Explore across three seeds" {
+    provide { std.sys.MemFs } {
+        let seed0: [u64; 3] = [153u64, 410u64, 2980u64]
+        let budget: u64 = 150u64
+        let fast_sum: u64 = 0u64
+        let exp_sum: u64 = 0u64
+        for si in 0..3u64 {
+            let fdir: str = "/fit-fast-${si}"
+            let edir: str = "/fit-explore-${si}"
+            let sf = coag.fit.Schedule { mode: .Fast }
+            let se = coag.fit.Schedule { mode: .Explore }
+            let f = g5_run(seed0[si], sf, budget, fdir)
+            let e = g5_run(seed0[si], se, budget, edir)
+            let nf: u64 = f.covered.len()
+            let ne: u64 = e.covered.len()
+            let _ = dbg(nf)
+            let _ = dbg(ne)
+            assert nf > ne
+            fast_sum += nf
+            exp_sum += ne
+        }
+        let _ = dbg(fast_sum)
+        let _ = dbg(exp_sum)
+    }
+}
+
+test "gate G5: selection sequence is reproducible from the seed alone" {
+    provide { std.sys.MemFs } {
+        let opts = coag.corpus.Options { dir: "/fit-repro", max_entries: 128u64 }
+        let store: coag.corpus.Store = match try coag.corpus.Store.open(opts) { .Ok(s) => s, .Err(_) => { assert false; return } }
+        g5_fill(mut store, 24u64)
+        let s = coag.fit.Schedule { mode: .Fast }
+        let fa = coag.fit.Fit.new(0xfeed_faceu64)
+        let fb = coag.fit.Fit.new(0xfeed_faceu64)
+        let sa: Vec<coag.fit.Pick> = []
+        let sb: Vec<coag.fit.Pick> = []
+        for _ in 0..40u64 {
+            let pa = coag.fit.next(mut fa, s, store)
+            let pb = coag.fit.next(mut fb, s, store)
+            sa.push(pa)
+            sb.push(pb)
+        }
+        assert sa == sb
+        let fc = coag.fit.Fit.new(0xfeed_facfu64)
+        let differs: bool = false
+        for i in 0..40u64 {
+            let pc = coag.fit.next(mut fc, s, store)
+            if pc != sa[i] { differs = true }
+        }
+        assert differs
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn g5_hot_score(s: coag.fit.Schedule, n: coag.cov.Novelty) -> f64 {
+    coag.fit.score(s, n)
+}
+
+test "gate G5: fit.score is allocation-free" {
+    let s = coag.fit.Schedule {}
+    let n = coag.cov.Novelty { edges: 12u64, histogram: [0u64; 9], milestones: [3u64, 7u64, 9u64] }
+    let sc: f64 = g5_hot_score(s, n)
+    assert sc == 18.0
+}
+
+priv fn g5_proof(ok: bool, op: str) -> verify.Proof<u64> {
+    if ok {
+        verify.Proof.Proved { stats: verify.ProofStats.Graph { states: 1u64, edges: 0u64, depth: 0u32, folded: 0u64, sccs: 0u64, fair: 0u64 } }
+    } else {
+        verify.Proof.Violated {
+            id: verify.FailureId.invariant(op, verify.FailureKind.Custom("fit")),
+            detail: op.clone(),
+            witness: verify.Witness.Trace { steps: [] },
+            secondary: [],
+        }
+    }
+}
+
+priv fn g5_energy_oracle(s: coag.fit.Schedule, hits: u64, raw: f64) -> u32 {
+    let cap: f64 = s.max_energy.to_f64()
+    if cap <= 0.0 { return 0u32 }
+    let base: f64 = std.f64.floor(1.0 + raw)
+    let num: f64 = std.f64.max(1.0, std.f64.min(cap, base))
+    let exp: f64 = match s.mode {
+        .Fast => 1.0 + s.decay * hits.to_f64(),
+        _ => 1.0,
+    }
+    let denom: f64 = std.f64.pow(1.0 + hits.to_f64(), exp)
+    let rawv: f64 = std.f64.floor(num / denom)
+    std.f64.max(1.0, std.f64.min(cap, rawv)).to_u32()
+}
+
+priv fn g5_energy_mutant(s: coag.fit.Schedule, hits: u64, raw: f64, mutant: u64) -> u32 {
+    if mutant == 0u64 {
+        coag.fit.energy(s, hits, raw)
+    } else if mutant == 1u64 {
+        let flat = coag.fit.Schedule { mode: .Explore, explore_ratio: s.explore_ratio, decay: s.decay, max_energy: s.max_energy, edges: s.edges, semantic: s.semantic }
+        coag.fit.energy(flat, hits, raw)
+    } else if mutant == 2u64 {
+        let no_clamp = coag.fit.Schedule { mode: s.mode, explore_ratio: s.explore_ratio, decay: s.decay, max_energy: 1_000_000u32, edges: s.edges, semantic: s.semantic }
+        coag.fit.energy(no_clamp, hits, raw)
+    } else {
+        let nodecay = coag.fit.Schedule { mode: s.mode, explore_ratio: s.explore_ratio, decay: 0.0f64, max_energy: s.max_energy, edges: s.edges, semantic: s.semantic }
+        coag.fit.energy(nodecay, hits, raw)
+    }
+}
+
+priv fn g5_energy_ok(s: coag.fit.Schedule, hits: u64, raw: f64, mutant: u64) -> bool {
+    g5_energy_mutant(s, hits, raw, mutant) == g5_energy_oracle(s, hits, raw)
+}
+
+test "gate G5: energy formula mutants are caught by verify.breaks" {
+    let s = coag.fit.Schedule { mode: .Fast, decay: 0.5f64, max_energy: 64u32 }
+    let hits: u64 = 2u64
+    let raw: f64 = 200.0f64
+    let sound: verify.Proof<u64> = g5_proof(g5_energy_ok(s, hits, raw, 0u64), "energy_formula")
+    assert sound is verify.Proof.Proved { .. }
+    assert verify.breaks("sound_control", sound, .{}) is verify.BreakVerdict.Survived { .. }
+    let m1: verify.Proof<u64> = g5_proof(g5_energy_ok(s, hits, raw, 1u64), "energy_formula")
+    let m2: verify.Proof<u64> = g5_proof(g5_energy_ok(s, hits, raw, 2u64), "energy_formula")
+    let m3: verify.Proof<u64> = g5_proof(g5_energy_ok(s, hits, raw, 3u64), "energy_formula")
+    assert verify.breaks("fast_decay_ignored", m1, .{}) is verify.BreakVerdict.Caught { .. }
+    assert verify.breaks("max_energy_ignored", m2, .{}) is verify.BreakVerdict.Caught { .. }
+    assert verify.breaks("decay_ignored", m3, .{}) is verify.BreakVerdict.Caught { .. }
+    verify.assert_all_break([
+        verify.breaks("fast_decay_ignored", m1, .{}),
+        verify.breaks("max_energy_ignored", m2, .{}),
+        verify.breaks("decay_ignored", m3, .{}),
+    ])
+}
+
+
+
+

@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "coag.corpus" }
         Dep { name: "coag.cov" }
+        Dep { name: "coag.fit" }
         Dep { name: "coag.gram" }
         Dep { name: "coag.report" }
         Dep { name: "coag.sched" }
