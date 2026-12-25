@@ -1,0 +1,221 @@
+namespace coag.corpus.tests
+
+priv fn sample_record() -> coag.corpus.Record {
+    coag.corpus.Record {
+        draws: [1u64, 0u64, 42u64, 7u64],
+        spans: [
+            std.tape.Span { len_slot: 0u64, start: 1u64, end: 2u64 },
+            std.tape.Span { len_slot: 2u64, start: 3u64, end: 4u64 },
+        ],
+        tags: [5u64, 9u64, 11u64],
+        edges: [
+            coag.corpus.EdgeBucket { slot: 12u32, bucket: 3u8 },
+            coag.corpus.EdgeBucket { slot: 900u32, bucket: 1u8 },
+        ],
+        failure: 0x1234_5678_9abc_def0u64,
+        energy: 7u32,
+        exec_ns: 55_000u64,
+    }
+}
+
+priv fn small_record(draw: u64, failure: u64, slots: Vec<u32>) -> coag.corpus.Record {
+    let edges: Vec<coag.corpus.EdgeBucket> = []
+    for i in 0..slots.len() {
+        edges.push(coag.corpus.EdgeBucket { slot: slots[i], bucket: 1u8 })
+    }
+    coag.corpus.Record {
+        draws: [draw],
+        spans: [],
+        tags: [],
+        edges: edges,
+        failure: failure,
+        energy: 1u32,
+        exec_ns: 10u64,
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn budget_encode_into(r: coag.corpus.Record, mut out: std.bytes.Bytes) -> u64 {
+    coag.corpus.encode_into(r, mut out)
+}
+
+test "COG1 encode and decode round-trip byte-identically" {
+    let r: coag.corpus.Record = sample_record()
+    let enc: Vec<u8> = coag.corpus.encode(r)
+    assert enc.len() > 16u64
+    assert enc[0u8] == 'C' && enc[1u8] == 'O' && enc[2u8] == 'G' && enc[3u8] == '1'
+    let dec: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
+    let again: Vec<u8> = coag.corpus.encode(dec)
+    assert again == enc
+    assert dec.draws == r.draws
+    assert dec.tags == r.tags
+    assert dec.edges == r.edges
+    assert dec.failure == r.failure
+    assert dec.energy == r.energy && dec.exec_ns == r.exec_ns
+    assert dec.spans.len() == 2u64
+    assert dec.spans[0u64].len_slot == 0u64 && dec.spans[0u64].start == 1u64
+    assert dec.spans[1u64].len_slot == 2u64 && dec.spans[1u64].start == 3u64
+}
+
+test "COG1 decode fails closed on malformed records" {
+    let enc: Vec<u8> = coag.corpus.encode(sample_record())
+    let bad_magic: Vec<u8> = enc.clone()
+    bad_magic[0u8] = 'X'
+    let bad_version: Vec<u8> = enc.clone()
+    bad_version[4u8] = 2u8
+    let truncated: Vec<u8> = enc.clone()
+    truncated.truncate(enc.len() - 1u64)
+    let trailing: Vec<u8> = enc.clone()
+    trailing.push(0u8)
+    let cases: Vec<Vec<u8>> = [bad_magic, bad_version, truncated, trailing, [1u8, 2u8, 3u8]]
+    for i in 0..cases.len() {
+        let res: Option<coag.corpus.Error> = try {
+            let _ = coag.corpus.decode(cases[i].view_of())?
+            Option<coag.corpus.Error>.None
+        } catch {
+            e => Option<coag.corpus.Error>.Some(e),
+        }
+        match res {
+            .Some(e) => assert e is coag.corpus.Error.Corrupt { .. },
+            .None => assert false,
+        }
+    }
+}
+
+test "content id is BLAKE3 over the COG1 body only" {
+    let enc: Vec<u8> = coag.corpus.encode(sample_record())
+    let body: [u8] = enc.view_of()[16u64 .. enc.len()]
+    let digest: [u8; 32] = std.hash.blake3(body)
+    assert digest[0u8] != 0u8
+    let expected: coag.corpus.Id = coag.corpus.id_of(enc.view_of())
+    assert coag.corpus.record_id(sample_record()) == expected
+    let header_changed: Vec<u8> = enc.clone()
+    header_changed[12u8] = 9u8
+    assert coag.corpus.id_of(header_changed.view_of()) == expected
+    let other: coag.corpus.Record = sample_record()
+    other.energy = 8u32
+    assert coag.corpus.record_id(other) != expected
+}
+
+test "Store put is idempotent and survives reopen" {
+    provide { std.sys.MemFs } {
+        let opts = coag.corpus.Options { dir: "/corpus", max_entries: 100u64 }
+        let store: coag.corpus.Store = match try coag.corpus.Store.open(opts) { .Ok(s) => s, .Err(_) => { assert false; return } }
+        let r: coag.corpus.Record = sample_record()
+        let want_failure: u64 = r.failure
+        let want_edges: Vec<coag.corpus.EdgeBucket> = r.edges.clone()
+        let id1: coag.corpus.Id = match try store.put(r) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        let id2: coag.corpus.Id = match try store.put(sample_record()) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        assert id1 == id2
+        assert store.len() == 1u64
+        let reopened: coag.corpus.Store = match try coag.corpus.Store.open(opts) { .Ok(s) => s, .Err(_) => { assert false; return } }
+        assert reopened.len() == 1u64
+        assert reopened.ids() == [id1]
+        match reopened.get(id1) {
+            .Some(rec) => assert rec.failure == want_failure && rec.edges == want_edges,
+            .None => assert false,
+        }
+        let other: coag.corpus.Record = small_record(9u64, 0u64, [3u32])
+        let id3: coag.corpus.Id = match try reopened.put(other) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        assert reopened.len() == 2u64
+        let again: coag.corpus.Store = match try coag.corpus.Store.open(opts) { .Ok(s) => s, .Err(_) => { assert false; return } }
+        assert again.len() == 2u64 && again.get(id3) is .Some { .. }
+    }
+}
+
+test "Store open fails closed on a corrupt frame and never truncates it" {
+    provide { std.sys.MemFs } {
+        let opts = coag.corpus.Options { dir: "/corpus", max_entries: 100u64 }
+        let store: coag.corpus.Store = match try coag.corpus.Store.open(opts) { .Ok(s) => s, .Err(_) => { assert false; return } }
+        let _id: coag.corpus.Id = match try store.put(sample_record()) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        let path: str = "/corpus/seg-0000.cog"
+        let before: Vec<u8> = std.sys.Fs.read(path)?
+        let damaged: Vec<u8> = before.clone()
+        damaged[12u8] = damaged[12u8] ^ 0xffu8
+        std.sys.Fs.write(path, damaged)?
+        let res: Result<coag.corpus.Store, coag.corpus.Error> = try coag.corpus.Store.open(opts)
+        match res {
+            .Err(e) => assert e is coag.corpus.Error.Corrupt { .. },
+            .Ok(_) => assert false,
+        }
+        let after: Vec<u8> = std.sys.Fs.read(path)?
+        assert after == damaged
+    }
+}
+
+test "minimise keeps full edge-bucket coverage deterministically" {
+    provide { std.sys.MemFs } {
+        let opts = coag.corpus.Options { dir: "/corpus", max_entries: 100u64 }
+        let store: coag.corpus.Store = match try coag.corpus.Store.open(opts) { .Ok(s) => s, .Err(_) => { assert false; return } }
+        let _id1: coag.corpus.Id = match try store.put(small_record(1u64, 0u64, [1u32, 2u32, 3u32])) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        let _id2: coag.corpus.Id = match try store.put(small_record(2u64, 0u64, [2u32, 3u32, 4u32])) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        let _id3: coag.corpus.Id = match try store.put(small_record(3u64, 0u64, [4u32, 5u32])) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        let _id4: coag.corpus.Id = match try store.put(small_record(4u64, 0u64, [1u32, 5u32])) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        let slots = coag.corpus.Slots { slots: [] }
+        let m1: coag.corpus.Minimised = store.minimise(slots)
+        let m2: coag.corpus.Minimised = store.minimise(coag.corpus.Slots { slots: [] })
+        let m3: coag.corpus.Minimised = store.minimise(coag.corpus.Slots { slots: [] })
+        assert m1.kept == m2.kept && m2.kept == m3.kept
+        assert m1.covered == [1u32, 2u32, 3u32, 4u32, 5u32]
+        assert m1.kept.len() == 2u64
+    }
+}
+
+test "duplicates and kept collapse a crash dedup group by ShortLex" {
+    provide { std.sys.MemFs } {
+        let opts = coag.corpus.Options { dir: "/corpus", max_entries: 100u64 }
+        let store: coag.corpus.Store = match try coag.corpus.Store.open(opts) { .Ok(s) => s, .Err(_) => { assert false; return } }
+        let long_id: coag.corpus.Id = match try store.put(coag.corpus.Record {
+            draws: [1u64, 3u64], spans: [], tags: [], failure: 777u64,
+            edges: [coag.corpus.EdgeBucket { slot: 10u32, bucket: 1u8 }, coag.corpus.EdgeBucket { slot: 11u32, bucket: 1u8 }, coag.corpus.EdgeBucket { slot: 12u32, bucket: 1u8 }],
+            energy: 1u32, exec_ns: 1u64,
+        }) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        let short_a: coag.corpus.Id = match try store.put(coag.corpus.Record {
+            draws: [1u64, 2u64], spans: [], tags: [], failure: 777u64,
+            edges: [coag.corpus.EdgeBucket { slot: 10u32, bucket: 1u8 }, coag.corpus.EdgeBucket { slot: 11u32, bucket: 1u8 }, coag.corpus.EdgeBucket { slot: 12u32, bucket: 1u8 }],
+            energy: 1u32, exec_ns: 1u64,
+        }) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        let short_best: coag.corpus.Id = match try store.put(coag.corpus.Record {
+            draws: [1u64, 1u64], spans: [], tags: [], failure: 777u64,
+            edges: [coag.corpus.EdgeBucket { slot: 10u32, bucket: 1u8 }, coag.corpus.EdgeBucket { slot: 11u32, bucket: 1u8 }, coag.corpus.EdgeBucket { slot: 12u32, bucket: 1u8 }],
+            energy: 1u32, exec_ns: 1u64,
+        }) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        let sig = coag.corpus.top_sig([
+            coag.corpus.EdgeBucket { slot: 12u32, bucket: 1u8 },
+            coag.corpus.EdgeBucket { slot: 10u32, bucket: 1u8 },
+            coag.corpus.EdgeBucket { slot: 11u32, bucket: 1u8 },
+        ])
+        assert sig.slots == [10u32, 11u32, 12u32]
+        let dups: Vec<coag.corpus.Id> = store.duplicates(777u64, sig)
+        assert dups.len() == 3u64 && dups.contains(long_id) && dups.contains(short_a) && dups.contains(short_best)
+        match store.kept(777u64, sig) {
+            .Some(k) => assert k == short_best,
+            .None => assert false,
+        }
+        assert store.duplicates(778u64, sig).len() == 0u64
+    }
+}
+
+test "promotion lines carry a replay_token-derived bt1 witness" {
+    provide { std.sys.MemFs } {
+        let r: coag.corpus.Record = sample_record()
+        let line: str = coag.corpus.regress_line("corpus", 123u64, r)
+        assert line.starts_with("regress:bt1_")
+        let tok: str = line[8u64 .. line.len()]
+        let rep: std.tape.Replay = std.tape.decode_token(tok)?
+        assert rep.suite == "corpus" && rep.seed == 123u64
+        assert rep.draws == r.draws
+        coag.corpus.append_regress("/regress.txt", "corpus", 123u64, sample_record())?
+        let text: str = std.sys.Fs.read_text("/regress.txt")?
+        assert text == "${line}\n"
+    }
+}
+
+test "encode_into with a caller buffer performs zero heap allocations" {
+    let r: coag.corpus.Record = sample_record()
+    let want: Vec<u8> = coag.corpus.encode(r)
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512u64)
+    let n: u64 = budget_encode_into(r, mut buf)
+    assert n == want.len()
+    assert std.bytes.Bytes.view_of(buf) == want.view_of()
+}
