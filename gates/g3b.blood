@@ -1,0 +1,126 @@
+namespace coag.gates
+
+/// The gate's KV model, shared with G3: one key with an increment whose answer is the value it
+/// returned, so a sequential increment from 0 answers 1, then 2; two increments both answering 1
+/// (a lost update) is not linearizable.
+@derive(Eq, Ord, Hash, Copy)
+pub enum KvOpB { Inc { got: u64 } }
+
+@derive(Copy)
+pub struct KvModelB {}
+
+impl verify.Model<u64, KvOpB> for KvModelB {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(0u64) }
+    fn actions(_m: Self, s: u64, mut out: Vec<KvOpB>) { out.push(KvOpB.Inc { got: s }) }
+    fn step(_m: Self, s: u64, a: KvOpB) -> Option<u64> {
+        match a {
+            KvOpB.Inc { got } => if got == s + 1u64 { Option.Some { value: got } } else { Option<u64>.None },
+        }
+    }
+}
+
+impl verify.Named<KvOpB> for KvModelB {
+    fn action_name(_m: Self, a: KvOpB) -> str {
+        match a { KvOpB.Inc { got } => "inc -> ${got}" }
+    }
+}
+
+priv fn kv_spec_b() -> verify.Spec<KvModelB, u64, KvOpB, verify.Exact<KvModelB, u64>> {
+    verify.spec<KvModelB, u64, KvOpB>(KvModelB {})
+}
+
+priv fn kv_worker_b(s: coag.sched.Sched, mut cell: coag.sched.Cell<u64>) {
+    for _ in 0..1u64 {
+        let key: u64 = s.draw(1u64)
+        let cid: u64 = s.begin(key, 1u64)
+        let v: u64 = coag.sched.Cell.get(mut cell, s)
+        let delay: u64 = s.draw(2u64)
+        if delay == 0u64 { s.yield_point() }
+        coag.sched.Cell.set(mut cell, s, v + 1u64)
+        s.end(cid, v + 1u64)
+    }
+}
+
+/// Runs one fresh tape under PCT and decides it with the oracle.
+priv fn kv_run_b(mut tape: std.Tape, plan: coag.sched.Plan) -> (Vec<verify.Call<KvOpB>>, coag.sched.Report) {
+    let cell = coag.sched.Cell.new<u64>(0u64)
+    coag.sched.run_report(mut tape, plan, |s: coag.sched.Sched| -> Vec<verify.Call<KvOpB>> {
+        let s1 = s
+        let s2 = s
+        let _t1 = s.fork(|| -> () { kv_worker_b(s1, mut cell) })
+        let _t2 = s.fork(|| -> () { kv_worker_b(s2, mut cell) })
+        s.history<KvOpB>({ h: coag.sched.HistCall => KvOpB.Inc { got: h.answer } })
+    })
+}
+
+/// Decides a history with the oracle, returning the violation's id text when it is not
+/// linearizable.
+priv fn kv_violation_b(move calls: Vec<verify.Call<KvOpB>>) -> Option<str> {
+    if calls.len() != 2u64 { return Option.None }
+    let p: verify.Proof<verify.Call<KvOpB>> = kv_spec_b().try_linearizable(move calls, name: "kv-race")
+    match p {
+        verify.Proof.Violated { id, .. } => Option.Some(verify.FailureId.text(id)),
+        _ => Option.None,
+    }
+}
+
+priv struct ExploreB {
+    priv dpor: coag.sched.Dpor,
+    priv violations: u64,
+    priv first_id: str,
+    priv first_at: u64,
+}
+
+/// One bounded exploration of the KV model under `plan`, stopping after `budget` complete
+/// interleavings or when the space is exhausted.
+priv fn kv_explore_b(plan: coag.sched.Plan, budget: u64) -> ExploreB {
+    let cell = coag.sched.Cell.new<u64>(0u64)
+    let seen: u64 = 0u64
+    let viol: u64 = 0u64
+    let vid: str = ""
+    let at: u64 = 0u64
+    let stats: coag.sched.Dpor = coag.sched.explore(plan,
+        |s: coag.sched.Sched| -> Vec<verify.Call<KvOpB>> {
+            let s1 = s
+            let s2 = s
+            let _t1 = s.fork(|| -> () { kv_worker_b(s1, mut cell) })
+            let _t2 = s.fork(|| -> () { kv_worker_b(s2, mut cell) })
+            s.history<KvOpB>({ h: coag.sched.HistCall => KvOpB.Inc { got: h.answer } })
+        },
+        |_sch: Vec<u64>, calls: Vec<verify.Call<KvOpB>>| -> bool {
+            seen += 1u64
+            let v = kv_violation_b(calls.clone())
+            if v is Option.Some { value } {
+                viol += 1u64
+                if vid == "" { vid = value; at = seen }
+            }
+            seen < budget
+        })
+    ExploreB { dpor: stats, violations: viol, first_id: vid, first_at: at }
+}
+
+test "gate G3b: DPOR explores fewer complete interleavings than PCT at equal bug-finding" {
+    let budget: u64 = 64u64
+    let pp = coag.sched.Plan { threads: 2u32, steps: 96u32, depth: 3u32, mode: coag.sched.Mode.Pct }
+    let pd = coag.sched.Plan { threads: 2u32, steps: 96u32, depth: 3u32, mode: coag.sched.Mode.Dpor }
+    // 1. PCT spends the whole exploration budget: one complete interleaving per completed seed.
+    let pct = kv_explore_b(pp, budget)
+    // 2. DPOR walks the sleep-set DFS of equivalence classes until the bounded space is exhausted.
+    let dpor = kv_explore_b(pd, budget)
+    dbg("G3b budget=${budget} pct_complete=${pct.dpor.complete} pct_truncated=${pct.dpor.truncated} pct_violations=${pct.violations} pct_runs=${pct.dpor.runs} pct_steps=${pct.dpor.steps}")
+    dbg("G3b budget=${budget} dpor_complete=${dpor.dpor.complete} dpor_truncated=${dpor.dpor.truncated} dpor_pruned=${dpor.dpor.pruned} dpor_races=${dpor.dpor.races} dpor_violations=${dpor.violations} dpor_runs=${dpor.dpor.runs} dpor_steps=${dpor.dpor.steps}")
+    // Equal bug-finding: both explorations hit the same lost-update violation, decided by the oracle.
+    assert pct.first_id == "kv-race history linearizability"
+    assert dpor.first_id == "kv-race history linearizability"
+    // Every reported witness is oracle-confirmed: a violation is counted only when
+    // Spec.try_linearizable returned Proof.Violated for that history.
+    assert pct.violations > 0u64
+    assert dpor.violations > 0u64
+    // DPOR explores strictly fewer complete interleavings: it exhausts the bounded space
+    // before the budget runs out, while PCT needs the whole budget.
+    assert pct.dpor.complete == budget
+    assert dpor.dpor.complete < budget
+    assert dpor.dpor.complete < pct.dpor.complete
+    assert dpor.dpor.truncated == 0u64
+    assert dpor.dpor.pruned > 0u64
+}
