@@ -1,0 +1,59 @@
+namespace coag.campaign
+
+/// A small end-to-end demo target: a draw whose low six bits are all ones plus a decoy class
+/// from the second draw. Useful as a library-level runnable example (`run_campaign_example`).
+@derive(Copy)
+pub struct ExampleTarget {}
+
+priv fn example_classes(a: u64, b: u64) -> Vec<u64> {
+    let out: Vec<u64> = [0u64, 100u64 + (b % 16u64)]
+    for k in 1..=16u64 {
+        let mask: u64 = (1u64 << k) - 1u64
+        if (a & mask) == mask { out.push(k) }
+    }
+    out
+}
+
+impl Target for ExampleTarget {
+    fn name() -> str { "coag-example" }
+    fn run(mut tape: std.Tape, mut ctx: Ctx) -> Coverage {
+        let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
+        let b: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
+        let cs: Vec<u64> = coag.campaign.example_classes(a, b)
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        for i in 0..cs.len() {
+            edges.push(coag.corpus.EdgeBucket { slot: cs[i].to_u32(), bucket: 1u8 })
+        }
+        if (a & 0x3fu64) == 0x3fu64 {
+            let id: verify.FailureId = verify.FailureId.in_suite("coag.example", "prefix6", verify.FailureKind.Custom("prefix6"))
+            return Coverage {
+                edges: edges,
+                failure: Option.Some(Failure { id: id, detail: "low six bits all ones" }),
+                rejected: false,
+            }
+        }
+        Coverage.hit(edges)
+    }
+}
+
+/// Runs the built-in example campaign end to end and appends its ledger line to `ledger_path`
+/// (the corpus lives under `dir`). Returns the `Run` carrying proof, stats, witnesses and the
+/// emitted `coag.report.Entry`.
+pub fn coag.campaign.run_campaign_example(
+    seed: u64,
+    max_execs: u64,
+    dir: str,
+    ledger_path: str,
+) -> Run needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Error } {
+    let opts: Options = Options {
+        name: "coag-example",
+        seed: seed,
+        workers: 1u64,
+        max_execs: max_execs,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 4096u64 },
+        fitness: coag.fit.Schedule { mode: .Fast },
+        ledger: ledger_path.clone(),
+    }
+    coag.campaign.run<ExampleTarget>(opts)?
+}

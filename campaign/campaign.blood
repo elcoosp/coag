@@ -3,6 +3,7 @@ namespace coag.campaign
 /// The campaign package failure set: every library failure is one of these variants.
 pub enum Error {
     Store { why: str },
+    Ledger { why: str },
     InvalidOptions { why: str },
 }
 
@@ -36,7 +37,7 @@ pub fn coag.campaign.Coverage.fail(move id: verify.FailureId, move detail: str) 
 }
 
 /// Per-execution metadata handed to the target. Deterministic: it is derived from the seed
-/// algebra alone, never from wall clock or worker scheduling.
+/// algebra alone, never from wall clock or physical worker scheduling (ADR-009).
 @derive(Copy, Eq, Show)
 pub struct Ctx {
     pub worker: u64,
@@ -52,7 +53,7 @@ pub trait coag.campaign.Target {
     fn run(mut tape: std.Tape, mut ctx: Ctx) -> Coverage;
 }
 
-/// Campaign configuration (ARCHITECTURE §6.2; `fitness` is deferred to R5 by ADR-007).
+/// Campaign configuration (ARCHITECTURE §6.2; `fitness` restored by R9 / ADR-009).
 pub struct Options {
     pub name: str,
     pub seed: u64 = 0u64,
@@ -62,6 +63,8 @@ pub struct Options {
     pub stop_on_failure: bool = true,
     pub corpus: coag.corpus.Options = .{},
     pub exec_timeout_ns: u64 = 5_000_000_000u64,
+    pub fitness: coag.fit.Schedule = .{},
+    pub ledger: str = "",
 }
 
 /// Ledger-ready campaign counters.
@@ -104,12 +107,13 @@ pub enum Verdict {
     Failed,
 }
 
-/// What a campaign run decided, in `pkg/verify`'s proof lattice, plus its ledger stats and the
-/// witnesses the coordinator strictly replayed.
+/// What a campaign run decided, in `pkg/verify`'s proof lattice, plus its ledger stats, the
+/// witnesses the coordinator strictly replayed, and the ledger line it emitted.
 pub struct Run {
     pub proof: verify.Proof<Verdict>,
     pub stats: Stats,
     pub failures: Vec<Witness>,
+    pub ledger: coag.report.Entry,
 }
 
 /// `worker_seed = splitmix_word(campaign_seed, worker + 1)` (ARCHITECTURE §4.1).
@@ -129,94 +133,186 @@ pub fn coag.campaign.failure_key(id: verify.FailureId) -> u64 {
     if h == 0u64 { 1u64 } else { h }
 }
 
-priv struct FailEvent {
-    id: verify.FailureId,
-    detail: str,
-    seed: u64,
-    draws: Vec<u64>,
+priv const ROUND_FIRST_PICKS: u64 = 8u64
+priv const ROUND_EMPTY_PICKS: u64 = 1024u64
+priv const ROUND_FIT_PICKS: u64 = 16u64
+
+priv fn round_picks(store: view coag.corpus.Store, round: u64) -> u64 {
+    if coag.corpus.Store.len(store) > 0u64 { ROUND_FIT_PICKS }
+    else if round == 0u64 { ROUND_FIRST_PICKS }
+    else { ROUND_EMPTY_PICKS }
+}
+priv const MUT_SEED_SALT: u64 = 0x9E37_79B9_7F4A_7C15u64
+
+priv struct TrialSpec {
+    priv index: u64,
+    priv pick_index: u64,
+    priv has_parent: bool,
+    priv parent_draws: Vec<u64>,
+    priv mutation_state: u64,
+    priv mutation_slot: u64,
+    priv mutation_sweep: u64,
+    priv seed: u64,
+    priv iteration: u64,
+}
+
+priv struct TrialResult {
+    priv index: u64,
+    priv pick_index: u64,
+    priv rejected: bool,
+    priv edges: Vec<coag.corpus.EdgeBucket>,
+    priv failure: Option<Failure>,
+    priv draws: Vec<u64>,
+}
+
+priv struct TrialSlice {
+    priv results: Vec<TrialResult>,
+    priv overlapped: u64,
+    priv budget_exceeded: bool,
+}
+
+@derive(Copy)
+priv struct PutResult {
+    priv id: Option<coag.corpus.Id>,
+    priv grew: bool,
+}
+
+priv fn failure_kind_text(id: verify.FailureId) -> str {
+    verify.FailureKind.text(id.kind)
+}
+
+priv fn bucket_count(b: u8) -> u8 {
+    if b == 0u8 { 0u8 }
+    else if b <= 3u8 { b }
+    else if b == 4u8 { 4u8 }
+    else if b == 5u8 { 8u8 }
+    else if b == 6u8 { 16u8 }
+    else if b == 7u8 { 32u8 }
+    else { 128u8 }
+}
+
+priv fn novel_edges(cand: [coag.corpus.EdgeBucket], slots: [u32]) -> Vec<coag.corpus.EdgeBucket> {
+    let out: Vec<coag.corpus.EdgeBucket> = []
+    for i in 0..slots.len() {
+        let s: u32 = slots[i]
+        let best: u8 = 0u8
+        for j in 0..cand.len() {
+            if cand[j].slot == s && cand[j].bucket > best { best = cand[j].bucket }
+        }
+        if best > 0u8 { out.push(coag.corpus.EdgeBucket { slot: s, bucket: best }) }
+    }
+    let i: u64 = 1u64
+    while i < out.len() {
+        let v: coag.corpus.EdgeBucket = out[i]
+        let j: u64 = i
+        while j > 0u64 && (out[j - 1u64].slot > v.slot || (out[j - 1u64].slot == v.slot && out[j - 1u64].bucket > v.bucket)) {
+            out[j] = out[j - 1u64]
+            j -= 1u64
+        }
+        out[j] = v
+        i += 1u64
+    }
+    out
+}
+
+priv fn sorted_buckets(cand: [coag.corpus.EdgeBucket]) -> Vec<coag.corpus.EdgeBucket> {
+    let slots: Vec<u32> = []
+    for i in 0..cand.len() {
+        let s: u32 = cand[i].slot
+        let seen: bool = false
+        for j in 0..slots.len() {
+            if slots[j] == s { seen = true }
+        }
+        if !seen { slots.push(s) }
+    }
+    coag.campaign.novel_edges(cand, slots.view_of())
+}
+
+priv fn bit_mask(v: u64) -> u64 {
+    let x: u64 = v
+    x = x | (x >> 1u64)
+    x = x | (x >> 2u64)
+    x = x | (x >> 4u64)
+    x = x | (x >> 8u64)
+    x = x | (x >> 16u64)
+    x = x | (x >> 32u64)
+    x
+}
+
+/// A conservative width whose mask fits every value up to the parent's bit length, so a
+/// mutated draw stays within the choice width for power-of-two spans and never grows past the
+/// parent's bit bound.
+priv fn safe_width(v: u64) -> u64 {
+    let m: u64 = coag.campaign.bit_mask(v)
+    if m == std.u64.MAX { std.u64.MAX } else { m + 1u64 }
+}
+
+priv fn worker_slice<T: Target>(
+    specs: [TrialSpec],
     worker: u64,
-    iteration: u64,
-    edges: Vec<coag.corpus.EdgeBucket>,
-}
-
-priv struct WorkerOutcome {
-    execs: u64,
-    accepted: u64,
-    rejected: u64,
-    novel_edges: u64,
-    overlapped: u64,
-    failures: Vec<FailEvent>,
-    budget_exceeded: bool,
-}
-
-priv fn worker_limit(max_execs: u64, workers: u64, worker: u64) -> u64 {
-    if max_execs == 0u64 { return 0u64 }
-    let base: u64 = max_execs / workers
-    let rem: u64 = max_execs % workers
-    if worker < rem { base + 1u64 } else { base }
-}
-
-priv fn worker_loop<T: Target>(
-    seed: u64,
-    worker: u64,
-    limit: u64,
+    workers: u64,
     stop_on_failure: bool,
     exec_timeout_ns: u64,
     deadline_ns: u64,
     cancel: std.tasks.CancelToken,
-) -> WorkerOutcome needs { std.tasks.Tasks, std.sys.Clock } {
-    let outcome: WorkerOutcome = WorkerOutcome {
-        execs: 0u64, accepted: 0u64, rejected: 0u64, novel_edges: 0u64, overlapped: 0u64,
-        failures: [], budget_exceeded: false,
-    }
-    let wseed: u64 = coag.campaign.worker_seed(seed, worker)
+) -> TrialSlice needs { std.tasks.Tasks, std.sys.Clock } {
+    let n: u64 = specs.len()
+    let lo: u64 = if workers == 0u64 { 0u64 } else { worker * n / workers }
+    let hi: u64 = if workers == 0u64 { 0u64 } else { (worker + 1u64) * n / workers }
+    let results: Vec<TrialResult> = []
+    let overlapped: u64 = 0u64
+    let budget_exceeded: bool = false
     let timer: std.time.Timer = std.time.Timer.start()
-    let i: u64 = 0u64
-    while limit == 0u64 || i < limit {
+    let i: u64 = lo
+    while i < hi {
         if cancel.is_cancelled() { break }
         if deadline_ns > 0u64 && timer.elapsed_ns() >= deadline_ns {
-            outcome.budget_exceeded = true
+            budget_exceeded = true
             break
         }
-        let tseed: u64 = std.rand.splitmix_word(wseed, i + 1u64)
-        let tape: std.Tape = std.tape.fresh(tseed)
-        let ctx: Ctx = Ctx { worker: worker, iteration: i, seed: tseed }
+        let spec = specs[i]
+        let tape: std.Tape = std.tape.fresh(spec.seed)
+        if spec.has_parent {
+            let widths: Vec<u64> = []
+            for wi in 0..spec.parent_draws.len() {
+                widths.push(coag.campaign.safe_width(spec.parent_draws[wi]))
+            }
+            let m: coag.fit.Mutation = coag.fit.mutate(
+                spec.parent_draws.view_of(),
+                widths.view_of(),
+                true,
+                spec.mutation_state,
+                spec.mutation_slot,
+                spec.mutation_sweep,
+                [],
+            )
+            tape = std.Tape.replaying(m.draws)
+        }
+        let ctx: Ctx = Ctx { worker: 0u64, iteration: spec.iteration, seed: spec.seed }
         let started: u64 = timer.elapsed_ns()
         let cov: Coverage = T.run(mut tape, mut ctx)
         let ended: u64 = timer.elapsed_ns()
         let saw_cancel: bool = cancel.is_cancelled()
-        if saw_cancel { outcome.overlapped += 1u64 }
+        if saw_cancel { overlapped += 1u64 }
         if ended - started > exec_timeout_ns {
-            outcome.budget_exceeded = true
+            budget_exceeded = true
             break
         }
-        let rejected: bool = cov.rejected
-        let edge_count: u64 = cov.edges.len()
-        outcome.execs += 1u64
-        if rejected { outcome.rejected += 1u64 } else { outcome.accepted += 1u64 }
-        outcome.novel_edges += edge_count
-        let failed_event: Option<FailEvent> = match move cov.failure {
-            .Some(fail) => Option.Some(FailEvent {
-                id: fail.id,
-                detail: fail.detail,
-                seed: tseed,
-                draws: std.Tape.used_draws(tape),
-                worker: worker,
-                iteration: i,
-                edges: cov.edges.clone(),
-            }),
-            .None => Option.None,
+        let draws: Vec<u64> = std.Tape.used_draws(tape)
+        let has_failure: bool = cov.failure is .Some
+        let tr: TrialResult = TrialResult {
+            index: spec.index,
+            pick_index: spec.pick_index,
+            rejected: cov.rejected,
+            edges: cov.edges,
+            failure: cov.failure,
+            draws: draws,
         }
-        match move failed_event {
-            .Some(ev) => {
-                outcome.failures.push(move ev)
-                if stop_on_failure && !saw_cancel { cancel.cancel() }
-            },
-            .None => (),
-        }
+        results.push(move tr)
+        if has_failure && stop_on_failure && !saw_cancel { cancel.cancel() }
         i += 1u64
     }
-    outcome
+    TrialSlice { results: results, overlapped: overlapped, budget_exceeded: budget_exceeded }
 }
 
 priv fn resolve_workers(requested: u64) -> u64 needs { std.tasks.Tasks, std.sys.Env } {
@@ -253,11 +349,158 @@ priv fn zero_stats() -> Stats {
     }
 }
 
-/// Runs the campaign: `workers` loops on `Tasks`, each its own seed ladder
-/// (`worker_seed` then `trial_seed`), each failure strictly replayed by the coordinator on a
-/// fresh tape before it is recorded in the corpus. Returns `Proof<Verdict>`: `Violated` only
-/// after a serial replay reproduced the same `FailureId`, otherwise `Sampled`, or `Unknown`
-/// when nothing ran, a replay drifted, or a budget was exceeded.
+priv fn put_record(
+    mut store: coag.corpus.Store,
+    move draws: Vec<u64>,
+    move tags: Vec<u64>,
+    move edges: Vec<coag.corpus.EdgeBucket>,
+    failure: u64,
+    energy: u32,
+) -> PutResult needs { std.sys.Fs } {
+    let before: u64 = coag.corpus.Store.len(store)
+    let rec: coag.corpus.Record = coag.corpus.Record {
+        draws: draws,
+        spans: [],
+        tags: tags,
+        edges: edges,
+        failure: failure,
+        energy: energy,
+        exec_ns: 0u64,
+    }
+    let put: std.Result<coag.corpus.Id, coag.corpus.Error> = try store.put(rec)
+    match put {
+        .Ok(id) => PutResult { id: Option.Some(id), grew: coag.corpus.Store.len(store) > before },
+        .Err(_) => PutResult { id: Option.None, grew: false },
+    }
+}
+
+priv fn put_failure(
+    mut store: coag.corpus.Store,
+    move draws: Vec<u64>,
+    move tags: Vec<u64>,
+    move edges: Vec<coag.corpus.EdgeBucket>,
+    failure: u64,
+    energy: u32,
+) -> PutResult needs { std.sys.Fs } {
+    let sig: coag.corpus.TopSig = coag.corpus.top_sig(edges.view_of())
+    match coag.corpus.Store.kept(store, failure, sig) {
+        .Some(id) => PutResult { id: Option.Some(id), grew: false },
+        .None => coag.campaign.put_record(mut store, move draws, move tags, move edges, failure, energy),
+    }
+}
+
+priv fn copy_record(r: view coag.corpus.Record) -> coag.corpus.Record {
+    let spans: Vec<std.tape.Span> = []
+    for i in 0..r.spans.len() { spans.push(r.spans[i]) }
+    let tags: Vec<u64> = std.slice.to_vec(r.tags)
+    let edges: Vec<coag.corpus.EdgeBucket> = []
+    for i in 0..r.edges.len() { edges.push(r.edges[i]) }
+    coag.corpus.Record {
+        draws: std.slice.to_vec(r.draws),
+        spans: spans,
+        tags: tags,
+        edges: edges,
+        failure: r.failure,
+        energy: r.energy,
+        exec_ns: r.exec_ns,
+    }
+}
+
+priv fn corpus_bytes(store: view coag.corpus.Store) -> u64 {
+    let ids: Vec<coag.corpus.Id> = coag.corpus.Store.ids(store)
+    let total: u64 = 0u64
+    for i in 0..ids.len() {
+        match coag.corpus.Store.get(store, ids[i]) {
+            .Some(rec) => {
+                let encoded: Vec<u8> = coag.corpus.encode(coag.campaign.copy_record(rec))
+                total += encoded.len()
+            },
+            .None => (),
+        }
+    }
+    total
+}
+
+priv fn corpus_stat(store: view coag.corpus.Store) -> coag.report.CorpusStat {
+    let entries: u64 = coag.corpus.Store.len(store)
+    let minimised: u64 = coag.corpus.Store.minimise(store, coag.corpus.Slots { slots: [] }).kept.len()
+    coag.report.CorpusStat {
+        entries: entries,
+        minimised: minimised,
+        bytes: coag.campaign.corpus_bytes(store),
+    }
+}
+
+priv fn mode_name(m: coag.fit.Mode) -> str {
+    match m {
+        .Explore => "explore",
+        .Exploit => "exploit",
+        .Fast => "fast",
+        .Rare => "rare",
+    }
+}
+
+priv fn verdict_name(p: verify.Proof<Verdict>) -> str {
+    match p {
+        .Proved { .. } => "Proved",
+        .Bounded { .. } => "Bounded",
+        .Sampled { .. } => "Sampled",
+        .Violated { .. } => "Violated",
+        .Unknown { .. } => "Unknown",
+    }
+}
+
+priv fn report_failures(witnesses: [Witness]) -> Vec<coag.report.Failure> {
+    let out: Vec<coag.report.Failure> = []
+    for i in 0..witnesses.len() {
+        out.push(coag.report.Failure {
+            id: verify.FailureId.text(witnesses[i].id),
+            kind: coag.campaign.failure_kind_text(witnesses[i].id),
+            token: witnesses[i].token.clone(),
+            minimised: false,
+        })
+    }
+    out
+}
+
+priv fn make_entry(
+    run_text: str,
+    suite: str,
+    stats: Stats,
+    schedule: coag.fit.Schedule,
+    cstat: coag.report.CorpusStat,
+    mean_energy: f64,
+    verdict: str,
+    failures: Vec<coag.report.Failure>,
+    edge_buckets: u64,
+    milestones: u64,
+) -> coag.report.Entry {
+    coag.report.Entry {
+        schema_version: coag.report.SCHEMA_VERSION,
+        campaign: suite.clone(),
+        run: run_text.clone(),
+        execs: stats.execs,
+        exec_per_s: stats.exec_per_s,
+        edges: stats.novel_edges,
+        edge_buckets: edge_buckets,
+        milestones: milestones,
+        corpus: cstat,
+        fitness: coag.report.FitnessStat {
+            mode: coag.campaign.mode_name(schedule.mode),
+            mean_energy: mean_energy,
+            explore_ratio: schedule.explore_ratio,
+        },
+        verdict: verdict.clone(),
+        failures: failures.clone(),
+    }
+}
+
+/// Runs the campaign: the coordinator selects `coag.fit` picks in fixed rounds, workers execute
+/// concrete trials in parallel, and the coordinator folds results into one `coag.cov.EdgeMap`,
+/// one `coag.corpus.Store` and one `coag.fit.Fit` in global trial-index order. Every failure is
+/// strictly replayed serially before it is recorded. Returns `Proof<Verdict>` (`Violated` only
+/// after a serial replay reproduced the same `FailureId`), the stats, the witnesses, and the
+/// emitted ledger entry (also appended to `Options.ledger` when non-empty).
 pub fn coag.campaign.run<T: Target>(
     options: Options,
 ) -> Run needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Error } {
@@ -282,82 +525,178 @@ pub fn coag.campaign.run<T: Target>(
     let run_timer: std.time.Timer = std.time.Timer.start()
     let cancel_src: std.tasks.CancelSource = std.tasks.CancelSource.new()
     let cancel_tok: std.tasks.CancelToken = cancel_src.token()
-    let outcomes: Vec<WorkerOutcome> = std.tasks.run_workers<WorkerOutcome>(workers, |w: u64| -> WorkerOutcome {
-        worker_loop<T>(
-            options.seed,
-            w,
-            worker_limit(options.max_execs, workers, w),
-            options.stop_on_failure,
-            options.exec_timeout_ns,
-            deadline_ns,
-            cancel_tok,
-        )
-    })
-    let cancelled: bool = cancel_tok.is_cancelled()
-    std.tasks.CancelSource.close(move cancel_src)
 
     let stats: Stats = zero_stats()
     stats.workers = workers
     stats.corpus_before = corpus_before
     let witnesses: Vec<Witness> = []
-    let remaining: Vec<WorkerOutcome> = outcomes
+    let fit: coag.fit.Fit = coag.fit.Fit.new(options.seed)
+    let em: coag.cov.EdgeMap = coag.cov.EdgeMap.new()
+    let edge_hist: [u64; 9] = [0u64; 9]
+    let milestones_total: u64 = 0u64
+    let energy_sum: u64 = 0u64
+    let pick_count: u64 = 0u64
+    let next_index: u64 = 0u64
     let budget_exceeded: bool = false
-    while remaining.len() > 0u64 {
-        let outcome: WorkerOutcome = try { remaining.swap_remove(0u64)? } catch { std.NotFound {} => break }
-        stats.execs += outcome.execs
-        stats.accepted += outcome.accepted
-        stats.rejected += outcome.rejected
-        stats.novel_edges += outcome.novel_edges
-        stats.overlapped += outcome.overlapped
-        if outcome.budget_exceeded { budget_exceeded = true }
-        let events: Vec<FailEvent> = outcome.failures
-        while events.len() > 0u64 {
-            let ev: FailEvent = try { events.swap_remove(0u64)? } catch { std.NotFound {} => break }
-            stats.failures += 1u64
-            stats.replayed += 1u64
-            // Coordinator-side strict serial replay: fresh tape from the recorded draws,
-            // same entry point, same FailureId, and every recorded draw consumed exactly.
-            let rt: std.Tape = std.Tape.replaying_strict(ev.draws)
-            let rctx: Ctx = Ctx { worker: ev.worker, iteration: ev.iteration, seed: ev.seed }
-            let rcov: Coverage = T.run(mut rt, mut rctx)
-            let exact: Option<str> = std.tape.check_exact(rt)
-            let same: bool = match rcov.failure {
-                .Some(again) => again.id == ev.id && exact is .None,
-                .None => false,
-            }
-            if !same {
-                stats.drifts += 1u64
-                continue
-            }
-            let record: coag.corpus.Record = coag.corpus.Record {
-                draws: ev.draws.clone(),
-                spans: [],
-                tags: [],
-                edges: ev.edges.clone(),
-                failure: coag.campaign.failure_key(ev.id),
-                energy: 1u32,
-                exec_ns: 0u64,
-            }
-            let put: std.Result<coag.corpus.Id, coag.corpus.Error> = try store.put(record)
-            let rid: Option<coag.corpus.Id> = match put {
-                .Ok(id) => Option.Some(id),
-                .Err(_) => fail Error.Store { why: "corpus store put failed" },
-            }
-            let token: str = std.tape.replay_token(suite, ev.seed, ev.draws)
-            witnesses.push(Witness {
-                id: ev.id,
-                detail: ev.detail,
-                token: token,
-                seed: ev.seed,
-                draws: ev.draws,
-                worker: ev.worker,
-                iteration: ev.iteration,
-                edges: ev.edges,
-                record: rid,
-            })
-            stats.recorded += 1u64
+    let round_done: bool = false
+    let round_no: u64 = 0u64
+    while !round_done && !cancel_tok.is_cancelled() && !budget_exceeded {
+        let remaining: u64 = if options.max_execs == 0u64 {
+            0u64
+        } else if stats.execs >= options.max_execs {
+            0u64
+        } else {
+            options.max_execs - stats.execs
         }
+        if options.max_execs > 0u64 && remaining == 0u64 { break }
+        let round_picks: Vec<coag.fit.Pick> = []
+        let specs: Vec<TrialSpec> = []
+        let k: u64 = 0u64
+        let planned: u64 = 0u64
+        let batch: u64 = coag.campaign.round_picks(store, round_no)
+        while k < batch {
+            if options.max_execs > 0u64 && planned >= remaining { break }
+            let pick: coag.fit.Pick = coag.fit.next(mut fit, options.fitness, store)
+            let pid: u64 = round_picks.len()
+            round_picks.push(pick)
+            energy_sum += pick.energy.to_u64()
+            pick_count += 1u64
+            let muts: u32 = if pick.mutations == 0u32 { 1u32 } else { pick.mutations }
+            let parent_draws: Vec<u64> = match pick.parent {
+                .Some(id) => match store.get(id) {
+                    .Some(rec) => std.slice.to_vec(rec.draws),
+                    .None => [],
+                },
+                .None => [],
+            }
+            let has_parent: bool = pick.parent is .Some && parent_draws.len() > 0u64
+            let j: u64 = 0u64
+            while j < muts.to_u64() {
+                if options.max_execs > 0u64 && planned >= remaining { break }
+                let seed: u64 = coag.campaign.trial_seed(options.seed, 0u64, next_index)
+                let state: u64 = std.rand.splitmix_word(seed ^ MUT_SEED_SALT, next_index + 1u64)
+                specs.push(TrialSpec {
+                    index: next_index,
+                    pick_index: pid,
+                    has_parent: has_parent,
+                    parent_draws: parent_draws.clone(),
+                    mutation_state: state,
+                    mutation_slot: next_index % 4u64,
+                    mutation_sweep: next_index / 4u64,
+                    seed: seed,
+                    iteration: next_index,
+                })
+                next_index += 1u64
+                planned += 1u64
+                j += 1u64
+            }
+            k += 1u64
+        }
+        if specs.len() == 0u64 { break }
+        let base_index: u64 = specs[0u64].index
+        let slices: Vec<TrialSlice> = std.tasks.run_workers<TrialSlice>(workers, |w: u64| -> TrialSlice {
+            worker_slice<T>(
+                specs.view_of(),
+                w,
+                workers,
+                options.stop_on_failure,
+                options.exec_timeout_ns,
+                deadline_ns,
+                cancel_tok,
+            )
+        })
+        let cur_pick: u64 = 0u64
+        let have_pick: bool = false
+        let agg: coag.cov.Novelty = coag.cov.Novelty { edges: 0u64, histogram: [0u64; 9], milestones: [] }
+        for si in 0..slices.len() {
+            let slice: TrialSlice = slices[si]
+            stats.overlapped += slice.overlapped
+            if slice.budget_exceeded { budget_exceeded = true }
+            let results: Vec<TrialResult> = slice.results
+            for ri in 0..results.len() {
+                let res = results[ri]
+                let spec = specs[res.index - base_index]
+                em.begin()
+                for ei in 0..res.edges.len() {
+                    em.add(res.edges[ei].slot, coag.campaign.bucket_count(res.edges[ei].bucket))
+                }
+                let nov: coag.cov.Novelty = em.finish()
+                let novel_eb: Vec<coag.corpus.EdgeBucket> = coag.campaign.novel_edges(res.edges.view_of(), em.novel_slots())
+                if have_pick && res.pick_index != cur_pick {
+                    coag.fit.record(mut fit, round_picks[cur_pick], agg)
+                    agg = coag.cov.Novelty { edges: 0u64, histogram: [0u64; 9], milestones: [] }
+                }
+                cur_pick = res.pick_index
+                have_pick = true
+                agg.edges += nov.edges
+                for bi in 0..9u64 { agg.histogram[bi] += nov.histogram[bi] }
+                for mi in 0..nov.milestones.len() { agg.milestones.push(nov.milestones[mi]) }
+                stats.execs += 1u64
+                if res.rejected { stats.rejected += 1u64 } else { stats.accepted += 1u64 }
+                stats.novel_edges += nov.edges
+                for bi in 0..9u64 { edge_hist[bi] += nov.histogram[bi] }
+                milestones_total += nov.milestones.len()
+                let failed: bool = match res.failure { .Some(_) => true, .None => false }
+                if failed {
+                    let fail: Failure = match res.failure { .Some(f) => f, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
+                    stats.failures += 1u64
+                    stats.replayed += 1u64
+                    let rt: std.Tape = std.Tape.replaying_strict(std.slice.to_vec(res.draws))
+                    let rctx: Ctx = Ctx { worker: 0u64, iteration: spec.iteration, seed: spec.seed }
+                    let rcov: Coverage = T.run(mut rt, mut rctx)
+                    let exact: Option<str> = std.tape.check_exact(rt)
+                    let same: bool = match rcov.failure {
+                        .Some(again) => again.id == fail.id && exact is .None,
+                        .None => false,
+                    }
+                    if !same {
+                        stats.drifts += 1u64
+                    } else {
+                        let put: PutResult = put_failure(
+                            mut store,
+                            move std.slice.to_vec(res.draws),
+                            move nov.milestones.clone(),
+                            move coag.campaign.sorted_buckets(res.edges.view_of()),
+                            coag.campaign.failure_key(fail.id),
+                            coag.campaign.spec_energy(round_picks.view_of(), res.pick_index),
+                        )
+                        stats.recorded += 1u64
+                        let token: str = std.tape.replay_token(suite, spec.seed, std.slice.to_vec(res.draws))
+                        witnesses.push(Witness {
+                            id: fail.id,
+                            detail: fail.detail,
+                            token: token,
+                            seed: spec.seed,
+                            draws: std.slice.to_vec(res.draws),
+                            worker: 0u64,
+                            iteration: spec.iteration,
+                            edges: novel_eb.clone(),
+                            record: put.id,
+                        })
+                    }
+                } else if !res.rejected && nov.edges > 0u64 {
+                    let put: PutResult = put_record(
+                        mut store,
+                        move std.slice.to_vec(res.draws),
+                        move nov.milestones.clone(),
+                        move sorted_buckets(res.edges.view_of()),
+                        0u64,
+                        coag.campaign.spec_energy(round_picks.view_of(), res.pick_index),
+                    )
+                    if put.grew { stats.recorded += 1u64 }
+                }
+            }
+        }
+        if have_pick {
+            coag.fit.record(mut fit, round_picks[cur_pick], agg)
+        }
+        if !have_pick { round_done = true }
+        if options.stop_on_failure && cancel_tok.is_cancelled() { round_done = true }
+        round_no += 1u64
     }
+    let cancelled: bool = cancel_tok.is_cancelled()
+    std.tasks.CancelSource.close(move cancel_src)
+
     stats.corpus_after = coag.corpus.Store.len(store)
     stats.elapsed_ns = run_timer.elapsed_ns()
     stats.exec_per_s = if stats.elapsed_ns == 0u64 {
@@ -368,7 +707,31 @@ pub fn coag.campaign.run<T: Target>(
     stats.cancelled = cancelled
     stats.budget_exceeded = budget_exceeded
     let proof: verify.Proof<Verdict> = decide_proof(suite, stats, witnesses)
-    Run { proof: proof, stats: stats, failures: witnesses }
+    let run_text: str = std.time.format_rfc3339(std.sys.Clock.wall())
+    let cstat: coag.report.CorpusStat = coag.campaign.corpus_stat(store)
+    let mean_energy: f64 = if pick_count == 0u64 { 0.0 } else { energy_sum.to_f64() / pick_count.to_f64() }
+    let verdict: str = coag.campaign.verdict_name(proof)
+    let rows: u64 = 0u64
+    for bi in 0..9u64 {
+        if edge_hist[bi] > 0u64 { rows += 1u64 }
+    }
+    let ledger: coag.report.Entry = coag.campaign.make_entry(
+        run_text, suite, stats, options.fitness, cstat, mean_energy, verdict, coag.campaign.report_failures(witnesses.view_of()), rows, milestones_total,
+    )
+    if options.ledger.len() > 0u64 {
+        let appended: std.Result<(), std.sys.IoError> = try coag.report.append(options.ledger, coag.campaign.make_entry(
+            run_text, suite, stats, options.fitness, cstat, mean_energy, verdict, coag.campaign.report_failures(witnesses.view_of()), rows, milestones_total,
+        ))
+        match appended {
+            .Ok(_) => (),
+            .Err(_) => fail Error.Ledger { why: "ledger append failed" },
+        }
+    }
+    Run { proof: proof, stats: stats, failures: witnesses, ledger: ledger }
+}
+
+priv fn spec_energy(picks: [coag.fit.Pick], idx: u64) -> u32 {
+    if idx < picks.len() { picks[idx].energy } else { 1u32 }
 }
 
 priv fn decide_proof(suite: str, stats: Stats, witnesses: Vec<Witness>) -> verify.Proof<Verdict> {
@@ -438,10 +801,16 @@ pub fn coag.campaign.replay<T: Target>(options: Options, token: str) -> Run {
     let rp: std.tape.Replay = match decoded {
         .Some(v) => v,
         .None => {
+            let bledger: coag.report.Entry = coag.campaign.make_entry(
+                "replay", suite, stats, options.fitness,
+                coag.report.CorpusStat { entries: 0u64, minimised: 0u64, bytes: 0u64 },
+                0.0, "Unknown", [], 0u64, 0u64,
+            )
             return Run {
                 proof: verify.Proof.Unknown { reason: verify.UnknownReason.InvalidSpec, detail: "malformed bt1 token" },
                 stats: stats,
                 failures: [],
+                ledger: bledger,
             }
         },
     }
@@ -455,10 +824,16 @@ pub fn coag.campaign.replay<T: Target>(options: Options, token: str) -> Run {
     if drift is .Some(why) {
         stats.rejected = 1u64
         stats.drifts = 1u64
+        let ledge: coag.report.Entry = coag.campaign.make_entry(
+            "replay", suite, stats, options.fitness,
+            coag.report.CorpusStat { entries: 0u64, minimised: 0u64, bytes: 0u64 },
+            0.0, "Unknown", [], 0u64, 0u64,
+        )
         return Run {
             proof: verify.Proof.Unknown { reason: verify.UnknownReason.DriftedReplay, detail: "strict replay: ${why}" },
             stats: stats,
             failures: [],
+            ledger: ledge,
         }
     }
     let rejected: bool = cov.rejected
@@ -486,12 +861,26 @@ pub fn coag.campaign.replay<T: Target>(options: Options, token: str) -> Run {
                 witness: verify.Witness<Verdict>.Trace { steps: [Verdict.Failed] },
                 secondary: [],
             }
-            Run { proof: proof, stats: stats, failures: [witness] }
+            let ws: Vec<Witness> = [witness]
+            let ledge: coag.report.Entry = coag.campaign.make_entry(
+                "replay", suite, stats, options.fitness,
+                coag.report.CorpusStat { entries: 0u64, minimised: 0u64, bytes: 0u64 },
+                1.0, "Violated", coag.campaign.report_failures(ws), 0u64, 0u64,
+            )
+            Run { proof: proof, stats: stats, failures: ws, ledger: ledge }
         },
-        .None => Run {
-            proof: verify.Proof.Sampled { accepted: if rejected { 0u64 } else { 1u64 }, rejected: if rejected { 1u64 } else { 0u64 }, masked: 0u64 },
-            stats: stats,
-            failures: [],
+        .None => {
+            let ledge: coag.report.Entry = coag.campaign.make_entry(
+                "replay", suite, stats, options.fitness,
+                coag.report.CorpusStat { entries: 0u64, minimised: 0u64, bytes: 0u64 },
+                1.0, "Sampled", [], 0u64, 0u64,
+            )
+            Run {
+                proof: verify.Proof.Sampled { accepted: if rejected { 0u64 } else { 1u64 }, rejected: if rejected { 1u64 } else { 0u64 }, masked: 0u64 },
+                stats: stats,
+                failures: [],
+                ledger: ledge,
+            }
         },
     }
 }

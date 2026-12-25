@@ -5,6 +5,9 @@ Package {
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
         Dep { name: "coag.corpus" },
+        Dep { name: "coag.cov" },
+        Dep { name: "coag.fit" },
+        Dep { name: "coag.report" },
         Dep { name: "verify", source: .Blood },
     ]
 }

@@ -1,0 +1,179 @@
+namespace coag.gates
+
+priv fn g9_classes(draws: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = [0u64]
+    let a: u64 = if draws.len() > 0u64 { draws[0] } else { 0u64 }
+    let b: u64 = if draws.len() > 1u64 { draws[1] } else { 0u64 }
+    let c: u64 = if draws.len() > 2u64 { draws[2] } else { 0u64 }
+    out.push(100u64 + (c % 16u64))
+    for k in 1..=32u64 {
+        let mask: u64 = (1u64 << k) - 1u64
+        if (a & mask) == mask { out.push(k) }
+    }
+    for k in 1..=32u64 {
+        let mask: u64 = (1u64 << k) - 1u64
+        if (b & mask) == mask { out.push(50u64 + k) }
+    }
+    out
+}
+
+@derive(Copy)
+priv struct G9Target {}
+impl coag.campaign.Target for G9Target {
+    fn name() -> str { "g9-fixture" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
+        let b: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
+        let c: u64 = tape.uint_span(0u64, 15u64)
+        let draws: Vec<u64> = [a, b, c]
+        let cs: Vec<u64> = g9_classes(draws.view_of())
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        for i in 0..cs.len() {
+            edges.push(coag.corpus.EdgeBucket { slot: cs[i].to_u32(), bucket: 1u8 })
+        }
+        if (a & 0x3fu64) == 0x3fu64 && c == 7u64 {
+            let id: verify.FailureId = verify.FailureId.in_suite("coag.gates", "g9_prefix6", verify.FailureKind.Custom("prefix6"))
+            return coag.campaign.Coverage {
+                edges: edges,
+                failure: Option.Some(coag.campaign.Failure { id: id, detail: "low byte all ones" }),
+                rejected: false,
+            }
+        }
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+
+@derive(Copy)
+priv struct G9CovTarget {}
+impl coag.campaign.Target for G9CovTarget {
+    fn name() -> str { "g9-cov" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
+        let b: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
+        let c: u64 = tape.uint_span(0u64, 15u64)
+        let draws: Vec<u64> = [a, b, c]
+        let cs: Vec<u64> = g9_classes(draws.view_of())
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        for i in 0..cs.len() {
+            edges.push(coag.corpus.EdgeBucket { slot: cs[i].to_u32(), bucket: 1u8 })
+        }
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+priv fn g9_opts(name: str, seed: u64, workers: u64, dir: str, sched: coag.fit.Schedule, ledger: str) -> coag.campaign.Options {
+    coag.campaign.Options {
+        name: name.clone(),
+        seed: seed,
+        workers: workers,
+        max_execs: 4096u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 4096u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+        fitness: sched,
+        ledger: ledger.clone(),
+    }
+}
+
+test "gate G9 end to end campaign emits a ledger growth and edge counts are non zero" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all("ledger")?
+                    let sched: coag.fit.Schedule = coag.fit.Schedule { mode: .Fast }
+                    let opts: coag.campaign.Options = g9_opts("g9-fast", 0xC0A9_0009u64, 8u64, "/g9-fast", sched, "ledger/g9.jsonl")
+                    let fast: coag.campaign.Run = coag.campaign.run<G9Target>(opts)?
+                    let line: str = std.sys.Fs.read_text("ledger/g9.jsonl")?
+                    let got: coag.report.Entry = std.json.decode<coag.report.Entry>(line.trim())?
+                    assert got.schema_version == 1u32
+                    assert got.campaign == "g9-fast"
+                    assert got.execs == 4096u64
+                    assert got.edges > 0u64
+                    assert got.corpus.entries > 0u64
+                    assert got.corpus.minimised > 0u64
+                    assert got.corpus.bytes > 0u64
+                    assert fast.stats.drifts == 0u64
+                    assert got.failures.len() == fast.failures.len()
+                    assert got.edge_buckets > 0u64
+                    assert got.verdict == "Violated"
+                }
+            }
+        }
+    }
+}
+
+test "gate G9 Fast beats Explore on the fixture target" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let seed: u64 = 0xC0A9_0009u64
+                    let fast_opts: coag.campaign.Options = coag.campaign.Options {
+                        name: "g9-fast2", seed: seed, workers: 8u64, max_execs: 8192u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: "/g9-fast2", max_entries: 8192u64 },
+                        fitness: coag.fit.Schedule { mode: .Fast },
+                    }
+                    let explore_opts: coag.campaign.Options = coag.campaign.Options {
+                        name: "g9-explore", seed: seed, workers: 8u64, max_execs: 8192u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: "/g9-explore", max_entries: 8192u64 },
+                        fitness: coag.fit.Schedule { mode: .Explore },
+                    }
+                    let fast: coag.campaign.Run = coag.campaign.run<G9CovTarget>(fast_opts)?
+                    let explore: coag.campaign.Run = coag.campaign.run<G9CovTarget>(explore_opts)?
+                    let _ = dbg(fast.ledger.edges)
+                    let _ = dbg(explore.ledger.edges)
+                    assert fast.ledger.edges > explore.ledger.edges
+                }
+            }
+        }
+    }
+}
+
+test "gate G9 same seed reproduces the same failure set across workers 1 and 8" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let seed: u64 = 0xC0A9_0009u64
+                    let one_opts: coag.campaign.Options = g9_opts("g9-det", seed, 1u64, "/g9-w1", coag.fit.Schedule { mode: .Fast }, "")
+                    let eight_opts: coag.campaign.Options = g9_opts("g9-det", seed, 8u64, "/g9-w8", coag.fit.Schedule { mode: .Fast }, "")
+                    let one: coag.campaign.Run = coag.campaign.run<G9Target>(one_opts)?
+                    let eight: coag.campaign.Run = coag.campaign.run<G9Target>(eight_opts)?
+                    assert one.failures.len() == eight.failures.len()
+                    assert one.failures.len() > 0u64
+                    for i in 0..one.failures.len() {
+                        assert one.failures[i].id == eight.failures[i].id
+                        assert one.failures[i].token == eight.failures[i].token
+                    }
+                    assert one.ledger.edges == eight.ledger.edges
+                    assert one.ledger.corpus.entries == eight.ledger.corpus.entries
+                    assert one.ledger.edge_buckets == eight.ledger.edge_buckets
+                    assert one.stats.execs == eight.stats.execs
+                }
+            }
+        }
+    }
+}
+
+test "gate G9 run_campaign_example writes a real ledger line end to end" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all("ledger")?
+                    let r: coag.campaign.Run = coag.campaign.run_campaign_example(0xC0A9_000Au64, 512u64, "/g9-example", "ledger/example.jsonl")?
+                    assert r.stats.execs == 512u64
+                    let text: str = std.sys.Fs.read_text("ledger/example.jsonl")?
+                    let e: coag.report.Entry = std.json.decode<coag.report.Entry>(text.trim())?
+                    assert e.campaign == "coag-example"
+                    assert e.edges > 0u64
+                    assert e.corpus.entries > 0u64
+                }
+            }
+        }
+    }
+}
