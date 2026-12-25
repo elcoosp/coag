@@ -1,4 +1,313 @@
 namespace coag.fit
 
-/// Row owner: see ROADMAP.md (lane `fit`). Public contract: ARCHITECTURE.md §6.
-pub const coag.fit.MODULE: str = "fit"
+/// The power schedule family. `.Explore` round-robins the corpus, `.Exploit` takes the
+/// highest-energy parent, `.Fast` is AFLFast's hit-count decay, `.Rare` favours the rarest bucket.
+@derive(Copy, Eq, Show)
+pub enum Mode { Explore, Exploit, Fast, Rare }
+
+/// Fitness weights and power-schedule parameters (`ARCHITECTURE.md` §6.5).
+@derive(Copy)
+pub struct Schedule {
+    pub mode: Mode = .Fast,
+    pub explore_ratio: f64 = 0.7,
+    pub decay: f64 = 0.05,
+    pub max_energy: u32 = 64,
+    pub edges: f64 = 1.0,
+    pub semantic: f64 = 2.0,
+}
+
+/// One parent selection: the seed to mutate (`None` before the corpus has any entry), the
+/// number of mutation attempts its energy buys, and the assigned energy.
+@derive(Copy, Eq, Show)
+pub struct Pick {
+    pub parent: Option<coag.corpus.Id>,
+    pub mutations: u32,
+    pub energy: u32,
+}
+
+/// One mutated draw sequence, plus whether the sweep stage produced it.
+pub struct Mutation {
+    pub draws: Vec<u64>,
+    pub swept: bool,
+}
+
+@derive(Copy)
+priv struct HitCount {
+    priv id: coag.corpus.Id,
+    priv hits: u64,
+}
+
+@derive(Copy)
+priv struct Mark {
+    priv id: u64,
+    priv hits: u64,
+    priv ewma: f64,
+}
+
+/// The selection state: a SplitMix64 stream derived from the campaign seed, per-parent hit
+/// counts, and per-semantic-bucket watermark observations. Selection consumes only this state
+/// and the corpus, so the selection sequence is a function of the seed alone.
+pub struct Fit {
+    priv rng: std.rand.Rng,
+    priv cursor: u64,
+    priv hits: Vec<HitCount>,
+    priv marks: Vec<Mark>,
+}
+
+/// A fresh selector whose stream starts at `seed` (the campaign seed).
+pub fn Fit.new(seed: u64) -> Fit {
+    Fit {
+        rng: std.rand.seeded(seed),
+        cursor: 0u64,
+        hits: [],
+        marks: [],
+    }
+}
+
+/// How many times `id` has been selected as a parent and recorded.
+pub fn Fit.hits_of(f: Fit, id: coag.corpus.Id) -> u64 {
+    for i in 0..f.hits.len() {
+        if f.hits[i].id == id { return f.hits[i].hits }
+    }
+    0u64
+}
+
+/// Normalised EWMA watermark for semantic bucket `id`, in `[0, 1]`.
+pub fn Fit.watermark(f: Fit, id: u64) -> f64 {
+    for i in 0..f.marks.len() {
+        if f.marks[i].id == id { return f.marks[i].ewma }
+    }
+    0.0
+}
+
+/// Semantic half of the fitness: each raised semantic bucket contributes its normalised
+/// watermark delta (ADR-003: a binary rise is `1.0`, so the sum is the milestone count).
+pub fn coag.fit.semantic_delta(novelty: coag.cov.Novelty) -> f64 {
+    novelty.milestones.len().to_f64()
+}
+
+/// Hybrid fitness: edge novelty plus semantic watermark deltas. Allocation-free.
+pub fn coag.fit.score(s: Schedule, novelty: coag.cov.Novelty) -> f64 {
+    s.edges * novelty.edges.to_f64() + s.semantic * coag.fit.semantic_delta(novelty)
+}
+
+/// AFLFast-style energy: `clamp(1 + floor(score), 1, max_energy)` divided by
+/// `(1 + hits)^(1 + decay * hits)` in `.Fast` and `(1 + hits)` in every other mode, clamped
+/// to at least 1 (and at most `max_energy`).
+pub fn coag.fit.energy(s: Schedule, hits: u64, raw_score: f64) -> u32 {
+    let cap: f64 = s.max_energy.to_f64()
+    if cap <= 0.0 { return 0u32 }
+    let base: f64 = std.f64.floor(1.0 + raw_score)
+    let num: f64 = std.f64.max(1.0, std.f64.min(cap, base))
+    let exp: f64 = match s.mode {
+        .Fast => 1.0 + s.decay * hits.to_f64(),
+        _ => 1.0,
+    }
+    let denom: f64 = std.f64.pow(1.0 + hits.to_f64(), exp)
+    let raw: f64 = std.f64.floor(num / denom)
+    std.f64.max(1.0, std.f64.min(cap, raw)).to_u32()
+}
+
+/// Bitmask for draw slot `idx`: width `w` maps to `w - 1`; absent slots stay unmasked and width
+/// 0 maps to 0 without underflow (lifted from `compiler/runner/fuzz.blood`'s `fuzz_width_mask`).
+pub fn coag.fit.width_mask(widths: [u64], idx: u64) -> u64 {
+    if idx >= widths.len() { return std.u64.MAX }
+    let w: u64 = widths[idx]
+    if w == std.u64.MAX { std.u64.MAX } else { w.saturating_sub(1) }
+}
+
+/// One mutated draw sequence from `base`, lifted from `compiler/runner/fuzz.blood`:
+/// byte sweep (60%), bit-flip (10%), byte-havoc (10%), arithmetic ±1..16 (12%), splice from
+/// `other` (5%), trim/extend on a tape target (rest), all width-masked. `state` is the
+/// per-attempt SplitMix64 word, `slot` the round-robin draw index, `sweep` the sweep value.
+pub fn coag.fit.mutate(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64]) -> Mutation {
+    let n: u64 = base.len()
+    if n == 0u64 { return Mutation { draws: [], swept: false } }
+    let draws: Vec<u64> = std.slice.to_vec(base)
+    let at: u64 = if slot < n { slot } else { 0u64 }
+    let mask: u64 = coag.fit.width_mask(widths, at)
+    let roll: u64 = std.rand.splitmix_word(state, 0u64) % 100u64
+    if roll < 60u64 {
+        draws[at] = sweep & mask
+        return Mutation { draws: draws, swept: true }
+    }
+    if roll < 70u64 {
+        let bit: u64 = std.rand.splitmix_word(state, 1u64) % 64u64
+        draws[at] = (base[at] ^ (1u64 << bit)) & mask
+        return Mutation { draws: draws, swept: false }
+    }
+    if roll < 80u64 {
+        let lane: u64 = std.rand.splitmix_word(state, 1u64) % 8u64
+        let b: u64 = std.rand.splitmix_word(state, 2u64) & 255u64
+        let shift: u64 = lane * 8u64
+        let keep: u64 = std.u64.MAX ^ (255u64 << shift)
+        draws[at] = ((base[at] & keep) | (b << shift)) & mask
+        return Mutation { draws: draws, swept: false }
+    }
+    if roll < 92u64 {
+        let d: u64 = 1u64 + std.rand.splitmix_word(state, 1u64) % 16u64
+        let down: bool = std.rand.splitmix_word(state, 2u64) % 4u64 == 0u64 && base[at] >= d
+        draws[at] = (if down { base[at] - d } else { base[at].wrapping_add(d) }) & mask
+        return Mutation { draws: draws, swept: false }
+    }
+    if roll < 97u64 && other.len == n {
+        let from: u64 = std.rand.splitmix_word(state, 1u64) % n
+        draws[at] = other[from] & mask
+        return Mutation { draws: draws, swept: false }
+    }
+    if has_tape {
+        if std.rand.splitmix_word(state, 1u64) % 2u64 == 0u64 {
+            let cut: u64 = std.rand.splitmix_word(state, 2u64) % n
+            draws.truncate(cut)
+            return Mutation { draws: draws, swept: false }
+        }
+        draws.push(std.rand.splitmix_word(state, 3u64) & coag.fit.width_mask(widths, n))
+        return Mutation { draws: draws, swept: false }
+    }
+    draws[at] = sweep & mask
+    Mutation { draws: draws, swept: true }
+}
+
+priv fn record_score(s: Schedule, rec: view coag.corpus.Record) -> f64 {
+    s.edges * rec.edges.len().to_f64() + s.semantic * rec.tags.len().to_f64()
+}
+
+priv fn bump_hit(mut f: Fit, id: coag.corpus.Id) {
+    for i in 0..f.hits.len() {
+        if f.hits[i].id == id {
+            f.hits[i].hits += 1u64
+            return
+        }
+    }
+    f.hits.push(HitCount { id: id, hits: 1u64 })
+}
+
+priv fn note_mark(mut f: Fit, id: u64) {
+    for i in 0..f.marks.len() {
+        if f.marks[i].id == id {
+            f.marks[i].hits += 1u64
+            f.marks[i].ewma = f.marks[i].ewma + 0.25 * (1.0 - f.marks[i].ewma)
+            return
+        }
+    }
+    f.marks.push(Mark { id: id, hits: 1u64, ewma: 0.25 })
+}
+
+/// Updates hit counts and semantic watermarks after `pick` produced `novelty`.
+pub fn coag.fit.record(mut f: Fit, pick: Pick, novelty: coag.cov.Novelty) {
+    match pick.parent {
+        .Some(id) => bump_hit(mut f, id),
+        .None => (),
+    }
+    for i in 0..novelty.milestones.len() {
+        note_mark(mut f, novelty.milestones[i])
+    }
+}
+
+priv fn record_energy(s: Schedule, f: Fit, corp: view coag.corpus.Store, id: coag.corpus.Id) -> u32 {
+    let sc: f64 = match corp.get(id) {
+        .Some(rec) => record_score(s, rec),
+        .None => 0.0,
+    }
+    coag.fit.energy(s, f.hits_of(id), sc)
+}
+
+priv fn max_energy_index(s: Schedule, f: Fit, corp: view coag.corpus.Store, ids: [coag.corpus.Id]) -> u64 {
+    let best_i: u64 = 0u64
+    let best_e: u32 = 0u32
+    let have: bool = false
+    for i in 0..ids.len() {
+        let e: u32 = record_energy(s, f, corp, ids[i])
+        if !have || e > best_e {
+            best_i = i
+            best_e = e
+            have = true
+        }
+    }
+    best_i
+}
+
+priv fn slot_count(slots: [u32], counts: [u64], slot: u32) -> u64 {
+    for i in 0..slots.len() {
+        if slots[i] == slot { return counts[i] }
+    }
+    0u64
+}
+
+priv fn bump_slot(mut slots: Vec<u32>, mut counts: Vec<u64>, slot: u32) {
+    for i in 0..slots.len() {
+        if slots[i] == slot {
+            counts[i] += 1u64
+            return
+        }
+    }
+    slots.push(slot)
+    counts.push(1u64)
+}
+
+priv fn rarest_index(f: Fit, corp: view coag.corpus.Store, ids: [coag.corpus.Id]) -> u64 {
+    let slots: Vec<u32> = []
+    let counts: Vec<u64> = []
+    for i in 0..ids.len() {
+        match corp.get(ids[i]) {
+            .Some(rec) => {
+                for j in 0..rec.edges.len() {
+                    bump_slot(mut slots, mut counts, rec.edges[j].slot)
+                }
+            },
+            .None => (),
+        }
+    }
+    let best_i: u64 = 0u64
+    let best_rare: u64 = std.u64.MAX
+    let have: bool = false
+    for i in 0..ids.len() {
+        let rare: u64 = match corp.get(ids[i]) {
+            .Some(rec) => {
+                if rec.edges.len() == 0u64 {
+                    f.hits_of(ids[i])
+                } else {
+                    let m: u64 = std.u64.MAX
+                    for j in 0..rec.edges.len() {
+                        let c: u64 = slot_count(slots.view_of(), counts.view_of(), rec.edges[j].slot)
+                        if j == 0u64 || c < m { m = c }
+                    }
+                    m
+                }
+            },
+            .None => std.u64.MAX,
+        }
+        if !have || rare < best_rare {
+            best_i = i
+            best_rare = rare
+            have = true
+        }
+    }
+    best_i
+}
+
+/// Selects the next parent and its energy from the corpus under `s`.
+pub fn coag.fit.next(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> Pick {
+    let ids: Vec<coag.corpus.Id> = corp.ids()
+    let n: u64 = ids.len()
+    if n == 0u64 {
+        return Pick { parent: .None, mutations: 1u32, energy: 1u32 }
+    }
+    let idx: u64 = if s.mode == .Explore {
+        let at: u64 = f.cursor % n
+        f.cursor += 1u64
+        at
+    } else if f.rng.unit() < s.explore_ratio {
+        if s.mode == .Rare {
+            rarest_index(f, corp, ids.view_of())
+        } else {
+            f.rng.below(n)
+        }
+    } else {
+        max_energy_index(s, f, corp, ids.view_of())
+    }
+    let id: coag.corpus.Id = ids[idx]
+    let e: u32 = record_energy(s, f, corp, id)
+    let mutations: u32 = if e == 0u32 { 1u32 } else { e }
+    Pick { parent: .Some(id), mutations: mutations, energy: e }
+}
