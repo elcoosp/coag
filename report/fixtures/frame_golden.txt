@@ -1,0 +1,16 @@
++----------------------------------------------------------------------------+
+| coag report                                                                  |
+| campaign   kv-race                                                           |
+| run        2026-12-25T18:00:00Z                                              |
+| verdict    Sampled                                                           |
+| execs      1048576 (48211/s)                                                 |
+| edges      7181  buckets 9  milestones 12                                    |
+| corpus     2048 entries  311 minimised  1884160 bytes                        |
+| fitness    fast  mean 4.2  explore 0.7                                       |
+| failures   1                                                                 |
+|   0x9f3a  Linearizability  bt1_7_kv-race_7_1_0_42  minimised                 |
+|                                                                              |
+|                                                                              |
+|                                                                              |
+|                                                                              |
++----------------------------------------------------------------------------+

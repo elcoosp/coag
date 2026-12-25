@@ -19,7 +19,7 @@ rows:
   - id: R4  status: gated  gate: G4  deps: [R1]        est_agent_days: 5  lane: cov
   - id: R5  status: todo  gate: G5  deps: [R1, R2]    est_agent_days: 3  lane: fit
   - id: R6  status: gated  gate: G6  deps: [R0]        est_agent_days: 3  lane: gram
-  - id: R7  status: todo  gate: G7  deps: [R2]        est_agent_days: 2  lane: report
+  - id: R7  status: gated  gate: G7  deps: [R2]        est_agent_days: 2  lane: report
   - id: R8  status: todo  gate: G8  deps: [R4, R2]    est_agent_days: 2  lane: cov
 ```
 

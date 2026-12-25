@@ -1,0 +1,186 @@
+namespace coag.report.tests
+
+priv fn token() -> str {
+    std.tape.replay_token("kv-race", 7u64, [1u64, 0u64, 42u64])
+}
+
+/// The §5.2 sample line as a typed entry.
+pub fn coag.report.tests.sample_entry() -> coag.report.Entry {
+    coag.report.Entry {
+        schema_version: 1u32,
+        campaign: "kv-race",
+        run: "2026-12-25T18:00:00Z",
+        execs: 1_048_576u64,
+        exec_per_s: 48_211u64,
+        edges: 7_181u64,
+        edge_buckets: 9u64,
+        milestones: 12u64,
+        corpus: coag.report.CorpusStat { entries: 2_048u64, minimised: 311u64, bytes: 1_884_160u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 4.2f64, explore_ratio: 0.7f64 },
+        verdict: "Sampled",
+        failures: [
+            coag.report.Failure {
+                id: "0x9f3a",
+                kind: "Linearizability",
+                token: token(),
+                minimised: true,
+            },
+        ],
+    }
+}
+
+test "ledger line round-trips through std.json with every field intact" {
+    let e: coag.report.Entry = sample_entry()
+    let text: str = std.json.encode(e)
+    let got: coag.report.Entry = std.json.decode<coag.report.Entry>(text)?
+    assert got.schema_version == 1u32
+    assert got.campaign == "kv-race"
+    assert got.run == "2026-12-25T18:00:00Z"
+    assert got.execs == 1_048_576u64 && got.exec_per_s == 48_211u64
+    assert got.edges == 7_181u64 && got.edge_buckets == 9u64 && got.milestones == 12u64
+    assert got.corpus.entries == 2_048u64 && got.corpus.minimised == 311u64 && got.corpus.bytes == 1_884_160u64
+    assert got.fitness.mode == "fast"
+    assert got.fitness.mean_energy == 4.2f64 && got.fitness.explore_ratio == 0.7f64
+    assert got.verdict == "Sampled"
+    assert got.failures.len() == 1u64
+    assert got.failures[0u64].id == "0x9f3a"
+    assert got.failures[0u64].kind == "Linearizability"
+    assert got.failures[0u64].token.starts_with("bt1_")
+    assert got.failures[0u64].token == std.tape.replay_token("kv-race", 7u64, [1u64, 0u64, 42u64])
+    assert got.failures[0u64].minimised
+}
+
+test "append writes one JSON line per call and creates the ledger" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("ledger")?
+        let e: coag.report.Entry = sample_entry()
+        coag.report.append("ledger/campaign.jsonl", e)?
+        coag.report.append("ledger/campaign.jsonl", sample_entry())?
+        let text: str = std.sys.Fs.read_text("ledger/campaign.jsonl")?
+        let lines: Vec<str> = []
+        for line in text.lines() {
+            if line.trim().len() > 0u64 { lines.push(line.clone()) }
+        }
+        assert lines.len() == 2u64
+        let got: coag.report.Entry = std.json.decode<coag.report.Entry>(lines[0u64])?
+        assert got.campaign == "kv-race" && got.verdict == "Sampled"
+        let again: coag.report.Entry = std.json.decode<coag.report.Entry>(lines[1u64])?
+        assert again.edges == 7_181u64
+    }
+}
+
+test "ratchet passes on equal coverage and regresses on an edge drop" {
+    provide { std.sys.MemFs } {
+        let base: coag.report.Entry = sample_entry()
+        let equal: coag.report.Entry = sample_entry()
+        let v = coag.report.compare(base, equal)
+        assert v is .Pass
+        assert coag.report.Verdict.exit_code(v) == 0u64
+
+        let dropped: coag.report.Entry = coag.report.Entry {
+            schema_version: 1u32,
+            campaign: "kv-race",
+            run: "2026-12-25T18:01:00Z",
+            execs: 1_048_576u64,
+            exec_per_s: 48_211u64,
+            edges: 7_000u64,
+            edge_buckets: 9u64,
+            milestones: 12u64,
+            corpus: coag.report.CorpusStat { entries: 2_048u64, minimised: 311u64, bytes: 1_884_160u64 },
+            fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 4.2f64, explore_ratio: 0.7f64 },
+            verdict: "Sampled",
+            failures: [],
+        }
+        let v2 = coag.report.compare(base, dropped)
+        assert v2 is .Regress
+        assert coag.report.Verdict.exit_code(v2) == 1u64
+    }
+}
+
+test "ratchet regresses on a seeded bucket-count drop and on a milestone drop" {
+    let base: coag.report.Entry = sample_entry()
+    let lower: coag.report.Entry = coag.report.Entry {
+        schema_version: 1u32,
+        campaign: "kv-race",
+        run: "2026-12-25T18:01:00Z",
+        execs: 1_048_576u64,
+        exec_per_s: 48_211u64,
+        edges: 7_181u64,
+        edge_buckets: 8u64,
+        milestones: 12u64,
+        corpus: coag.report.CorpusStat { entries: 2_048u64, minimised: 311u64, bytes: 1_884_160u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 4.2f64, explore_ratio: 0.7f64 },
+        verdict: "Sampled",
+        failures: [],
+    }
+    let v = coag.report.compare(base, lower)
+    assert v is .Regress
+    assert coag.report.Verdict.exit_code(v) == 1u64
+
+    let fewer_ms: coag.report.Entry = coag.report.Entry {
+        schema_version: 1u32,
+        campaign: "kv-race",
+        run: "2026-12-25T18:02:00Z",
+        execs: 1_048_576u64,
+        exec_per_s: 48_211u64,
+        edges: 7_181u64,
+        edge_buckets: 9u64,
+        milestones: 11u64,
+        corpus: coag.report.CorpusStat { entries: 2_048u64, minimised: 311u64, bytes: 1_884_160u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 4.2f64, explore_ratio: 0.7f64 },
+        verdict: "Sampled",
+        failures: [],
+    }
+    let v2 = coag.report.compare(base, fewer_ms)
+    assert v2 is .Regress
+    assert coag.report.Verdict.exit_code(v2) == 1u64
+}
+
+test "ratchet reads ledgers from disk and picks the requested entry" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("ledger")?
+        let lower: coag.report.Entry = coag.report.Entry {
+            schema_version: 1u32,
+            campaign: "kv-race",
+            run: "2026-12-25T18:01:00Z",
+            execs: 1_000_000u64,
+            exec_per_s: 48_211u64,
+            edges: 7_000u64,
+            edge_buckets: 9u64,
+            milestones: 12u64,
+            corpus: coag.report.CorpusStat { entries: 2_048u64, minimised: 311u64, bytes: 1_884_160u64 },
+            fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 4.2f64, explore_ratio: 0.7f64 },
+            verdict: "Sampled",
+            failures: [],
+        }
+        coag.report.append("ledger/base.jsonl", sample_entry())?
+        coag.report.append("ledger/base.jsonl", sample_entry())?
+        coag.report.append("ledger/cur.jsonl", lower)?
+        let pass = coag.report.ratchet_at("ledger/base.jsonl", 1u64, "ledger/base.jsonl", 1u64)?
+        assert pass is .Pass
+        let fail = coag.report.ratchet("ledger/base.jsonl", "ledger/cur.jsonl")?
+        assert fail is .Regress
+        assert coag.report.Verdict.exit_code(fail) == 1u64
+    }
+}
+
+test "SARIF carries one rule per kind present and the token in result properties" {
+    let e: coag.report.Entry = sample_entry()
+    let s: str = coag.report.sarif(e)
+    assert s.contains("\"version\":\"2.1.0\"")
+    assert s.contains("\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\"")
+    assert s.contains("\"id\":\"Linearizability\"")
+    assert s.contains("\"ruleId\":\"Linearizability\"")
+    assert s.contains("\"token\":\"${token()}\"")
+}
+
+test "render is a 16-row frame and text ends with a newline" {
+    let e: coag.report.Entry = sample_entry()
+    let f = coag.report.render(e)
+    assert f.lines.len() == coag.report.FRAME_ROWS
+    let t: str = coag.report.Frame.text(f)
+    assert t.ends_with("\n")
+    assert t.contains("coag report")
+    assert t.contains("kv-race")
+}
+
