@@ -1,4 +1,296 @@
 namespace coag.report
 
-/// Row owner: see ROADMAP.md (lane `report`). Public contract: ARCHITECTURE.md §6.
+/// Row owner: see ROADMAP.md (lane `report`). Public contract: ARCHITECTURE.md §6.7.
 pub const coag.report.MODULE: str = "report"
+
+/// The ledger line format: one JSON object per line, `schema_version: 1` stays stable.
+pub const coag.report.SCHEMA_VERSION: u32 = 1u32
+
+/// Width of the plain-text frame's interior, in bytes (the full row is `FRAME_WIDTH + 4`).
+pub const coag.report.FRAME_WIDTH: u64 = 78u64
+
+/// Rows one rendered frame always has; the golden snapshot is 16 rows.
+pub const coag.report.FRAME_ROWS: u64 = 16u64
+
+/// The package failure set: every library failure is one of these variants.
+@derive(Copy, Eq, Show)
+pub enum coag.report.Error {
+    Empty,
+    Missing { at: u64 },
+}
+
+/// The corpus block of a ledger line.
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub struct coag.report.CorpusStat {
+    pub entries: u64,
+    pub minimised: u64,
+    pub bytes: u64,
+}
+
+/// The fitness block of a ledger line.
+@derive(std.Json, std.Eq, std.Show)
+pub struct coag.report.FitnessStat {
+    pub mode: str,
+    pub mean_energy: f64,
+    pub explore_ratio: f64,
+}
+
+/// One promoted failure, as recorded in a ledger line (§5.2).
+@derive(std.Json, std.Eq, std.Show)
+pub struct coag.report.Failure {
+    pub id: str,
+    pub kind: str,
+    pub token: str,
+    pub minimised: bool,
+}
+
+/// One campaign ledger line (ARCHITECTURE §5.2). The JSON keys are the field names below.
+@derive(std.Json, std.Eq, std.Show)
+pub struct coag.report.Entry {
+    pub schema_version: u32,
+    pub campaign: str,
+    pub run: str,
+    pub execs: u64,
+    pub exec_per_s: u64,
+    pub edges: u64,
+    pub edge_buckets: u64,
+    pub milestones: u64,
+    pub corpus: CorpusStat,
+    pub fitness: FitnessStat,
+    pub verdict: str,
+    pub failures: Vec<Failure>,
+}
+
+/// The ratchet outcome: `Pass` when the current ledger keeps the baseline's
+/// `(edges, edge_buckets, milestones)` lexicographically, `Regress` on the first dropped field.
+@derive(Eq, Show)
+pub enum coag.report.Verdict {
+    Pass,
+    Regress { field: str, baseline: u64, current: u64 },
+}
+
+/// The process exit code the CI ratchet maps a verdict to: 0 for `Pass`, 1 for `Regress`.
+pub fn coag.report.Verdict.exit_code(v: Verdict) -> u64 {
+    match v {
+        Verdict.Pass => 0u64,
+        Verdict.Regress { .. } => 1u64,
+    }
+}
+
+/// A rendered plain-text frame: one fixed-width row per line. The TUI snapshot is this
+/// frame's `text`; `pkg/tui` is not in the package store, so the frame is plain text.
+@derive(std.Eq, std.Show)
+pub struct coag.report.Frame {
+    pub lines: Vec<str>,
+}
+
+/// The frame as text: rows joined by `\n`, with a trailing newline.
+pub fn coag.report.Frame.text(f: Frame) -> str {
+    let out: str = ""
+    for i in 0..f.lines.len() {
+        if i > 0u64 { out.push_byte('\n') }
+        out.push(f.lines[i])
+    }
+    out.push_byte('\n')
+    out
+}
+
+/// Appends one ledger line for `e` to `path` (creates it when missing, one JSON object per
+/// line, trailing newline). Never rewrites earlier lines.
+pub fn coag.report.append(path: str, e: Entry) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let line: Vec<u8> = std.bytes.of_str("${std.json.encode(e)}\n")
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Append)?
+    defer std.sys.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, line.view_of())?
+}
+
+@derive(std.Json)
+priv struct SarifText {
+    text: str,
+}
+
+@derive(std.Json)
+priv struct SarifRule {
+    id: str,
+    name: str,
+    @std.Json(rename: "shortDescription") short_description: SarifText,
+}
+
+@derive(std.Json)
+priv struct SarifDriver {
+    name: str,
+    version: str,
+    rules: Vec<SarifRule>,
+}
+
+@derive(std.Json)
+priv struct SarifTool {
+    driver: SarifDriver,
+}
+
+@derive(std.Json)
+priv struct SarifProperties {
+    token: str,
+    id: str,
+    minimised: bool,
+}
+
+@derive(std.Json)
+priv struct SarifResult {
+    @std.Json(rename: "ruleId") rule_id: str,
+    level: str,
+    message: SarifText,
+    properties: SarifProperties,
+}
+
+@derive(std.Json)
+priv struct SarifRun {
+    tool: SarifTool,
+    results: Vec<SarifResult>,
+}
+
+@derive(std.Json)
+priv struct SarifLog {
+    @std.Json(rename: "$$schema") schema: str,
+    version: str,
+    runs: Vec<SarifRun>,
+}
+
+/// Builds a SARIF 2.1.0 document for the failures recorded in `e`: one rule per distinct
+/// `Failure.kind` present (first-seen order) and one result per failure, carrying the
+/// `bt1_` token in `properties.token`.
+pub fn coag.report.sarif(e: Entry) -> str {
+    let kinds: Vec<str> = []
+    for i in 0..e.failures.len() {
+        let k = e.failures[i].kind.clone()
+        let seen: bool = false
+        for j in 0..kinds.len() {
+            if kinds[j] == k { seen = true }
+        }
+        if !seen { kinds.push(k) }
+    }
+    let rules: Vec<SarifRule> = []
+    for i in 0..kinds.len() {
+        rules.push(SarifRule {
+            id: kinds[i].clone(),
+            name: kinds[i].clone(),
+            short_description: SarifText { text: "coag failure kind ${kinds[i]}" },
+        })
+    }
+    let results: Vec<SarifResult> = []
+    for i in 0..e.failures.len() {
+        results.push(SarifResult {
+            rule_id: e.failures[i].kind.clone(),
+            level: "error",
+            message: SarifText { text: "${e.failures[i].kind} failure ${e.failures[i].id}" },
+            properties: SarifProperties {
+                token: e.failures[i].token.clone(),
+                id: e.failures[i].id.clone(),
+                minimised: e.failures[i].minimised,
+            },
+        })
+    }
+    let log = SarifLog {
+        schema: "https://json.schemastore.org/sarif-2.1.0.json",
+        version: "2.1.0",
+        runs: [
+            SarifRun {
+                tool: SarifTool {
+                    driver: SarifDriver { name: "coag", version: "0.1.0", rules: rules },
+                },
+                results: results,
+            },
+        ],
+    }
+    std.json.encode(log)
+}
+
+/// Whether `current` keeps `baseline`'s `(edges, edge_buckets, milestones)` lexicographically.
+/// Any drop is a `Regress`; equal or larger coverage is `Pass`.
+pub fn coag.report.compare(baseline: Entry, current: Entry) -> Verdict {
+    if current.edges < baseline.edges {
+        return .Regress { field: "edges", baseline: baseline.edges, current: current.edges }
+    }
+    if current.edges > baseline.edges { return .Pass }
+    if current.edge_buckets < baseline.edge_buckets {
+        return .Regress { field: "edge_buckets", baseline: baseline.edge_buckets, current: current.edge_buckets }
+    }
+    if current.edge_buckets > baseline.edge_buckets { return .Pass }
+    if current.milestones < baseline.milestones {
+        return .Regress { field: "milestones", baseline: baseline.milestones, current: current.milestones }
+    }
+    .Pass
+}
+
+priv fn ledger_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let t = line.trim()
+        if t.len() > 0u64 { out.push(t) }
+    }
+    out
+}
+
+priv fn read_entry_at(path: str, at: u64) -> Entry needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Error } {
+    let lines = ledger_lines(std.sys.Fs.read_text(path)?)
+    if lines.len() == 0u64 { fail Error.Empty }
+    if at >= lines.len() { fail Error.Missing { at: at } }
+    std.json.decode<Entry>(lines[at])?
+}
+
+/// The ratchet applied to the last ledger line of `baseline` and of `current`.
+pub fn coag.report.ratchet(baseline: str, current: str) -> Verdict needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Error } {
+    let bi: u64 = last_line_of(baseline)?
+    let ci: u64 = last_line_of(current)?
+    ratchet_at(baseline, bi, current, ci)?
+}
+
+/// The ratchet applied to an explicit 0-based non-empty line of each ledger.
+pub fn coag.report.ratchet_at(baseline: str, baseline_line: u64, current: str, current_line: u64) -> Verdict needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Error } {
+    let b: Entry = read_entry_at(baseline, baseline_line)?
+    let c: Entry = read_entry_at(current, current_line)?
+    compare(b, c)
+}
+
+priv fn last_line_of(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Error } {
+    let lines = ledger_lines(std.sys.Fs.read_text(path)?)
+    if lines.len() == 0u64 { fail Error.Empty }
+    lines.len() - 1u64
+}
+
+priv fn fit_end(s: str, width: u64) -> str {
+    if s.len() >= width { s[0..width] } else { "${s}${std.text.repeat(" ", width - s.len())}" }
+}
+
+priv fn frame_row(inner: str) -> str {
+    "| ${fit_end(inner, FRAME_WIDTH - 2u64)} |"
+}
+
+priv fn failure_row(f: Failure) -> str {
+    let state: str = if f.minimised { "minimised" } else { "raw" }
+    "  ${f.id}  ${f.kind}  ${f.token}  ${state}"
+}
+
+/// Renders a 16-row plain-text frame for one ledger entry: header stats, then up to five
+/// failure rows. Deterministic for a given entry; no clock, no environment.
+pub fn coag.report.render(e: Entry) -> Frame {
+    let border: str = "+${std.text.repeat("-", FRAME_WIDTH - 2u64)}+"
+    let lines: Vec<str> = []
+    lines.push(border.clone())
+    lines.push(frame_row("coag report"))
+    lines.push(frame_row("campaign   ${e.campaign}"))
+    lines.push(frame_row("run        ${e.run}"))
+    lines.push(frame_row("verdict    ${e.verdict}"))
+    lines.push(frame_row("execs      ${e.execs} (${e.exec_per_s}/s)"))
+    lines.push(frame_row("edges      ${e.edges}  buckets ${e.edge_buckets}  milestones ${e.milestones}"))
+    lines.push(frame_row("corpus     ${e.corpus.entries} entries  ${e.corpus.minimised} minimised  ${e.corpus.bytes} bytes"))
+    lines.push(frame_row("fitness    ${e.fitness.mode}  mean ${e.fitness.mean_energy}  explore ${e.fitness.explore_ratio}"))
+    lines.push(frame_row("failures   ${e.failures.len()}"))
+    for i in 0..5u64 {
+        if i < e.failures.len() { lines.push(frame_row(failure_row(e.failures[i]))) }
+        else if i == 4u64 && e.failures.len() > 5u64 { lines.push(frame_row("  +${e.failures.len() - 5u64} more")) }
+        else { lines.push(frame_row("")) }
+    }
+    lines.push(border.clone())
+    Frame { lines: lines }
+}

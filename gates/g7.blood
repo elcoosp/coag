@@ -1,0 +1,186 @@
+namespace coag.gates
+
+// Gate G7 — `coag.report`: ledger JSONL round-trip, SARIF 2.1.0 structure, CI ratchet, frame golden.
+
+priv fn g7_token(name: str, seed: u64, draws: Vec<u64>) -> str {
+    std.tape.replay_token(name, seed, draws)
+}
+
+priv fn g7_entry(edges: u64, tags: str) -> coag.report.Entry {
+    let failures: Vec<coag.report.Failure> = []
+    if tags == "one" {
+        failures.push(coag.report.Failure {
+            id: "0x9f3a",
+            kind: "Linearizability",
+            token: g7_token("kv-race", 7u64, [1u64, 0u64, 42u64]),
+            minimised: true,
+        })
+    } else if tags == "two" {
+        failures.push(coag.report.Failure {
+            id: "0x9f3a",
+            kind: "Linearizability",
+            token: g7_token("kv-race", 7u64, [1u64, 0u64, 42u64]),
+            minimised: true,
+        })
+        failures.push(coag.report.Failure {
+            id: "0x4d10",
+            kind: "Deadlock",
+            token: g7_token("kv-race", 9u64, [3u64, 5u64]),
+            minimised: false,
+        })
+    }
+    coag.report.Entry {
+        schema_version: 1u32,
+        campaign: "kv-race",
+        run: "2026-12-25T18:00:00Z",
+        execs: 1_048_576u64,
+        exec_per_s: 48_211u64,
+        edges: edges,
+        edge_buckets: 9u64,
+        milestones: 12u64,
+        corpus: coag.report.CorpusStat { entries: 2_048u64, minimised: 311u64, bytes: 1_884_160u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 4.2f64, explore_ratio: 0.7f64 },
+        verdict: "Sampled",
+        failures: failures,
+    }
+}
+
+@derive(std.Json)
+priv struct G7Text {
+    text: str,
+}
+
+@derive(std.Json)
+priv struct G7Rule {
+    id: str,
+    name: str,
+    @std.Json(rename: "shortDescription") short_description: G7Text,
+}
+
+@derive(std.Json)
+priv struct G7Driver {
+    name: str,
+    version: str,
+    rules: Vec<G7Rule>,
+}
+
+@derive(std.Json)
+priv struct G7Tool {
+    driver: G7Driver,
+}
+
+@derive(std.Json)
+priv struct G7Props {
+    token: str,
+    id: str,
+    minimised: bool,
+}
+
+@derive(std.Json)
+priv struct G7Result {
+    @std.Json(rename: "ruleId") rule_id: str,
+    level: str,
+    message: G7Text,
+    properties: G7Props,
+}
+
+@derive(std.Json)
+priv struct G7Run {
+    tool: G7Tool,
+    results: Vec<G7Result>,
+}
+
+@derive(std.Json)
+priv struct G7Log {
+    @std.Json(rename: "$$schema") schema: str,
+    version: str,
+    runs: Vec<G7Run>,
+}
+
+test "gate G7: ledger line round-trips through std.json and append writes one JSON line per call" {
+    let e: coag.report.Entry = g7_entry(7_181u64, "one")
+    let text: str = std.json.encode(e)
+    assert text.starts_with("{") && text.ends_with("}")
+    let got: coag.report.Entry = std.json.decode<coag.report.Entry>(text)?
+    assert got.schema_version == 1u32
+    assert got.campaign == "kv-race" && got.run == "2026-12-25T18:00:00Z"
+    assert got.execs == 1_048_576u64 && got.exec_per_s == 48_211u64
+    assert got.edges == 7_181u64 && got.edge_buckets == 9u64 && got.milestones == 12u64
+    assert got.corpus.entries == 2_048u64 && got.corpus.minimised == 311u64 && got.corpus.bytes == 1_884_160u64
+    assert got.fitness.mode == "fast"
+    assert got.fitness.mean_energy == 4.2f64 && got.fitness.explore_ratio == 0.7f64
+    assert got.verdict == "Sampled"
+    assert got.failures.len() == 1u64
+    assert got.failures[0u64].id == "0x9f3a" && got.failures[0u64].kind == "Linearizability"
+    assert got.failures[0u64].token == g7_token("kv-race", 7u64, [1u64, 0u64, 42u64])
+    assert got.failures[0u64].minimised
+
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("ledger")?
+        coag.report.append("ledger/kv-race.jsonl", g7_entry(7_181u64, "one"))?
+        coag.report.append("ledger/kv-race.jsonl", g7_entry(7_200u64, "one"))?
+        let ledger: str = std.sys.Fs.read_text("ledger/kv-race.jsonl")?
+        let lines: Vec<str> = []
+        for line in ledger.lines() {
+            if line.trim().len() > 0u64 { lines.push(line.clone()) }
+        }
+        assert lines.len() == 2u64
+        let first: coag.report.Entry = std.json.decode<coag.report.Entry>(lines[0u64])?
+        let second: coag.report.Entry = std.json.decode<coag.report.Entry>(lines[1u64])?
+        assert first.edges == 7_181u64 && second.edges == 7_200u64
+        assert second.schema_version == 1u32
+    }
+}
+
+test "gate G7: SARIF is 2.1.0 with one rule per kind present and each token in result properties" {
+    let e: coag.report.Entry = g7_entry(7_181u64, "two")
+    let raw: str = coag.report.sarif(e)
+    assert raw.contains("\"version\":\"2.1.0\"")
+    let log: G7Log = std.json.decode<G7Log>(raw)?
+    assert log.schema == "https://json.schemastore.org/sarif-2.1.0.json"
+    assert log.version == "2.1.0"
+    assert log.runs.len() == 1u64
+    let run: G7Run = log.runs[0u64]
+    assert run.tool.driver.name == "coag"
+    assert run.tool.driver.rules.len() == 2u64
+    assert run.tool.driver.rules[0u64].id == "Linearizability"
+    assert run.tool.driver.rules[1u64].id == "Deadlock"
+    assert run.results.len() == 2u64
+    assert run.results[0u64].rule_id == "Linearizability"
+    assert run.results[1u64].rule_id == "Deadlock"
+    assert run.results[0u64].properties.token.starts_with("bt1_")
+    assert run.results[0u64].properties.token == g7_token("kv-race", 7u64, [1u64, 0u64, 42u64])
+    assert run.results[1u64].properties.token == g7_token("kv-race", 9u64, [3u64, 5u64])
+    assert run.results[0u64].properties.minimised && !run.results[1u64].properties.minimised
+}
+
+test "gate G7: ratchet is zero on equal coverage and non-zero on a seeded coverage drop" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("ledger")?
+        coag.report.append("ledger/base.jsonl", g7_entry(7_181u64, "one"))?
+        coag.report.append("ledger/equal.jsonl", g7_entry(7_181u64, "one"))?
+        coag.report.append("ledger/drop.jsonl", g7_entry(7_139u64, "one"))?
+        let equal = coag.report.ratchet("ledger/base.jsonl", "ledger/equal.jsonl")?
+        assert equal is .Pass
+        assert coag.report.Verdict.exit_code(equal) == 0u64
+        let drop = coag.report.ratchet("ledger/base.jsonl", "ledger/drop.jsonl")?
+        assert drop is .Regress
+        assert coag.report.Verdict.exit_code(drop) != 0u64
+        match drop {
+            .Regress { field, baseline, current } => {
+                assert field == "edges"
+                assert baseline == 7_181u64 && current == 7_139u64
+            },
+            .Pass => assert false,
+        }
+    }
+}
+
+test "gate G7: rendered 16-row frame matches the golden snapshot" {
+    let e: coag.report.Entry = g7_entry(7_181u64, "one")
+    let frame = coag.report.render(e)
+    assert frame.lines.len() == 16u64
+    let got: str = coag.report.Frame.text(frame)
+    let golden: str = provide { std.sys.Host } { std.sys.Fs.read_text("report/fixtures/frame_golden.txt")? }
+    assert got == golden
+}
