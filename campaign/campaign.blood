@@ -1,4 +1,540 @@
 namespace coag.campaign
 
-/// Row owner: see ROADMAP.md (lane `campaign`). Public contract: ARCHITECTURE.md §6.
-pub const coag.campaign.MODULE: str = "campaign"
+/// The campaign package failure set: every library failure is one of these variants.
+pub enum Error {
+    Store { why: str },
+    InvalidOptions { why: str },
+}
+
+/// A target-reported failure: identity from `pkg/verify`, human detail from the target.
+pub struct Failure {
+    pub id: verify.FailureId,
+    pub detail: str,
+}
+
+/// What one target execution observed: edge-bucket novelty, an optional failure, and whether the
+/// tape marked the candidate rejected.
+pub struct Coverage {
+    pub edges: Vec<coag.corpus.EdgeBucket>,
+    pub failure: Option<Failure>,
+    pub rejected: bool,
+}
+
+/// A passing execution with no recorded edges.
+pub fn coag.campaign.Coverage.pass() -> Coverage {
+    Coverage { edges: [], failure: Option.None, rejected: false }
+}
+
+/// A passing execution with the recorded edge-bucket novelty.
+pub fn coag.campaign.Coverage.hit(move edges: Vec<coag.corpus.EdgeBucket>) -> Coverage {
+    Coverage { edges: edges, failure: Option.None, rejected: false }
+}
+
+/// A failing execution carrying a `pkg/verify` failure id.
+pub fn coag.campaign.Coverage.fail(move id: verify.FailureId, move detail: str) -> Coverage {
+    Coverage { edges: [], failure: Option.Some(Failure { id: id, detail: detail }), rejected: false }
+}
+
+/// Per-execution metadata handed to the target. Deterministic: it is derived from the seed
+/// algebra alone, never from wall clock or worker scheduling.
+@derive(Copy, Eq, Show)
+pub struct Ctx {
+    pub worker: u64,
+    pub iteration: u64,
+    pub seed: u64,
+}
+
+/// The campaign target: a statically dispatched entry point (ADR-008). A `fn` pointer value is
+/// neither `Portable` nor `Shareable` in Blood 0.0.23, so it cannot cross a worker boundary; a
+/// trait bound compiles the worker loop per target with no runtime value to capture.
+pub trait coag.campaign.Target {
+    fn name() -> str;
+    fn run(mut tape: std.Tape, mut ctx: Ctx) -> Coverage;
+}
+
+/// Campaign configuration (ARCHITECTURE §6.2; `fitness` is deferred to R5 by ADR-007).
+pub struct Options {
+    pub name: str,
+    pub seed: u64 = 0u64,
+    pub workers: u64 = 0u64,
+    pub max_execs: u64 = 0u64,
+    pub max_secs: u64 = 0u64,
+    pub stop_on_failure: bool = true,
+    pub corpus: coag.corpus.Options = .{},
+    pub exec_timeout_ns: u64 = 5_000_000_000u64,
+}
+
+/// Ledger-ready campaign counters.
+pub struct Stats {
+    pub execs: u64,
+    pub accepted: u64,
+    pub rejected: u64,
+    pub failures: u64,
+    pub recorded: u64,
+    pub replayed: u64,
+    pub drifts: u64,
+    pub overlapped: u64,
+    pub novel_edges: u64,
+    pub corpus_before: u64,
+    pub corpus_after: u64,
+    pub workers: u64,
+    pub elapsed_ns: u64,
+    pub exec_per_s: u64,
+    pub cancelled: bool,
+    pub budget_exceeded: bool,
+}
+
+/// One strictly replayed failure, with the `bt1_` token that reproduces it serially.
+pub struct Witness {
+    pub id: verify.FailureId,
+    pub detail: str,
+    pub token: str,
+    pub seed: u64,
+    pub draws: Vec<u64>,
+    pub worker: u64,
+    pub iteration: u64,
+    pub edges: Vec<coag.corpus.EdgeBucket>,
+    pub record: Option<coag.corpus.Id>,
+}
+
+/// The `Proof<A>` payload: a campaign either passed its trials or observed a failure.
+@derive(Copy, Eq)
+pub enum Verdict {
+    Passed,
+    Failed,
+}
+
+/// What a campaign run decided, in `pkg/verify`'s proof lattice, plus its ledger stats and the
+/// witnesses the coordinator strictly replayed.
+pub struct Run {
+    pub proof: verify.Proof<Verdict>,
+    pub stats: Stats,
+    pub failures: Vec<Witness>,
+}
+
+/// `worker_seed = splitmix_word(campaign_seed, worker + 1)` (ARCHITECTURE §4.1).
+pub fn coag.campaign.worker_seed(seed: u64, worker: u64) -> u64 {
+    std.rand.splitmix_word(seed, worker + 1u64)
+}
+
+/// `trial_seed = splitmix_word(worker_seed, iteration + 1)` (ARCHITECTURE §4.1).
+pub fn coag.campaign.trial_seed(seed: u64, worker: u64, iteration: u64) -> u64 {
+    let ws: u64 = coag.campaign.worker_seed(seed, worker)
+    std.rand.splitmix_word(ws, iteration + 1u64)
+}
+
+/// The COG1 `failure` field for a `FailureId`: FNV-1a of `FailureId.text`, never zero.
+pub fn coag.campaign.failure_key(id: verify.FailureId) -> u64 {
+    let h: u64 = std.hash.fnv1a(verify.FailureId.text(id))
+    if h == 0u64 { 1u64 } else { h }
+}
+
+priv struct FailEvent {
+    id: verify.FailureId,
+    detail: str,
+    seed: u64,
+    draws: Vec<u64>,
+    worker: u64,
+    iteration: u64,
+    edges: Vec<coag.corpus.EdgeBucket>,
+}
+
+priv struct WorkerOutcome {
+    execs: u64,
+    accepted: u64,
+    rejected: u64,
+    novel_edges: u64,
+    overlapped: u64,
+    failures: Vec<FailEvent>,
+    budget_exceeded: bool,
+}
+
+priv fn worker_limit(max_execs: u64, workers: u64, worker: u64) -> u64 {
+    if max_execs == 0u64 { return 0u64 }
+    let base: u64 = max_execs / workers
+    let rem: u64 = max_execs % workers
+    if worker < rem { base + 1u64 } else { base }
+}
+
+priv fn worker_loop<T: Target>(
+    seed: u64,
+    worker: u64,
+    limit: u64,
+    stop_on_failure: bool,
+    exec_timeout_ns: u64,
+    deadline_ns: u64,
+    cancel: std.tasks.CancelToken,
+) -> WorkerOutcome needs { std.tasks.Tasks, std.sys.Clock } {
+    let outcome: WorkerOutcome = WorkerOutcome {
+        execs: 0u64, accepted: 0u64, rejected: 0u64, novel_edges: 0u64, overlapped: 0u64,
+        failures: [], budget_exceeded: false,
+    }
+    let wseed: u64 = coag.campaign.worker_seed(seed, worker)
+    let timer: std.time.Timer = std.time.Timer.start()
+    let i: u64 = 0u64
+    while limit == 0u64 || i < limit {
+        if cancel.is_cancelled() { break }
+        if deadline_ns > 0u64 && timer.elapsed_ns() >= deadline_ns {
+            outcome.budget_exceeded = true
+            break
+        }
+        let tseed: u64 = std.rand.splitmix_word(wseed, i + 1u64)
+        let tape: std.Tape = std.tape.fresh(tseed)
+        let ctx: Ctx = Ctx { worker: worker, iteration: i, seed: tseed }
+        let started: u64 = timer.elapsed_ns()
+        let cov: Coverage = T.run(mut tape, mut ctx)
+        let ended: u64 = timer.elapsed_ns()
+        let saw_cancel: bool = cancel.is_cancelled()
+        if saw_cancel { outcome.overlapped += 1u64 }
+        if ended - started > exec_timeout_ns {
+            outcome.budget_exceeded = true
+            break
+        }
+        let rejected: bool = cov.rejected
+        let edge_count: u64 = cov.edges.len()
+        outcome.execs += 1u64
+        if rejected { outcome.rejected += 1u64 } else { outcome.accepted += 1u64 }
+        outcome.novel_edges += edge_count
+        let failed_event: Option<FailEvent> = match move cov.failure {
+            .Some(fail) => Option.Some(FailEvent {
+                id: fail.id,
+                detail: fail.detail,
+                seed: tseed,
+                draws: std.Tape.used_draws(tape),
+                worker: worker,
+                iteration: i,
+                edges: cov.edges.clone(),
+            }),
+            .None => Option.None,
+        }
+        match move failed_event {
+            .Some(ev) => {
+                outcome.failures.push(move ev)
+                if stop_on_failure && !saw_cancel { cancel.cancel() }
+            },
+            .None => (),
+        }
+        i += 1u64
+    }
+    outcome
+}
+
+priv fn resolve_workers(requested: u64) -> u64 needs { std.tasks.Tasks, std.sys.Env } {
+    if requested > 0u64 { return requested }
+    let raw: Option<str> = std.sys.Env.var("BLOOD_JOBS")
+    match raw {
+        .Some(text) => {
+            let parsed: Option<u64> = try {
+                .Some(std.num.parse_u64(text)?)
+            } catch {
+                std.Malformed { .. } => Option.None,
+                std.Overflow { .. } => Option.None,
+            }
+            match parsed {
+                .Some(n) => if n > 0u64 { n } else { fallback_width() },
+                .None => fallback_width(),
+            }
+        },
+        .None => fallback_width(),
+    }
+}
+
+priv fn fallback_width() -> u64 needs { std.tasks.Tasks } {
+    let w: u64 = std.tasks.Tasks.width()
+    if w > 0u64 { w } else { 1u64 }
+}
+
+priv fn zero_stats() -> Stats {
+    Stats {
+        execs: 0u64, accepted: 0u64, rejected: 0u64, failures: 0u64, recorded: 0u64,
+        replayed: 0u64, drifts: 0u64, overlapped: 0u64, novel_edges: 0u64,
+        corpus_before: 0u64, corpus_after: 0u64, workers: 0u64, elapsed_ns: 0u64,
+        exec_per_s: 0u64, cancelled: false, budget_exceeded: false,
+    }
+}
+
+/// Runs the campaign: `workers` loops on `Tasks`, each its own seed ladder
+/// (`worker_seed` then `trial_seed`), each failure strictly replayed by the coordinator on a
+/// fresh tape before it is recorded in the corpus. Returns `Proof<Verdict>`: `Violated` only
+/// after a serial replay reproduced the same `FailureId`, otherwise `Sampled`, or `Unknown`
+/// when nothing ran, a replay drifted, or a budget was exceeded.
+pub fn coag.campaign.run<T: Target>(
+    options: Options,
+) -> Run needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Error } {
+    let opened: std.Result<coag.corpus.Store, coag.corpus.Error> = try coag.corpus.Store.open(options.corpus)
+    let store: coag.corpus.Store = match opened {
+        .Ok(s) => s,
+        .Err(_) => fail Error.Store { why: "corpus store open failed" },
+    }
+    let offered: str = T.name()
+    let suite: str = if options.name.len() == 0u64 {
+        if offered.len() == 0u64 { "campaign" } else { offered }
+    } else {
+        options.name.clone()
+    }
+    let workers: u64 = resolve_workers(options.workers)
+    let corpus_before: u64 = coag.corpus.Store.len(store)
+    let deadline_ns: u64 = if options.max_secs == 0u64 {
+        0u64
+    } else {
+        options.max_secs.saturating_mul(1_000_000_000u64)
+    }
+    let run_timer: std.time.Timer = std.time.Timer.start()
+    let cancel_src: std.tasks.CancelSource = std.tasks.CancelSource.new()
+    let cancel_tok: std.tasks.CancelToken = cancel_src.token()
+    let outcomes: Vec<WorkerOutcome> = std.tasks.run_workers<WorkerOutcome>(workers, |w: u64| -> WorkerOutcome {
+        worker_loop<T>(
+            options.seed,
+            w,
+            worker_limit(options.max_execs, workers, w),
+            options.stop_on_failure,
+            options.exec_timeout_ns,
+            deadline_ns,
+            cancel_tok,
+        )
+    })
+    let cancelled: bool = cancel_tok.is_cancelled()
+    std.tasks.CancelSource.close(move cancel_src)
+
+    let stats: Stats = zero_stats()
+    stats.workers = workers
+    stats.corpus_before = corpus_before
+    let witnesses: Vec<Witness> = []
+    let remaining: Vec<WorkerOutcome> = outcomes
+    let budget_exceeded: bool = false
+    while remaining.len() > 0u64 {
+        let outcome: WorkerOutcome = try { remaining.swap_remove(0u64)? } catch { std.NotFound {} => break }
+        stats.execs += outcome.execs
+        stats.accepted += outcome.accepted
+        stats.rejected += outcome.rejected
+        stats.novel_edges += outcome.novel_edges
+        stats.overlapped += outcome.overlapped
+        if outcome.budget_exceeded { budget_exceeded = true }
+        let events: Vec<FailEvent> = outcome.failures
+        while events.len() > 0u64 {
+            let ev: FailEvent = try { events.swap_remove(0u64)? } catch { std.NotFound {} => break }
+            stats.failures += 1u64
+            stats.replayed += 1u64
+            // Coordinator-side strict serial replay: fresh tape from the recorded draws,
+            // same entry point, same FailureId, and every recorded draw consumed exactly.
+            let rt: std.Tape = std.Tape.replaying_strict(ev.draws)
+            let rctx: Ctx = Ctx { worker: ev.worker, iteration: ev.iteration, seed: ev.seed }
+            let rcov: Coverage = T.run(mut rt, mut rctx)
+            let exact: Option<str> = std.tape.check_exact(rt)
+            let same: bool = match rcov.failure {
+                .Some(again) => again.id == ev.id && exact is .None,
+                .None => false,
+            }
+            if !same {
+                stats.drifts += 1u64
+                continue
+            }
+            let record: coag.corpus.Record = coag.corpus.Record {
+                draws: ev.draws.clone(),
+                spans: [],
+                tags: [],
+                edges: ev.edges.clone(),
+                failure: coag.campaign.failure_key(ev.id),
+                energy: 1u32,
+                exec_ns: 0u64,
+            }
+            let put: std.Result<coag.corpus.Id, coag.corpus.Error> = try store.put(record)
+            let rid: Option<coag.corpus.Id> = match put {
+                .Ok(id) => Option.Some(id),
+                .Err(_) => fail Error.Store { why: "corpus store put failed" },
+            }
+            let token: str = std.tape.replay_token(suite, ev.seed, ev.draws)
+            witnesses.push(Witness {
+                id: ev.id,
+                detail: ev.detail,
+                token: token,
+                seed: ev.seed,
+                draws: ev.draws,
+                worker: ev.worker,
+                iteration: ev.iteration,
+                edges: ev.edges,
+                record: rid,
+            })
+            stats.recorded += 1u64
+        }
+    }
+    stats.corpus_after = coag.corpus.Store.len(store)
+    stats.elapsed_ns = run_timer.elapsed_ns()
+    stats.exec_per_s = if stats.elapsed_ns == 0u64 {
+        0u64
+    } else {
+        stats.execs.saturating_mul(1_000_000_000u64) / stats.elapsed_ns
+    }
+    stats.cancelled = cancelled
+    stats.budget_exceeded = budget_exceeded
+    let proof: verify.Proof<Verdict> = decide_proof(suite, stats, witnesses)
+    Run { proof: proof, stats: stats, failures: witnesses }
+}
+
+priv fn decide_proof(suite: str, stats: Stats, witnesses: Vec<Witness>) -> verify.Proof<Verdict> {
+    if stats.drifts > 0u64 {
+        return verify.Proof.Unknown {
+            reason: verify.UnknownReason.DriftedReplay,
+            detail: "${suite}: ${stats.drifts} witness replay(s) did not reproduce the recorded FailureId",
+        }
+    }
+    if witnesses.len() > 0u64 {
+        let witness: Witness = witnesses[0u64]
+        let secondary: Vec<verify.FailureId> = []
+        for i in 1..witnesses.len() {
+            let id: verify.FailureId = witnesses[i].id.clone()
+            let seen: bool = false
+            for j in 0..secondary.len() {
+                if secondary[j] == id { seen = true }
+            }
+            if !seen && id != witness.id { secondary.push(id) }
+        }
+        return verify.Proof.Violated {
+            id: witness.id,
+            detail: witness.detail,
+            witness: verify.Witness<Verdict>.Trace { steps: [Verdict.Failed] },
+            secondary: secondary,
+        }
+    }
+    if stats.budget_exceeded {
+        return verify.Proof.Unknown {
+            reason: verify.UnknownReason.BudgetExceeded,
+            detail: "${suite}: budget ${stats.elapsed_ns}ns spent before a verdict",
+        }
+    }
+    if stats.execs == 0u64 {
+        return verify.Proof.Unknown {
+            reason: verify.UnknownReason.NoTrials,
+            detail: "${suite}: no execution ran (cancelled or empty budget)",
+        }
+    }
+    if stats.accepted == 0u64 {
+        return verify.Proof.Unknown {
+            reason: verify.UnknownReason.AllRejected,
+            detail: "${suite}: all ${stats.execs} executions were rejected",
+        }
+    }
+    verify.Proof.Sampled { accepted: stats.accepted, rejected: stats.rejected, masked: 0u64 }
+}
+
+/// Replays one `bt1_` token serially and strictly on a fresh `std.Tape.replaying_strict` tape,
+/// returning the same `FailureId` when the target still fails. Workers are ignored.
+pub fn coag.campaign.replay<T: Target>(options: Options, token: str) -> Run {
+    let offered: str = T.name()
+    let suite: str = if options.name.len() == 0u64 {
+        if offered.len() == 0u64 { "campaign" } else { offered }
+    } else {
+        options.name.clone()
+    }
+    let stats: Stats = zero_stats()
+    stats.workers = 1u64
+    stats.replayed = 1u64
+    let decoded: Option<std.tape.Replay> = try {
+        .Some(std.tape.decode_token(token)?)
+    } catch {
+        std.Malformed { .. } => Option.None,
+        std.Overflow { .. } => Option.None,
+    }
+    let rp: std.tape.Replay = match decoded {
+        .Some(v) => v,
+        .None => {
+            return Run {
+                proof: verify.Proof.Unknown { reason: verify.UnknownReason.InvalidSpec, detail: "malformed bt1 token" },
+                stats: stats,
+                failures: [],
+            }
+        },
+    }
+    let draws: Vec<u64> = rp.draws.clone()
+    let seed: u64 = rp.seed
+    let tape: std.Tape = std.Tape.replaying_strict(draws)
+    let ctx: Ctx = Ctx { worker: 0u64, iteration: 0u64, seed: seed }
+    let cov: Coverage = T.run(mut tape, mut ctx)
+    let drift: Option<str> = std.tape.check_exact(tape)
+    stats.execs = 1u64
+    if drift is .Some(why) {
+        stats.rejected = 1u64
+        stats.drifts = 1u64
+        return Run {
+            proof: verify.Proof.Unknown { reason: verify.UnknownReason.DriftedReplay, detail: "strict replay: ${why}" },
+            stats: stats,
+            failures: [],
+        }
+    }
+    let rejected: bool = cov.rejected
+    if rejected { stats.rejected = 1u64 } else { stats.accepted = 1u64 }
+    stats.novel_edges = cov.edges.len()
+    let failed: Option<Failure> = move cov.failure
+    match move failed {
+        .Some(fail) => {
+            let token_out: str = std.tape.replay_token(suite, seed, draws)
+            let witness: Witness = Witness {
+                id: fail.id,
+                detail: fail.detail,
+                token: token_out,
+                seed: seed,
+                draws: draws,
+                worker: 0u64,
+                iteration: 0u64,
+                edges: cov.edges.clone(),
+                record: Option.None,
+            }
+            stats.failures = 1u64
+            let proof: verify.Proof<Verdict> = verify.Proof.Violated {
+                id: witness.id.clone(),
+                detail: witness.detail.clone(),
+                witness: verify.Witness<Verdict>.Trace { steps: [Verdict.Failed] },
+                secondary: [],
+            }
+            Run { proof: proof, stats: stats, failures: [witness] }
+        },
+        .None => Run {
+            proof: verify.Proof.Sampled { accepted: if rejected { 0u64 } else { 1u64 }, rejected: if rejected { 1u64 } else { 0u64 }, masked: 0u64 },
+            stats: stats,
+            failures: [],
+        },
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn budget_loop<T: Target>(
+    seed: u64,
+    worker: u64,
+    iterations: u64,
+    cancel: std.tasks.CancelToken,
+) -> u64 needs { std.tasks.Tasks, std.sys.Clock } {
+    let wseed: u64 = std.rand.splitmix_word(seed, worker + 1u64)
+    let timer: std.time.Timer = std.time.Timer.start()
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < iterations {
+        if cancel.is_cancelled() { break }
+        let tseed: u64 = std.rand.splitmix_word(wseed, i + 1u64)
+        let tape: std.Tape = std.tape.fresh(tseed)
+        let ctx: Ctx = Ctx { worker: worker, iteration: i, seed: tseed }
+        let started: u64 = timer.elapsed_ns()
+        let cov: Coverage = T.run(mut tape, mut ctx)
+        let ended: u64 = timer.elapsed_ns()
+        let rejected: bool = cov.rejected
+        total += 1u64
+        total += cov.edges.len()
+        if rejected { total += 1u64 }
+        if ended - started > 5_000_000_000u64 { total += 1u64 }
+        match move cov.failure {
+            .Some(_) => total += 1u64,
+            .None => (),
+        }
+        i += 1u64
+    }
+    total
+}
+
+/// Runs `iterations` steady-state iterations of the driver loop under
+/// `@budget(max_heap_allocs: 0)`; a target that allocates nothing (no tape draws, no edges)
+/// makes the driver itself allocate zero heap. Returns the number of iterations completed.
+pub fn coag.campaign.budget_check<T: Target>(seed: u64, iterations: u64) -> u64 needs { std.tasks.Tasks, std.sys.Clock } {
+    let src: std.tasks.CancelSource = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move src)
+    let tok: std.tasks.CancelToken = src.token()
+    budget_loop<T>(seed, 0u64, iterations, tok)
+}
