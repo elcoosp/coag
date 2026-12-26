@@ -1,0 +1,86 @@
+namespace coag.examples
+
+/// The two-fiber step used by the scheduler quickstart: read the shared cell, draw a delay,
+/// yield half the time, then write back the incremented value.
+priv fn sched_worker(s: coag.sched.Sched, mut cell: coag.sched.Cell<u64>) {
+    let cid: u64 = s.begin(s.draw(1u64), 1u64)
+    let v: u64 = coag.sched.Cell.get(mut cell, s)
+    let delay: u64 = s.draw(2u64)
+    if delay == 0u64 { s.yield_point() }
+    coag.sched.Cell.set(mut cell, s, v + 1u64)
+    s.end(cid, v + 1u64)
+}
+
+/// Runs the built-in example campaign on the real filesystem, decodes the ledger line it
+/// appended, opens the corpus it wrote, and prints a one-line summary of each.
+test "quickstart: run the built-in campaign example and read its ledger line and corpus" {
+    provide { std.sys.SystemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all(".coag/quickstart")?
+                    let run: coag.campaign.Run = coag.campaign.run_campaign_example(
+                        0xC0A9_0013u64,
+                        512u64,
+                        ".coag/quickstart/corpus",
+                        ".coag/quickstart/ledger.jsonl",
+                    )?
+                    let text: str = std.sys.Fs.read_text(".coag/quickstart/ledger.jsonl")?
+                    let lines: Vec<str> = text.lines()
+                    let last: u64 = lines.len() - 1u64
+                    let entry: coag.report.Entry = std.json.decode<coag.report.Entry>(lines[last].trim())?
+                    let _ = dbg("campaign=${entry.campaign} seed=0xC0A90013 execs=${entry.execs} edges=${entry.edges} edge_buckets=${entry.edge_buckets} failures=${entry.failures.len()} verdict=${entry.verdict}")
+                    assert entry.schema_version == 1u32
+                    assert entry.campaign == "coag-example"
+                    assert entry.execs == 512u64
+                    assert entry.failures.len() == run.failures.len()
+
+                    let store: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options {
+                        dir: ".coag/quickstart/corpus",
+                        max_entries: 4096u64,
+                    })?
+                    let total: u64 = coag.corpus.Store.len(store)
+                    let minimised: coag.corpus.Minimised = coag.corpus.Store.minimise(store, coag.corpus.Slots { slots: [] })
+                    let _ = dbg("corpus entries=${total} minimised=${minimised.kept.len()} covered_slots=${minimised.covered.len()} headroom=${minimised.headroom}")
+                    assert total > 0u64
+                    assert minimised.kept.len() <= total
+                }
+            }
+        }
+    }
+}
+
+/// Runs two fibers over one owned `Cell` on a single tape, prints the schedule's report, then
+/// replays the witness token strictly and checks the tape was read exactly.
+test "quickstart: schedule two fibers on one tape and replay the witness strictly" {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+        let plan: coag.sched.Plan = coag.sched.Plan {
+            threads: 2u32,
+            steps: 24u32,
+            depth: 3u32,
+            mode: coag.sched.Mode.Pct,
+        }
+        let cell = coag.sched.Cell.new<u64>(0u64)
+        let tape: std.Tape = std.tape.fresh(0xC0A9_0013u64)
+        let (calls, report) = coag.sched.run_report(mut tape, plan, |s: coag.sched.Sched| -> Vec<coag.sched.HistCall> {
+            let s1 = s
+            let s2 = s
+            let _t1 = s.fork(|| -> () { sched_worker(s1, mut cell) })
+            let _t2 = s.fork(|| -> () { sched_worker(s2, mut cell) })
+            s.calls()
+        })
+        let _ = dbg("sched calls=${calls.len()} frames=${report.frames} steps=${report.steps} complete=${report.complete} token=${report.token[0..16]}")
+        assert calls.len() == 2u64
+
+        let cell2 = coag.sched.Cell.new<u64>(0u64)
+        let replayed: coag.sched.Replayed<Vec<coag.sched.HistCall>> = coag.sched.replay(plan, report.token, |s: coag.sched.Sched| -> Vec<coag.sched.HistCall> {
+            let s1 = s
+            let s2 = s
+            let _t1 = s.fork(|| -> () { sched_worker(s1, mut cell2) })
+            let _t2 = s.fork(|| -> () { sched_worker(s2, mut cell2) })
+            s.calls()
+        })?
+        let _ = dbg("sched replay exact=${replayed.exact}")
+        assert replayed.exact
+    }
+}
