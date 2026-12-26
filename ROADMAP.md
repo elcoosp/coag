@@ -26,6 +26,7 @@ rows:
   - id: R13 status: done gate: G13 deps: []          est_agent_days: 1  lane: docs
   - id: R12 status: active  gate: G12 deps: [R2]  est_agent_days: 0.5  lane: campaign
   - id: R10 status: done  gate: G10 deps: [R1, R2, R7]  est_agent_days: 2  lane: cli
+  - id: R17 status: gated gate: G17 deps: []          est_agent_days: 0.5 lane: docs
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -286,6 +287,23 @@ nested `coag.cli.api` package so `gates/` can test them without depending on the
 on a fixture (run emits a ledger, replay reproduces a recorded `FailureId`, cmin reduces entries
 and bytes, ratchet exits 1 on a coverage drop and 0 on equal coverage); `blood build` produces
 a binary that runs (`evidence/G10.md`).
+
+## R17 — contract sync
+
+**Depends:** none. **Est:** 0.5 agent-day. **Lane:** docs (`ARCHITECTURE.md`, `README.md` fact fixes,
+`gates/g17.blood`, `evidence/G17.md`, this row).
+
+The architecture was written before the lanes; ADR-001..011 amended several contracts. Rewrite the
+affected ARCHITECTURE sections so they state what shipped, mark deferred work (native coverage pass,
+WASM, native trap catching, `pkg/tui` binding, SoA/SIMD tables, campaign `ReachTracker` wiring) as
+deferred, and add a "Contract delta" table mapping each ADR to the section that reflects it.
+
+**Gate G17** — `blood test -k 'gate G17'`: the architecture's externally visible invariants hold
+in-process — `EDGE_SLOTS == SAT_SLOTS == 65536`, the nine bucket-class boundaries, `SCHEMA_VERSION
+== 1`, frame constants, documented `Options`/`Schedule`/`Plan` field names and defaults, COG1
+header/version and body-only content id, ratchet exit codes, and the live/deferred engine tuple.
+
+---
 
 ## Definition of done for any row
 
