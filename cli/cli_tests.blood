@@ -129,3 +129,42 @@ test "ratchet passes on equal coverage and regresses on a drop" {
         }
     }
 }
+
+test "render_run prints a readable block report with a FAIL and next command" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let run: coag.campaign.Run = coag.cli.api.run_example(0xC0A9_000Au64, 512u64, 1u64, "", "/cli-report")?
+                    assert run.failures.len() > 0u64
+                    let text: str = coag.cli.api.render_run(run, 0xC0A9_000Au64, coag.cli.api.Style.Plain)
+                    assert text.contains("FAIL  ")
+                    assert text.contains("next")
+                    assert text.contains("coag replay ${run.failures[0u64].token.clone()}")
+                    assert !text.contains("verdict=")
+                }
+            }
+        }
+    }
+}
+
+test "style_for enables colour only with --color and without NO_COLOR" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.unset("NO_COLOR")
+        assert coag.cli.api.style_for(false) is coag.cli.api.Style.Plain
+        assert coag.cli.api.style_for(true) is coag.cli.api.Style.Color
+        std.sys.Env.Test.set("NO_COLOR", "1")
+        assert coag.cli.api.style_for(true) is coag.cli.api.Style.Plain
+        std.sys.Env.Test.unset("NO_COLOR")
+    }
+}
+
+test "render_ratchet marks Pass and Regress and colours strip clean" {
+    let pass_plain: str = coag.cli.api.render_ratchet(coag.report.Verdict.Pass, coag.cli.api.Style.Plain)
+    assert pass_plain.contains("✔ Pass")
+    let regress: coag.report.Verdict = coag.report.Verdict.Regress { field: "edges", baseline: 1200u64, current: 900u64 }
+    let plain: str = coag.cli.api.render_ratchet(regress, coag.cli.api.Style.Plain)
+    let colour: str = coag.cli.api.render_ratchet(regress, coag.cli.api.Style.Color)
+    assert coag.cli.api.strip_ansi(colour) == plain
+    assert plain.contains("1,200")
+}

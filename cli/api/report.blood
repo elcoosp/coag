@@ -1,0 +1,180 @@
+namespace coag.cli.api
+
+/// How the CLI paints its report: `Plain` is the default, stable text; `Color` wraps spans in
+/// ANSI SGR escapes (verdict red/green, token cyan, dim labels).
+@derive(Copy, Eq, Show)
+pub enum Style {
+    Plain,
+    Color,
+}
+
+/// The style a command renders with: `--color` asks for `Color`, but a non-empty `NO_COLOR`
+/// environment variable (no-color.org) always forces `Plain`. Without `--color`, `Plain`.
+pub fn coag.cli.api.style_for(color: bool) -> Style needs { std.sys.Env } {
+    if !color { return Style.Plain }
+    match std.sys.Env.var("NO_COLOR") {
+        .Some(v) => if v.len > 0u64 { Style.Plain } else { Style.Color },
+        .None => Style.Color,
+    }
+}
+
+/// `s` with every ANSI SGR escape sequence (`ESC [ ... m`) removed: the plain twin of a colour
+/// report.
+pub fn coag.cli.api.strip_ansi(s: str) -> str {
+    let out: str = ""
+    let b: [u8] = s
+    let n: u64 = s.len
+    let i: u64 = 0u64
+    let start: u64 = 0u64
+    while i < n {
+        if b[i] == 27u8 && i + 1u64 < n && b[i + 1u64] == 91u8 {
+            let j: u64 = i + 2u64
+            while j < n && b[j] != 109u8 { j += 1u64 }
+            if j < n {
+                if i > start { out.push(s[start..i]) }
+                i = j + 1u64
+                start = i
+                continue
+            }
+        }
+        i += 1u64
+    }
+    if start < n { out.push(s[start..n]) }
+    out
+}
+
+priv const RULE: str = "----------------------------------------"
+priv const LABEL_WIDTH: u64 = 10u64
+
+priv fn paint(style: Style, code: str, body: str) -> str {
+    match style {
+        .Plain => body.clone(),
+        .Color => "\x1b[${code}m${body}\x1b[0m",
+    }
+}
+
+priv fn label(style: Style, name: str) -> str {
+    let pad: str = ""
+    pad.push_pad_end(name, LABEL_WIDTH, std.text.Char(32u32))
+    paint(style, "2", pad)
+}
+
+priv fn row(style: Style, name: str, value: str) -> str {
+    "${label(style, name)}${value}\n"
+}
+
+priv fn rule() -> str {
+    "${RULE}\n"
+}
+
+priv fn heading(style: Style, text: str) -> str {
+    "${paint(style, "1", text)}\n"
+}
+
+priv fn group_digits(n: u64) -> str {
+    let digits: str = "${n}"
+    let out: str = ""
+    let len: u64 = digits.len
+    let i: u64 = 0u64
+    while i < len {
+        if i > 0u64 && (len - i) % 3u64 == 0u64 { out.push(",") }
+        out.push(digits[i..i + 1u64])
+        i += 1u64
+    }
+    out
+}
+
+priv fn unit(n: u64, one: str, many: str) -> str {
+    if n == 1u64 { one.clone() } else { many.clone() }
+}
+
+priv fn verdict_painted(style: Style, verdict: str) -> str {
+    if verdict == "Violated" || verdict == "Failed" {
+        paint(style, "31", verdict)
+    } else {
+        paint(style, "32", verdict)
+    }
+}
+
+/// The human report for a campaign `run`: header (campaign, seed in hex, workers), a stats block
+/// with thousands separators and units, and — when a witness was recorded — a `FAIL` block with
+/// the detail, shrunk witness size, `FailureId` and `bt1_` token, then a `next` block naming the
+/// exact replay command.
+pub fn coag.cli.api.render_run(run: coag.campaign.Run, seed: u64, style: Style) -> str {
+    let e: coag.report.Entry = run.ledger
+    let out: str = ""
+    out.push(heading(style, "coag run"))
+    out.push(row(style, "campaign", e.campaign))
+    out.push(row(style, "seed", "0x${std.text.fmt_hex_u64(seed, 0u64)}"))
+    out.push(row(style, "workers", "${run.stats.workers}"))
+    out.push(row(style, "verdict", verdict_painted(style, e.verdict)))
+    out.push(rule())
+    out.push(row(style, "execs", "${group_digits(e.execs)} execs · ${group_digits(e.exec_per_s)} exec/s"))
+    out.push(row(style, "edges", "${group_digits(e.edges)} edges · ${group_digits(e.edge_buckets)} ${unit(e.edge_buckets, "bucket class", "bucket classes")}"))
+    out.push(row(style, "corpus", "${group_digits(e.corpus.entries)} -> ${group_digits(e.corpus.minimised)} entries · ${group_digits(e.corpus.bytes)} bytes"))
+    out.push(row(style, "failures", "${group_digits(e.failures.len())}"))
+    if run.failures.len() > 0u64 {
+        let token: str = run.failures[0u64].token.clone()
+        out.push("\n")
+        out.push("${paint(style, "31", "FAIL")}  ${run.failures[0u64].detail.clone()}\n")
+        out.push(row(style, "  witness", "${group_digits(run.failures[0u64].draws.len())} ${unit(run.failures[0u64].draws.len(), "draw", "draws")}"))
+        out.push(row(style, "  failure", verify.FailureId.text(run.failures[0u64].id)))
+        out.push(row(style, "  token", paint(style, "36", token)))
+        if run.failures.len() > 1u64 {
+            out.push(row(style, "  more", "${group_digits(run.failures.len() - 1u64)} further failures (first shown)"))
+        }
+        out.push("\n")
+        out.push(heading(style, "next"))
+        out.push("  coag replay ${paint(style, "36", token)}\n")
+    }
+    out
+}
+
+/// The human report for a strict replay: the token, then a confirmation — `✔ reproduced` with
+/// the `FailureId` when the token still fails, `✔ passes` when it does not, `✘ error` otherwise.
+pub fn coag.cli.api.render_replay(run: coag.campaign.Run, token: str, style: Style) -> str {
+    let out: str = ""
+    out.push(heading(style, "coag replay"))
+    out.push(row(style, "token", paint(style, "36", token)))
+    match run.proof {
+        .Violated { id, detail, .. } => {
+            out.push(row(style, "result", paint(style, "31", "✔ reproduced  ${verify.FailureId.text(id)}")))
+            out.push(row(style, "detail", detail))
+        },
+        .Sampled { .. } => out.push(row(style, "result", paint(style, "32", "✔ passes"))),
+        .Proved { .. } => out.push(row(style, "result", paint(style, "32", "✔ passes"))),
+        .Bounded { .. } => out.push(row(style, "result", paint(style, "32", "✔ passes"))),
+        .Unknown { detail, .. } => {
+            out.push(row(style, "result", paint(style, "31", "✘ error")))
+            out.push(row(style, "detail", detail))
+        },
+    }
+    out
+}
+
+/// The human report for a corpus minimisation: before/after entries and bytes.
+pub fn coag.cli.api.render_cmin(r: CminReport, style: Style) -> str {
+    let out: str = ""
+    out.push(heading(style, "coag corpus cmin"))
+    out.push(rule())
+    out.push(row(style, "entries", "${group_digits(r.before_entries)} -> ${group_digits(r.after_entries)} entries"))
+    out.push(row(style, "bytes", "${group_digits(r.before_bytes)} B -> ${group_digits(r.after_bytes)} B"))
+    out
+}
+
+/// The human report for a coverage ratchet: `✔ Pass`, or `✘ Regress` with the dropped field and
+/// its baseline/current values.
+pub fn coag.cli.api.render_ratchet(v: coag.report.Verdict, style: Style) -> str {
+    let out: str = ""
+    out.push(heading(style, "coag ratchet"))
+    out.push(rule())
+    match v {
+        .Pass => out.push(row(style, "result", paint(style, "32", "✔ Pass"))),
+        .Regress { field, baseline, current } => {
+            out.push(row(style, "result", paint(style, "31", "✘ Regress  ${field}")))
+            out.push(row(style, "baseline", "${group_digits(baseline)}"))
+            out.push(row(style, "current", "${group_digits(current)}"))
+        },
+    }
+    out
+}

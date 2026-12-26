@@ -1,0 +1,122 @@
+namespace coag.gates
+
+// Gate G25 — the CLI human report renderer: aligned blocks, ANSI colour, NO_COLOR, replay
+// confirmation.
+
+priv fn has_esc(s: str) -> bool {
+    let b: [u8] = s
+    let i: u64 = 0u64
+    while i < b.len {
+        if b[i] == 27u8 { return true }
+        i += 1u64
+    }
+    false
+}
+
+test "gate G25 plain run report has header, stats, FAIL and next blocks and is deterministic" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let run: coag.campaign.Run = coag.cli.api.run_example(0xC0A9_000Au64, 512u64, 1u64, "", "/g25-run")?
+                    assert run.failures.len() > 0u64
+                    let plain: str = coag.cli.api.render_run(run, 0xC0A9_000Au64, coag.cli.api.Style.Plain)
+                    let again: str = coag.cli.api.render_run(run, 0xC0A9_000Au64, coag.cli.api.Style.Plain)
+                    assert plain == again
+                    assert !has_esc(plain)
+                    assert plain.contains("coag run")
+                    assert plain.contains("campaign  coag-example")
+                    assert plain.contains("seed      0xc0a9000a")
+                    assert plain.contains("workers   1")
+                    assert plain.contains("exec/s")
+                    assert plain.contains("1 bucket class")
+                    assert plain.contains(" -> ")
+                    assert plain.contains("FAIL  ")
+                    assert plain.contains(run.failures[0u64].detail.clone())
+                    assert plain.contains(verify.FailureId.text(run.failures[0u64].id))
+                    assert plain.contains(run.failures[0u64].token.clone())
+                    assert plain.contains("draws") || plain.contains("draw")
+                    assert plain.contains("next")
+                    assert plain.contains("coag replay ${run.failures[0u64].token.clone()}")
+                }
+            }
+        }
+    }
+}
+
+test "gate G25 colour wraps only in ANSI and strips back to plain" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let run: coag.campaign.Run = coag.cli.api.run_example(0xC0A9_000Au64, 512u64, 1u64, "", "/g25-colour")?
+                    let plain: str = coag.cli.api.render_run(run, 0xC0A9_000Au64, coag.cli.api.Style.Plain)
+                    let colour: str = coag.cli.api.render_run(run, 0xC0A9_000Au64, coag.cli.api.Style.Color)
+                    assert has_esc(colour)
+                    assert colour.contains("\x1b[2m")
+                    assert colour.contains("\x1b[36m")
+                    assert colour.contains("\x1b[31m")
+                    assert coag.cli.api.strip_ansi(colour) == plain
+                }
+            }
+        }
+    }
+}
+
+test "gate G25 NO_COLOR forces the plain style even with --color" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.unset("NO_COLOR")
+        assert coag.cli.api.style_for(false) is coag.cli.api.Style.Plain
+        assert coag.cli.api.style_for(true) is coag.cli.api.Style.Color
+        std.sys.Env.Test.set("NO_COLOR", "1")
+        assert coag.cli.api.style_for(true) is coag.cli.api.Style.Plain
+        std.sys.Env.Test.unset("NO_COLOR")
+    }
+}
+
+test "gate G25 replay reads as a confirmation for a failure and for a pass" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let run: coag.campaign.Run = coag.cli.api.run_example(0xC0A9_000Au64, 512u64, 1u64, "", "/g25-replay")?
+                    let token: str = run.failures[0u64].token.clone()
+                    let id_text: str = verify.FailureId.text(run.failures[0u64].id)
+                    let back: coag.campaign.Run = coag.cli.api.replay_token(token)
+                    let report: str = coag.cli.api.render_replay(back, token, coag.cli.api.Style.Plain)
+                    assert report.contains("✔ reproduced")
+                    assert report.contains(id_text)
+                    assert report.contains(token)
+                    let pass_token: str = std.tape.replay_token("coag-example", 0u64, [1u64, 2u64])
+                    let passed: coag.campaign.Run = coag.cli.api.replay_token(pass_token)
+                    let pass_report: str = coag.cli.api.render_replay(passed, pass_token, coag.cli.api.Style.Plain)
+                    assert pass_report.contains("✔ passes")
+                }
+            }
+        }
+    }
+}
+
+test "gate G25 cmin and ratchet reports group thousands and colour strips clean" {
+    let r: coag.cli.api.CminReport = coag.cli.api.CminReport {
+        before_entries: 12345u64,
+        after_entries: 1234u64,
+        before_bytes: 1234567u64,
+        after_bytes: 2345u64,
+    }
+    let plain: str = coag.cli.api.render_cmin(r, coag.cli.api.Style.Plain)
+    assert plain.contains("12,345 -> 1,234 entries")
+    assert plain.contains("1,234,567 B -> 2,345 B")
+    let colour: str = coag.cli.api.render_cmin(r, coag.cli.api.Style.Color)
+    assert has_esc(colour)
+    assert coag.cli.api.strip_ansi(colour) == plain
+
+    let pass_plain: str = coag.cli.api.render_ratchet(coag.report.Verdict.Pass, coag.cli.api.Style.Plain)
+    assert pass_plain.contains("✔ Pass")
+    let regress: coag.report.Verdict = coag.report.Verdict.Regress { field: "edges", baseline: 1200u64, current: 900u64 }
+    let reg_plain: str = coag.cli.api.render_ratchet(regress, coag.cli.api.Style.Plain)
+    assert reg_plain.contains("✘ Regress  edges")
+    assert reg_plain.contains("1,200")
+    let reg_colour: str = coag.cli.api.render_ratchet(regress, coag.cli.api.Style.Color)
+    assert coag.cli.api.strip_ansi(reg_colour) == reg_plain
+}
