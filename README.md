@@ -9,6 +9,7 @@
     <a href="ROADMAP.md"><img src="https://img.shields.io/badge/status-pre--1.0-6b7280?style=flat-square" alt="Status: pre-1.0"/></a>
     <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/docs-architecture-6b7280?style=flat-square" alt="Architecture documentation"/></a>
     <a href="evidence"><img src="https://img.shields.io/badge/evidence-every%20gate%20measured-6b7280?style=flat-square" alt="Every gate has a measured evidence file"/></a>
+    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-6b7280?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> •
