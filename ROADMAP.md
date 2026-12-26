@@ -24,6 +24,7 @@ rows:
   - id: R9  status: done  gate: G9  deps: [R2, R4, R5, R7]  est_agent_days: 2  lane: campaign
   - id: R11 status: gated gate: M1-M5 deps: [R0, R1, R2, R4, R5, R8]  est_agent_days: 1  lane: skeleton
   - id: R13 status: gated gate: G13 deps: []          est_agent_days: 1  lane: docs
+  - id: R12 status: active  gate: G12 deps: [R2]  est_agent_days: 0.5  lane: campaign
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -248,6 +249,26 @@ that drives `coag.campaign.run_campaign_example`, `coag.corpus.Store`, `coag.sch
 **Gate G13** — `blood test -k "gate G13"` plus the quickstart command run: the README's code blocks
 are real (the quickstart runs and its output is in `evidence/G13.md`), and every claim in the
 README matches a measured evidence line or an explicit limitation.
+## R12 — stabilise the G2 scaling gate
+
+**Depends:** R2. **Est:** 0.5 agent-day. **Lane:** campaign (gate file in `gates/g2.blood`).
+
+`gates/g2.blood`'s scaling test timed out (30 s default) and reported 93 % on a shared host at
+load ~30, although the clean measurement was 6.43× (evidence/G2.md). Re-measure with an equal
+per-worker window (`max_execs = 2000 * workers`, `G2_ROUNDS` 2000), three interleaved best-of-N
+rounds with alternating worker order, and assert the **minimum** per-round 8/1 ratio ≥ 350 %.
+Blood 0.0.23 exposes no CPU time or load average to a `caps: []` package (see evidence/G12.md
+Upstream gaps), so host contention is diagnosed from the spread of the 1-worker rates across
+rounds: when the minimum ratio is below 350 % and the rate spread ≥ 120 % (or the host exposes
+< 4 runnable workers) the test calls `std.test.skip` with the raw rates instead of a false green;
+a stable low ratio still fails. Also records the `coag.campaign.Options.max_secs` defect found
+while sizing the window (its deadline timer restarts per worker slice).
+
+**Gate G12** — `blood test -k "gate G2"` on `evidence/G12.md`'s commit: the other three G2 tests
+pass and the scaling case reports either a pass with ratio ≥ 350 % on an unloaded host or a
+diagnostic `skip` under host load; `blood check` and `blood lint` clean. Status stays `active`
+until a green scaling pass is observed on an unloaded host; evidence/G12.md records the loaded-host
+skip observed on 2026-12-26. No threshold was lowered.
 
 ---
 
