@@ -36,6 +36,7 @@ rows:
   - id: R20 status: done gate: G20 deps: [R2, R3, R6, R7, R13]  est_agent_days: 1  lane: docs
   - id: R22 status: done gate: G22 deps: [R2, R14]  est_agent_days: 0.5 lane: campaign
   - id: R23 status: done gate: G23 deps: [R4]  est_agent_days: 0.5  lane: cov
+  - id: R24 status: gated gate: G24 deps: [R2]  est_agent_days: 0.5  lane: docs
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -462,3 +463,22 @@ parity tests, and open questions. No compiler is edited here.
 **Gate G23** — `blood test -k 'gate G23'`: the proposal and `cov/cov.blood` agree on the edge map
 invariants (`EDGE_SLOTS == 65536`, bucket classes `0,1,2,3,4-7,8-15,16-31,32-127,128+`), and the
 proposal names the ABI, lifecycle and exact upstream files so drift is caught.
+
+---
+
+## R24 — flagship demo target: a legible planted parser bug
+
+**Depends:** R2. **Est:** 0.5 agent-day. **Lane:** docs (`examples/`, `gates/g24.blood`,
+`evidence/G24.md`).
+
+Add `coag.examples.DemoParserTarget`: draws a 1..=4 digit string from tape spans, checks a planted
+JSON-number parser against the reference rule (a run of digits, no leading zero unless "0"), and
+fails with the human detail `parser rejects a valid number: "<input>"` under FailureId suite
+`coag.demo` when they disagree. The seeded bug rejects every multi-digit number (mirrors the G16
+mutant). `coag.examples.demo_campaign(seed)` runs it with sensible defaults and returns the `Run`;
+`coag.examples.demo_shrink(witness)` shrinks with `std.tape.ShrinkCursor` and strictly replays the
+shrunk `bt1_` token.
+
+**Gate G24** — `blood test -k 'gate G24'`: the campaign finds the bug, the shrunk witness is tiny
+(≤ 4 bytes, printable digit string), and its `bt1_` token replays through `coag.campaign.replay` to
+the same `FailureId`. Numbers and the witness bytes are in `evidence/G24.md`.
