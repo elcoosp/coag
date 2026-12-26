@@ -35,6 +35,7 @@ rows:
   - id: R21 status: done gate: G21 deps: [R2, R7]  est_agent_days: 0.5 lane: report
   - id: R20 status: done gate: G20 deps: [R2, R3, R6, R7, R13]  est_agent_days: 1  lane: docs
   - id: R22 status: gated gate: G22 deps: [R2, R14]  est_agent_days: 0.5 lane: campaign
+  - id: R23 status: gated gate: G23 deps: [R4]  est_agent_days: 0.5  lane: cov
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -444,3 +445,20 @@ serially through `coag.campaign.replay` to the same `FailureId` (counts recorded
 4. Meta-gates M1–M5 still green for the touched code.
 5. `ROADMAP.md` status line flipped in the same commit, with an ADR if a contract changed.
 6. No stub left where the gate claims behaviour; honest gaps listed under `## Known gaps` in the evidence.
+
+---
+
+## R23 — upstream native edge map: implementation-ready spec
+
+**Depends:** R4. **Est:** 0.5 agent-day. **Lane:** cov (`docs/upstream/`,
+`gates/g23.blood`, `evidence/G23.md`).
+
+Extend `docs/upstream/0001-native-edge-map.md` into a spec a Blood contributor can implement
+without re-deriving the design: pinned reference line numbers, the exact emitter/runtime/harness
+files to touch, the `__coag_edge` + `__coag_cov_*` ABI, how the caller-owned 64 KiB buffer is
+bound and reset (`begin_run`/`discard_run`/`finish_run` semantics), opt-in with no new CLI flag,
+parity tests, and open questions. No compiler is edited here.
+
+**Gate G23** — `blood test -k 'gate G23'`: the proposal and `cov/cov.blood` agree on the edge map
+invariants (`EDGE_SLOTS == 65536`, bucket classes `0,1,2,3,4-7,8-15,16-31,32-127,128+`), and the
+proposal names the ABI, lifecycle and exact upstream files so drift is caught.
