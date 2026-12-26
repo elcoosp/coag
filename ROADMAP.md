@@ -29,6 +29,7 @@ rows:
   - id: R12 status: active  gate: G12 deps: [R2]  est_agent_days: 0.5  lane: campaign
   - id: R10 status: done  gate: G10 deps: [R1, R2, R7]  est_agent_days: 2  lane: cli
   - id: R17 status: gated gate: G17 deps: []          est_agent_days: 0.5 lane: docs
+  - id: R16 status: gated gate: G16 deps: [R6, R2]  est_agent_days: 1  lane: gram
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -338,6 +339,22 @@ in-process — `EDGE_SLOTS == SAT_SLOTS == 65536`, the nine bucket-class boundar
 header/version and body-only content id, ratchet exit codes, and the live/deferred engine tuple.
 
 ---
+## R16 — grammar-driven campaign
+
+**Depends:** R6, R2. **Est:** 1 agent-day. **Lane:** gram (`gram/campaign.blood`, `gates/g16.blood`).
+
+Deliver: a `coag.gram.Check` checker trait, a `coag.gram.Target<C>` implementing
+`coag.campaign.Target` that derives one input per trial with `coag.gram.dir` and runs the checker,
+`coag.gram.derive<C>` / `feed<C>` pure-tape helpers, and `coag.gram.run<C>(Options) -> Report`
+which shrinks each recorded campaign witness with `std.tape.ShrinkCursor` under the same-`FailureId`
+predicate and strictly replays the shrunk `bt1_` token. Grammar inputs stay pure tape. ADR-012
+records the `coag.gram -> coag.campaign` dependency direction.
+
+**Gate G16** — `blood test -k "gate G16"`: with the G6 JSON-subset grammar and seeded mutant
+parser, the grammar campaign finds the bug, the shrunk witness is accepted by the reference parser
+and rejected by the mutant, its `bt1_` token replays to the same `FailureId`, the witness is no
+larger than G6's shrunk size (measured 715 → 2 bytes, ≤ G6's 2), and one-span deletion shrinks a
+derivation through the campaign path in one probe (29 → 25, 2 steps). Numbers in `evidence/G16.md`.
 
 ## Definition of done for any row
 

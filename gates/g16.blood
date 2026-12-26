@@ -1,0 +1,238 @@
+namespace coag.gates;
+
+// Gate G16 — grammar-driven campaign (`coag.gram.Check` + `coag.gram.Target` + `coag.gram.run`).
+//
+// Reference language and seeded mutant are the G6 JSON subset: `mode == 0` accepts the language
+// (lowercase-only string letters, non-negative integers without a leading zero), `mode == 1`
+// rejects any number with more than one digit.
+
+priv const G16_EBNF: str = r#"
+value = object | array | string | number | "true" | "false" | "null" ;
+object = "{" members? "}" ;
+members = pair ("," pair)* ;
+pair = string ":" value ;
+array = "[" elements? "]" ;
+elements = value ("," value)* ;
+string = "\"" letters? "\"" ;
+letters = [a-z]+ ;
+number = "0" | [1-9] digits? ;
+digits = [0-9]+ ;
+"#;
+
+priv const G16_DEPTH: u32 = 32u32;
+
+priv struct coag.gates.G16P {
+    priv bs: Vec<u8>,
+    priv at: u64,
+    priv deep: u64,
+    priv mode: u8,
+}
+
+priv fn coag.gates.g16_lit(mut p: G16P, w: [u8]) -> bool {
+    if p.at + w.len() > p.bs.len() { return false }
+    for i in 0..w.len() {
+        if p.bs[p.at + i] != w[i] { return false }
+    }
+    p.at += w.len()
+    true
+}
+
+priv fn coag.gates.g16_number(mut p: G16P) -> bool {
+    if p.at >= p.bs.len() { return false }
+    let first: u8 = p.bs[p.at]
+    if first == '0' {
+        p.at += 1u64
+        return true
+    }
+    if first < '1' || first > '9' { return false }
+    p.at += 1u64
+    while p.at < p.bs.len() && p.bs[p.at] >= '0' && p.bs[p.at] <= '9' {
+        if p.mode == 1u8 { return false }
+        p.at += 1u64
+    }
+    true
+}
+
+priv fn coag.gates.g16_string(mut p: G16P) -> bool {
+    if p.at >= p.bs.len() || p.bs[p.at] != '"' { return false }
+    p.at += 1u64
+    while p.at < p.bs.len() && p.bs[p.at] >= 'a' && p.bs[p.at] <= 'z' {
+        p.at += 1u64
+    }
+    if p.at >= p.bs.len() || p.bs[p.at] != '"' { return false }
+    p.at += 1u64
+    true
+}
+
+priv fn coag.gates.g16_value(mut p: G16P, depth: u64) -> bool {
+    if p.at >= p.bs.len() { return false }
+    let b: u8 = p.bs[p.at]
+    if b == '{' {
+        let nd: u64 = depth + 1u64
+        if nd > p.deep { p.deep = nd }
+        p.at += 1u64
+        if p.at < p.bs.len() && p.bs[p.at] == '}' {
+            p.at += 1u64
+            return true
+        }
+        if !g16_pair(mut p, nd) { return false }
+        while p.at < p.bs.len() && p.bs[p.at] == ',' {
+            p.at += 1u64
+            if !g16_pair(mut p, nd) { return false }
+        }
+        if p.at >= p.bs.len() || p.bs[p.at] != '}' { return false }
+        p.at += 1u64
+        return true
+    }
+    if b == '[' {
+        let nd: u64 = depth + 1u64
+        if nd > p.deep { p.deep = nd }
+        p.at += 1u64
+        if p.at < p.bs.len() && p.bs[p.at] == ']' {
+            p.at += 1u64
+            return true
+        }
+        if !g16_value(mut p, nd) { return false }
+        while p.at < p.bs.len() && p.bs[p.at] == ',' {
+            p.at += 1u64
+            if !g16_value(mut p, nd) { return false }
+        }
+        if p.at >= p.bs.len() || p.bs[p.at] != ']' { return false }
+        p.at += 1u64
+        return true
+    }
+    if b == '"' { return g16_string(mut p) }
+    if b == 't' { return g16_lit(mut p, b"true") }
+    if b == 'f' { return g16_lit(mut p, b"false") }
+    if b == 'n' { return g16_lit(mut p, b"null") }
+    if b >= '0' && b <= '9' { return g16_number(mut p) }
+    false
+}
+
+priv fn coag.gates.g16_pair(mut p: G16P, depth: u64) -> bool {
+    if !g16_string(mut p) { return false }
+    if p.at >= p.bs.len() || p.bs[p.at] != ':' { return false }
+    p.at += 1u64
+    g16_value(mut p, depth)
+}
+
+priv fn coag.gates.g16_parse(bytes: Vec<u8>, mode: u8) -> Option<u64> {
+    if bytes.len() == 0u64 { return .None }
+    let p: G16P = G16P { bs: bytes.clone(), at: 0u64, deep: 0u64, mode: mode }
+    if !g16_value(mut p, 0u64) { return .None }
+    if p.at != p.bs.len() { return .None }
+    .Some(p.deep)
+}
+
+/// The user-supplied checker: fails when the reference parser accepts the input and the seeded
+/// mutant rejects it.
+@derive(Copy)
+priv struct G16Json {}
+
+impl coag.gram.Check for G16Json {
+    fn name() -> str { "g16-json-mutant" }
+    fn grammar() -> str { G16_EBNF }
+    fn max_depth() -> u32 { G16_DEPTH }
+    fn check(input: [u8]) -> Option<coag.campaign.Failure> {
+        let bytes: Vec<u8> = std.slice.to_vec(input)
+        let ref_ok: bool = g16_parse(bytes, 0u8) is .Some
+        let mutant_rejects: bool = g16_parse(bytes, 1u8) is .None
+        if ref_ok && mutant_rejects {
+            let id: verify.FailureId = verify.FailureId.in_suite(
+                "coag.gates", "g16_json_mutant", verify.FailureKind.Custom("mutant-rejects-multidigit"),
+            )
+            return Option.Some(coag.campaign.Failure {
+                id: id,
+                detail: "mutant rejects a multi-digit number the reference accepts",
+            })
+        }
+        Option.None
+    }
+}
+
+test "gate G16 grammar campaign finds, shrinks and replays the JSON mutant" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let opts: coag.campaign.Options = coag.campaign.Options {
+                        name: "g16-json-mutant",
+                        seed: 0xC0A9_0016u64,
+                        workers: 2u64,
+                        max_execs: 600u64,
+                        stop_on_failure: true,
+                        corpus: coag.corpus.Options { dir: "/g16-corpus", max_entries: 256u64 },
+                        exec_timeout_ns: 60_000_000_000u64,
+                    }
+                    let report: coag.gram.Report = coag.gram.run<G16Json>(opts)?
+                    assert report.witnesses.len() >= 1u64
+                    let w: coag.gram.Sighting = report.witnesses[0u64]
+                    let bytes: Vec<u8> = std.slice.to_vec(w.input.view_of())
+                    let ref_ok: bool = g16_parse(bytes, 0u8) is .Some
+                    let mutant_rejects: bool = g16_parse(bytes, 1u8) is .None
+                    let _ = dbg(w.length_before)
+                    let _ = dbg(w.length_after)
+                    let _ = dbg(w.shrink_steps)
+                    let _ = dbg(w.token.clone())
+                    let _ = dbg(w.input.clone())
+                    assert ref_ok
+                    assert mutant_rejects
+                    assert w.replayed
+                    assert w.token.starts_with("bt1_")
+                    assert w.length_after <= 2u64
+                    assert w.length_after <= w.length_before
+                    let replay_opts: coag.campaign.Options = coag.campaign.Options {
+                        name: "g16-json-mutant",
+                        seed: 0xC0A9_0016u64,
+                    }
+                    let replayed: coag.campaign.Run = coag.campaign.replay<coag.gram.Target<G16Json>>(
+                        replay_opts, w.token.clone(),
+                    )
+                    assert replayed.failures.len() == 1u64
+                    assert replayed.failures[0u64].id == w.failure.id
+                }
+            }
+        }
+    }
+}
+
+test "gate G16 one-span deletion shrinks a derivation through the campaign path" {
+    let g = coag.gram.Grammar.parse(G16_EBNF)?
+    let chosen: u64 = 0u64
+    let found: bool = false
+    for seed in 0..64u64 {
+        let t = std.tape.fresh(seed)
+        let bytes = coag.gram.dir(g, mut t, G16_DEPTH)
+        if bytes.len() >= 24u64 {
+            chosen = seed
+            found = true
+            break
+        }
+    }
+    assert found
+    let t0 = std.tape.fresh(chosen)
+    let first: Vec<u8> = match coag.gram.derive<G16Json>(mut t0) {
+        .Some(bytes) => bytes,
+        .None => [],
+    }
+    let cursor = std.tape.ShrinkCursor.new(t0, 64u64)
+    let .Some(seed_cand) = cursor.next_candidate() else { assert false; return }
+    let seed_bytes: Vec<u8> = match coag.gram.derive<G16Json>(mut seed_cand) {
+        .Some(bytes) => bytes,
+        .None => [],
+    }
+    assert seed_bytes == first
+    let _ = cursor.record_tape(move seed_cand)
+    let .Some(del_cand) = cursor.next_candidate() else { assert false; return }
+    let del_bytes: Vec<u8> = match coag.gram.derive<G16Json>(mut del_cand) {
+        .Some(bytes) => bytes,
+        .None => [],
+    }
+    let stats: std.tape.ShrinkCursor.Stats = cursor.stats()
+    let _ = dbg(first.len())
+    let _ = dbg(del_bytes.len())
+    let _ = dbg(stats.steps)
+    assert g16_parse(del_bytes, 0u8) is .Some
+    assert del_bytes.len() < first.len()
+    assert stats.steps == 2u64
+}
