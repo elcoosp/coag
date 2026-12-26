@@ -20,6 +20,8 @@
   </p>
 </div>
 
+![coag demo: run a 256-execution campaign on 2 workers, minimise its corpus, replay a failure token](https://cdn.jsdelivr.net/gh/elcoosp/coag@main/docs/demo.gif)
+
 ## Quickstart
 
 Requires Blood 0.0.23 or later on macOS 15+ arm64 or Linux x86-64-v3, plus git.

@@ -1,3 +1,6 @@
 .coag/
 out/
 .blood/
+
+/coag
+ledger.jsonl
