@@ -1,0 +1,45 @@
+namespace coag.gates
+
+/// Gate G20 — the runnable examples suite: the four example entry points compile and return
+/// their expected results (race witness, shrunk grammar witness, simulated-host fault, ratchet).
+test "gate G20: examples cover race, grammar, simulated host and ledger ratchet end to end" {
+    let race: coag.sched.RaceReport = coag.examples.race_example(7u64)
+    assert race.explored > 0u64
+    assert race.violations > 0u64
+    assert race.drifts == 0u64
+    assert race.witnesses.len() == 1u64
+    let rw: coag.sched.RaceWitness = race.witnesses[0u64]
+    assert rw.token.starts_with("bt1_")
+    match coag.examples.race_replay_witness(rw) {
+        Option.Some { value: id } => assert id == verify.FailureId.text(rw.id),
+        Option.None => assert false,
+    }
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let gram: coag.gram.Report = coag.examples.grammar_example(0xC0A9_0016u64)?
+                    assert gram.witnesses.len() >= 1u64
+                    assert gram.witnesses[0u64].token.starts_with("bt1_")
+                    assert gram.witnesses[0u64].replayed
+                    assert coag.examples.has_adjacent_digits(gram.witnesses[0u64].input.view_of())
+
+                    let sim: coag.campaign.Run = coag.examples.sim_example(0xC0A9_0014u64, 128u64)?
+                    assert sim.failures.len() >= 1u64
+                    assert sim.stats.drifts == 0u64
+                    let sw: coag.campaign.Witness = sim.failures[0u64]
+                    assert sw.token.starts_with("bt1_")
+                    assert sw.detail.starts_with("digest=")
+                    let rec: coag.campaign.Run = coag.examples.sim_replay(0xC0A9_0014u64, sw.token)
+                    assert rec.failures.len() == 1u64
+                    assert rec.failures[0u64].detail == sw.detail
+
+                    let flow: coag.report.Verdict = coag.examples.scripted_flow(0xC0A9_0020u64)?
+                    assert flow == coag.report.Verdict.Pass
+                    assert coag.report.Verdict.exit_code(flow) == 0u64
+                    let _ = dbg("G20 examples: race_witnesses=${race.witnesses.len()} grammar_witnesses=${gram.witnesses.len()} sim_failures=${sim.failures.len()} flow_exit=${coag.report.Verdict.exit_code(flow)}")
+                }
+            }
+        }
+    }
+}

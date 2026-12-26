@@ -7,6 +7,7 @@ Package {
         Dep { name: "coag.campaign" }
         Dep { name: "coag.cli.api" }
         Dep { name: "coag.corpus" }
+        Dep { name: "coag.examples" }
         Dep { name: "coag.cov" }
         Dep { name: "coag.fit" }
         Dep { name: "coag.gram" }
