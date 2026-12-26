@@ -3,7 +3,8 @@
 - Status: accepted
 - Row: R2 (`campaign`), amends ARCHITECTURE.md §6.2 and ADR-007 decision 3
 - Date: 2026-12-25
-- Consumers: R5 (`coag.fit`), R7 (`coag.report`), R8 (`coag.cov`)
+- Consumers: every `coag.campaign.Target` implementation (`coag.gram.Target<C>`, gate fixtures) and
+  all `coag.campaign.run<T>` callers
 
 ## Context
 

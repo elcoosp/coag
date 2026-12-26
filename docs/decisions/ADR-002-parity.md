@@ -1,7 +1,8 @@
 # ADR-002 — Cross-engine coverage parity is bucket-class novelty, not raw slot ids
 
 Status: accepted (R4) · consumers: `coag.cov`, `coag.fit`, `coag.corpus` (`edges`), `coag.campaign`,
-`coag.report` ratchet · related: `docs/upstream/0001-native-edge-map.md`, `ARCHITECTURE.md` §6.4/§11.
+`coag.report` (edge totals) · related: `docs/upstream/0001-native-edge-map.md`, `ARCHITECTURE.md`
+§6.4/§11 · amended by: ADR-006 (ratchet compares the scalar ledger totals).
 
 ## Context
 

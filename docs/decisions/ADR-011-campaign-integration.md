@@ -1,4 +1,4 @@
-# ADR-009 — `coag.campaign` integration: fitness schedule, deterministic rounds, ledger output
+# ADR-011 — `coag.campaign` integration: fitness schedule, deterministic rounds, ledger output
 
 - Status: accepted
 - Row: R9 (`campaign`, integration)

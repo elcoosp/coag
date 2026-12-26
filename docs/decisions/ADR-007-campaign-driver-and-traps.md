@@ -3,7 +3,9 @@
 - Status: accepted
 - Row: R2 (`campaign`)
 - Date: 2026-12-25
-- Consumers: R5 (`coag.fit`), R7 (`coag.report`), R8 (`coag.cov`)
+- Consumers: `coag.campaign`, every `coag.campaign.run<T>` caller (`coag.fit` via `Options.fitness`,
+  `coag.report` via `Run.ledger`, `coag.gram`, `coag.cli.api`, `coag.examples`, gates)
+- Amended by: ADR-008 (decision 3), ADR-011 (decision 1)
 
 ## Context
 

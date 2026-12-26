@@ -1,7 +1,7 @@
 # ADR-001 — corpus growth policy (R1)
 
-Status: accepted · 2026-12-25 · row R1 (lane `corpus`) · consumers: R2 `coag.campaign`, R4 `coag.cov`,
-R5 `coag.fit` (read-only through `coag.corpus`).
+Status: accepted · 2026-12-25 · row R1 (lane `corpus`) · consumers: `coag.campaign`, `coag.fit`,
+`coag.gram`, `coag.cli.api`, `coag.examples`, `coag.gates` (read-only through `coag.corpus`).
 
 ## Context
 
@@ -12,9 +12,10 @@ and the §6.1 skeletons need a few concrete type shapes that the signatures name
 ## Decision
 
 1. **The store is a cache, not a fixture.** `.coag/corpus/seg-NNNN.cog` is regenerated and never
-   committed (`.gitignore` already ignores `.coag/`). Committed fixtures under `fixtures/corpus/` are
-   only the small pinned promoted set; a gate that needs a large corpus generates it deterministically
-   in the test (`std.rand.seeded`), as G1 does (600 records, seed `0xC0A9_0001`).
+   committed (`.gitignore` already ignores `.coag/`). Committed fixtures live with their owner
+   (ARCHITECTURE §3); a committed corpus fixture is only the small pinned promoted set, and a gate
+   that needs a large corpus generates it deterministically in the test (`std.rand.seeded`), as G1
+   does (600 records, seed `0xC0A9_0001`).
 2. **Promotion is an explicit line.** A promoted failure is written as a `regress:` line carrying the
    `bt1_` token from `std.tape.replay_token` (`coag.corpus.regress_line`, `append_regress`). Nothing
    else copies a witness into a fixture, and no token is formatted by hand.

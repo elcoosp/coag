@@ -4,7 +4,7 @@ Status: accepted · owner: R5 (`coag.fit`) · consumers: `coag.fit`, `coag.campa
 
 ## Context
 
-ARCHITECTURE.md §11.3 proposes normalising semantic watermark deltas per site (per-site EWMA)
+ARCHITECTURE.md §11 item 3 proposes normalising semantic watermark deltas per site (per-site EWMA)
 so that noisy sites do not weigh the same as stable ones. `coag.fit.score` is part of the
 `@budget(max_heap_allocs: 0)` hot path and takes only `(Schedule, coag.cov.Novelty)`, so it can
 neither allocate a per-site table nor read mutable state.

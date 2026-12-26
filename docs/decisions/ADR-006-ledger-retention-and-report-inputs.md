@@ -1,12 +1,12 @@
 # ADR-006 — Ledger retention and `coag.report` inputs
 
-Status: accepted (R7) · consumers: `coag.report`, CI ratchet · related: `ARCHITECTURE.md` §5.2,
-§6.7, §11.6.
+Status: accepted (R7) · consumers: `coag.report`, `coag.campaign` (ledger), `coag.cli.api`
+(ratchet), `coag.examples`, CI ratchet · related: `ARCHITECTURE.md` §5.2, §6.7, §11 item 6.
 
 ## Context
 
-ARCHITECTURE §11.6 asks whether a campaign ledger is one file per campaign per CI run or a rolling
-last-N. R7 also has to settle two shape questions left open by §6.7:
+ARCHITECTURE §11 item 6 asks whether a campaign ledger is one file per campaign per CI run or a
+rolling last-N. R7 also has to settle two shape questions left open by §6.7:
 
 - §6.7 sketches `sarif(Run)` and `render(Run) -> TuiFrame`, but `coag.campaign.Run` (R2) does not
   exist yet and `pkg/tui` is not reachable from the installed package store.
@@ -23,8 +23,8 @@ last-N. R7 also has to settle two shape questions left open by §6.7:
    (`ratchet_at`). Rotating or dropping old CI files is the CI's policy, outside the library.
 2. **Ledger input stands in for `Run`** — `sarif(Entry)` and `render(Entry)` take the §5.2 ledger
    entry: it already carries `campaign`, `verdict`, and the failure list, so no second run model is
-   invented. When R2 lands `coag.campaign.Run`, an adapter on the campaign side builds an `Entry`
-   and nothing in `coag.report` changes.
+   invented. `coag.campaign.Run` carries `ledger: coag.report.Entry` (ADR-011), built on the
+   campaign side; nothing in `coag.report` changed.
 3. **Ratchet compares the ledger scalars lexicographically** — `(edges, edge_buckets, milestones)`.
    `edge_buckets` and `milestones` are the §5.2 totals; any drop returns `Verdict.Regress`, whose
    `exit_code` is `1`. Equal or larger is `Verdict.Pass` (exit code `0`).

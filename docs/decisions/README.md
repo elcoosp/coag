@@ -1,0 +1,22 @@
+# coag — architecture decision records
+
+One-line index of the accepted decisions, built from the files in this directory. File names are
+stable (cited by code and evidence); a later ADR amends an earlier one with a note in its header,
+never by renaming a file.
+
+| ADR | Title | Status | Row |
+|---|---|---|---|
+| [ADR-001](ADR-001-corpus-growth-policy.md) | corpus growth policy (R1) | accepted | R1 (corpus) |
+| [ADR-002](ADR-002-parity.md) | Cross-engine coverage parity is bucket-class novelty, not raw slot ids | accepted | R4 (cov) |
+| [ADR-003](ADR-003-watermark-normalisation.md) | semantic fitness units and watermark normalisation | accepted | R5 (fit) |
+| [ADR-004](ADR-004-history-builder.md) | who builds witness histories for linearizability | accepted | R3 (sched) |
+| [ADR-005](ADR-005-grammar-reuse.md) | `pkg/grammar` reuse decision for `coag.gram` | accepted | R6 (gram) |
+| [ADR-006](ADR-006-ledger-retention-and-report-inputs.md) | Ledger retention and `coag.report` inputs | accepted | R7 (report) |
+| [ADR-007](ADR-007-campaign-driver-and-traps.md) | `coag.campaign` driver contract clarifications and native trap handling | accepted | R2 (campaign) |
+| [ADR-008](ADR-008-campaign-target-trait.md) | `coag.campaign.Target` is a static-dispatch trait, not a `fn` pointer field | accepted | R2 (campaign) |
+| [ADR-009](ADR-009-differential-engine-tuple.md) | Engine identifier tuple and the differential verdict contract | accepted | R8 (cov) |
+| [ADR-010](ADR-010-dpor-exploration.md) | DPOR exploration over owned primitives (`Mode.Dpor`) | accepted | R3b (sched) |
+| [ADR-011](ADR-011-campaign-integration.md) | `coag.campaign` integration: fitness schedule, deterministic rounds, ledger output | accepted | R9 (campaign) |
+| [ADR-012](ADR-012-campaign-simhost-wiring.md) | `coag.campaign` per-trial `std.sim.SimHost` wiring | accepted | R14 (campaign) |
+| [ADR-013](ADR-013-race-campaign.md) | race campaigns: seeded exploration with oracle-confirmed, deduplicated witnesses | accepted | R15 (sched) |
+| [ADR-014](ADR-014-grammar-campaign-adapter.md) | grammar campaign adapter: a `Check` trait and a shrinking wrapper | accepted | R16 (gram) |

@@ -1,4 +1,4 @@
-# ADR-012 — race campaigns: seeded exploration with oracle-confirmed, deduplicated witnesses
+# ADR-013 — race campaigns: seeded exploration with oracle-confirmed, deduplicated witnesses
 
 - Status: accepted
 - Row: R15 (`sched`, race campaigns)
