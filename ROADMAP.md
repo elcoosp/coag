@@ -22,7 +22,7 @@ rows:
   - id: R7  status: done  gate: G7  deps: [R2]        est_agent_days: 2  lane: report
   - id: R8  status: done  gate: G8  deps: [R4, R2]    est_agent_days: 2  lane: cov
   - id: R9  status: done  gate: G9  deps: [R2, R4, R5, R7]  est_agent_days: 2  lane: campaign
-  - id: R10 status: active  gate: G10 deps: [R1, R2, R7]  est_agent_days: 2  lane: cli
+  - id: R10 status: gated  gate: G10 deps: [R1, R2, R7]  est_agent_days: 2  lane: cli
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -232,6 +232,21 @@ and WASM; a planted engine divergence is detected as `Violated` with kind `DiffD
 fits the M5 drift-fuzz harness.
 
 ---
+
+## R10 — the coag CLI
+
+**Depends:** R1, R2, R7. **Est:** 2 agent-days. **Lane:** cli.
+
+Deliver: `cli/` package `coag.cli` with entry `coag.cli.main`; subcommands `run` (`--seed`,
+`--execs`, `--workers`, `--ledger`), `replay <bt1_>`, `corpus cmin --dir`, and
+`ratchet --baseline A --current B` (exit 0/1 via `coag.report.ratchet`). Handlers live in the
+nested `coag.cli.api` package so `gates/` can test them without depending on the entry package
+(Blood 0.0.23 native solve refuses generics in a depended-on entry package).
+
+**Gate G10** — `blood test -k "gate G10"`: each subcommand handler returns the expected result
+on a fixture (run emits a ledger, replay reproduces a recorded `FailureId`, cmin reduces entries
+and bytes, ratchet exits 1 on a coverage drop and 0 on equal coverage); `blood build` produces
+a binary that runs (`evidence/G10.md`).
 
 ## Definition of done for any row
 
