@@ -86,7 +86,7 @@ priv fn demo_options(seed: u64, execs: u64, workers: u64, dir: str, ledger: str)
         seed: seed,
         workers: workers,
         max_execs: execs,
-        stop_on_failure: true,
+        stop_on_failure: false,
         corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 256u64 },
         exec_timeout_ns: 60_000_000_000u64,
         ledger: ledger.clone(),

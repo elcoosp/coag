@@ -20,7 +20,7 @@
   </p>
 </div>
 
-![coag demo: run a 256-execution campaign on 2 workers, minimise its corpus, replay a failure token](https://cdn.jsdelivr.net/gh/elcoosp/coag@main/docs/demo.gif)
+![coag demo: a 256-execution campaign finds a planted parser bug, shrinks the witness to "10", and replays it to the same FailureId](https://cdn.jsdelivr.net/gh/elcoosp/coag@main/docs/demo.gif)
 
 ## Quickstart
 
@@ -32,26 +32,47 @@ sh install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 git clone https://github.com/elcoosp/coag && cd coag
 blood load .
-blood test -k 'gate G0'
+blood build coag.cli.main -o coag
+./coag demo
 ```
 
 ```text
-ok: load
-ok listed=0 picked=4 executed=4 passed=4 failed=0 skipped=0 refused=0
+coag demo
+target    json number parser — a run of digits, no leading zero unless "0"
+----------------------------------------
+[1/3] campaign
+campaign  coag-demo
+seed      0xc0a90024
+workers   2
+verdict   Violated
+----------------------------------------
+execs     256 execs · 140,248 exec/s
+edges     47 edges · 2 bucket classes
+corpus    68 -> 21 entries · 6,038 bytes
+failures  86
+
+[2/3] shrink
+FAIL  parser rejects a valid number: "10"
+  witness "10" (2 bytes)
+  size    3 bytes -> 2 bytes · 23 shrink steps
+  failure coag.demo json_number_parser custom:parser-disagrees-with-reference
+  token   bt1_9_coag-demo_16048198905675608525_1_1_0
+
+[3/3] replay
+result    ✔ reproduced  coag.demo json_number_parser custom:parser-disagrees-with-reference
+detail    parser rejects a valid number: "10"
+
+next
+  replay  coag replay bt1_9_coag-demo_16048198905675608525_1_1_0
+  gate    blood test -k 'gate G24'
+  store   .coag/demo-corpus · ledger .coag/demo-ledger.jsonl
 ```
 
-Run every gate of the project, then the runnable example:
+`--color` adds ANSI colour (honours `NO_COLOR`). Then run the gates and the scheduler example:
 
 ```bash
-blood test -k 'gate G'                       # 59 gate tests across G0..G23 and M1..M5
+blood test -k 'gate G'                       # every gate G0..G26 and meta M1..M5
 blood test -k 'quickstart' --show-output     # the campaign + scheduler example
-```
-
-```text
-ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
-examples/quickstart.blood:32: campaign=coag-example seed=0xC0A90013 execs=512 edges=23 edge_buckets=1 failures=152 verdict=Violated
-examples/quickstart.blood:44: corpus entries=38 minimised=16 covered_slots=23 headroom=0.5789473684210527
-examples/quickstart.blood:72: sched calls=2 frames=10 steps=10 complete=false token=bt1_10_coag.sche
 ```
 
 > [!NOTE]
@@ -93,20 +114,33 @@ The full contract, wire formats and module surfaces are in [ARCHITECTURE.md](ARC
 
 ## Usage
 
-### Run the shipped example
+### Run a campaign from the CLI
 
 ```bash
-blood build coag.cli.main -o coag
+./coag demo                                        # guided: find, shrink, replay
 ./coag run --seed 3232301066 --execs 256 --workers 2 --ledger ledger.jsonl
 ```
 
 ```text
-verdict=Violated
-execs=256 exec_per_s=475026
-edges=24 edge_buckets=1 milestones=0
-corpus.entries=13 corpus.minimised=12 corpus.bytes=1056
-failures=21
-token=bt1_12_coag-example_7204577530465901098_365985663_1439981972
+coag run
+campaign  coag-example
+seed      0xc0a9000a
+workers   2
+verdict   Violated
+----------------------------------------
+execs     256 execs · 208,561 exec/s
+edges     24 edges · 1 bucket class
+corpus    13 -> 12 entries · 1,056 bytes
+failures  21
+
+FAIL  low six bits all ones
+  witness 2 draws
+  failure coag.example prefix6 custom:prefix6
+  token   bt1_12_coag-example_7204577530465901098_365985663_1439981972
+  more    20 further failures (first shown)
+
+next
+  coag replay bt1_12_coag-example_7204577530465901098_365985663_1439981972
 ```
 
 ### Library
@@ -148,6 +182,7 @@ Working end-to-end code (campaign, corpus, scheduler and ledger) is in [examples
 
 | Command | What it does |
 | --- | --- |
+| `demo` | Guided three-beat demo over the planted JSON-number parser bug: campaign, shrink, replay (`--seed`, `--execs`, `--workers`, `--color`) |
 | `run` | Run the built-in example campaign and print its ledger summary (`--seed`, `--execs`, `--workers`, `--ledger`) |
 | `replay <token>` | Strict-replay one `bt1_` token against the example target |
 | `corpus cmin --dir DIR` | Minimise a corpus directory and report before/after counts and bytes |
