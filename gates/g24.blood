@@ -1,0 +1,37 @@
+namespace coag.gates;
+
+/// Gate G24 — the flagship demo target: a legible planted JSON-number parser bug is found by the
+/// campaign, shrinks to a tiny printable witness, and its `bt1_` token replays to the same id.
+test "gate G24: demo parser campaign finds, shrinks and replays a legible planted bug" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let run: coag.campaign.Run = coag.examples.demo_campaign(0xC0A9_0024u64)?
+                    assert run.failures.len() >= 1u64
+                    assert run.stats.drifts == 0u64
+                    let w: coag.campaign.Witness = run.failures[0u64]
+                    assert w.token.starts_with("bt1_")
+                    assert verify.FailureId.text(w.id).starts_with("coag.demo ")
+                    assert w.detail.starts_with("parser rejects a valid number: \"")
+                    let s: coag.examples.DemoSighting = coag.examples.demo_shrink(w)
+                    let text: str = std.text.from_utf8_lossy(s.input.view_of())
+                    let _ = dbg("G24: failure=${verify.FailureId.text(s.failure.id)} detail=${s.failure.detail} shrunk=\"${text}\" bytes=${s.length_after} before=${s.length_before} steps=${s.shrink_steps} token=${s.token} replayed=${s.replayed}")
+                    assert s.length_after <= 4u64
+                    assert s.length_after <= s.length_before
+                    assert s.token.starts_with("bt1_")
+                    assert s.replayed
+                    assert coag.examples.demo_json_number_ok(s.input.view_of())
+                    assert !coag.examples.demo_parser_accepts(s.input.view_of())
+                    assert s.failure.detail == "parser rejects a valid number: \"${text}\""
+                    let replay: coag.campaign.Run = coag.campaign.replay<coag.examples.DemoParserTarget>(
+                        coag.campaign.Options { name: "coag-demo", seed: s.seed },
+                        s.token.clone(),
+                    )
+                    assert replay.failures.len() == 1u64
+                    assert replay.failures[0u64].id == s.failure.id
+                }
+            }
+        }
+    }
+}

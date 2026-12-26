@@ -1,0 +1,194 @@
+namespace coag.examples
+
+priv const DEMO_SUITE: str = "coag-demo"
+priv const DEMO_SHRINK_STEPS: u64 = 512u64
+priv const DEMO_MAX_EXECS: u64 = 256u64
+
+/// The reference JSON-number rule: one or more ASCII digits, with no leading zero unless the
+/// number is exactly "0".
+pub fn demo_json_number_ok(input: [u8]) -> bool {
+    if input.len() == 0u64 { return false }
+    for i in 0..input.len() {
+        if input[i] < '0' || input[i] > '9' { return false }
+    }
+    if input[0] == '0' && input.len() > 1u64 { return false }
+    true
+}
+
+/// The seeded parser defect (mirrors the G16 mutant): it rejects every multi-digit number.
+pub fn demo_parser_accepts(input: [u8]) -> bool {
+    if input.len() == 0u64 { return false }
+    let first: u8 = input[0]
+    if first == '0' {
+        return input.len() == 1u64
+    }
+    if first < '1' || first > '9' { return false }
+    if input.len() > 1u64 { return false }
+    true
+}
+
+/// Draws one short digit string from `tape`: length 1..=4 then one digit per character.
+priv fn demo_draw_input(mut tape: std.Tape) -> Vec<u8> {
+    let len: u64 = tape.uint_span(1u64, 4u64)
+    let out: Vec<u8> = []
+    for _ in 0..len {
+        let digit: u64 = tape.uint_span(0u64, 9u64)
+        out.push('0' + digit.to_u8())
+    }
+    out
+}
+
+priv fn demo_edges(input: [u8]) -> Vec<coag.corpus.EdgeBucket> {
+    let out: Vec<coag.corpus.EdgeBucket> = []
+    for i in 0..input.len() {
+        let slot: u32 = (input.len().to_u32() * 16u32 + input[i].to_u32()) % 65536u32
+        out.push(coag.corpus.EdgeBucket { slot: slot, bucket: 1u8 })
+    }
+    out
+}
+
+/// The flagship demo target: draws a short digit string from the tape, then checks a planted
+/// JSON-number parser against the reference rule and fails with a legible detail when they
+/// disagree. The planted bug rejects every multi-digit number (so "11" is rejected).
+@derive(Copy)
+pub struct DemoParserTarget {}
+
+impl coag.campaign.Target for DemoParserTarget {
+    fn name() -> str { DEMO_SUITE }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let input: Vec<u8> = demo_draw_input(mut tape)
+        let ref_ok: bool = demo_json_number_ok(input.view_of())
+        let parser_ok: bool = demo_parser_accepts(input.view_of())
+        let edges: Vec<coag.corpus.EdgeBucket> = demo_edges(input.view_of())
+        if ref_ok != parser_ok {
+            let id: verify.FailureId = verify.FailureId.in_suite(
+                "coag.demo", "json_number_parser", verify.FailureKind.Custom("parser-disagrees-with-reference"),
+            )
+            let text: str = std.text.from_utf8_lossy(input.view_of())
+            let detail: str = if parser_ok {
+                "parser accepts an invalid number: \"${text}\""
+            } else {
+                "parser rejects a valid number: \"${text}\""
+            }
+            return coag.campaign.Coverage {
+                edges: edges,
+                failure: Option.Some(coag.campaign.Failure { id: id, detail: detail }),
+                rejected: false,
+            }
+        }
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+priv fn demo_options(seed: u64) -> coag.campaign.Options {
+    coag.campaign.Options {
+        name: DEMO_SUITE,
+        seed: seed,
+        workers: 2u64,
+        max_execs: DEMO_MAX_EXECS,
+        stop_on_failure: true,
+        corpus: coag.corpus.Options { dir: "/demo-parser-corpus", max_entries: 256u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+}
+
+/// Runs the flagship demo campaign over `DemoParserTarget` with sensible defaults (two workers,
+/// 256 execs, stop on first failure, a bounded corpus) and returns its `Run`.
+pub fn demo_campaign(seed: u64) -> coag.campaign.Run needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.campaign.Error } {
+    coag.campaign.run<DemoParserTarget>(demo_options(seed))?
+}
+
+/// One shrunk demo witness: the same failure id, the `bt1_` token from `std.tape.replay_token`
+/// over the shrunk draws, the decoded digit string, before/after lengths, shrink steps, and
+/// whether a strict serial replay through `coag.campaign.replay<DemoParserTarget>` reproduced it.
+pub struct DemoSighting {
+    pub failure: coag.campaign.Failure,
+    pub token: str,
+    pub seed: u64,
+    pub draws: Vec<u64>,
+    pub input: Vec<u8>,
+    pub length_before: u64,
+    pub length_after: u64,
+    pub shrink_steps: u64,
+    pub replayed: bool,
+}
+
+priv fn demo_feed(mut tape: std.Tape) -> Option<coag.campaign.Failure> {
+    let ctx: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: 0u64, seed: 0u64 }
+    let cov: coag.campaign.Coverage = DemoParserTarget.run(mut tape, mut ctx)
+    cov.failure
+}
+
+/// Shrinks one recorded demo witness with `std.tape.ShrinkCursor` under the same-`FailureId`
+/// predicate, then strictly replays the shrunk `bt1_` token through `coag.campaign.replay`.
+pub fn demo_shrink(witness: coag.campaign.Witness) -> DemoSighting {
+    let t_before: std.Tape = std.Tape.replaying_strict(witness.draws)
+    let before: Vec<u8> = demo_draw_input(mut t_before)
+    let cursor = std.tape.ShrinkCursor.new(std.Tape.replaying_strict(witness.draws), DEMO_SHRINK_STEPS)
+    loop {
+        let .Some(cand) = cursor.next_candidate() else { break }
+        let hit: Option<coag.campaign.Failure> = demo_feed(mut cand)
+        let keep: bool = match hit {
+            .Some(f) => f.id == witness.id,
+            .None => false,
+        }
+        if keep {
+            let _ = cursor.record_tape(move cand)
+        } else {
+            cursor.record_reject()
+        }
+    }
+    let stats: std.tape.ShrinkCursor.Stats = cursor.stats()
+    let best_draws: Vec<u64> = cursor.best().used_draws()
+    let t_after: std.Tape = std.Tape.replaying_strict(best_draws)
+    let after_input: Vec<u8> = demo_draw_input(mut t_after)
+    let after_len: u64 = after_input.len()
+    let token: str = std.tape.replay_token(DEMO_SUITE, witness.seed, best_draws)
+    let replay_opts: coag.campaign.Options = coag.campaign.Options { name: DEMO_SUITE, seed: witness.seed }
+    let rec: coag.campaign.Run = coag.campaign.replay<DemoParserTarget>(replay_opts, token.clone())
+    let replayed: bool = if rec.failures.len() > 0u64 {
+        rec.failures[0u64].id == witness.id
+    } else {
+        false
+    }
+    let final_failure: coag.campaign.Failure = if rec.failures.len() > 0u64 {
+        coag.campaign.Failure { id: rec.failures[0u64].id.clone(), detail: rec.failures[0u64].detail.clone() }
+    } else {
+        coag.campaign.Failure { id: witness.id.clone(), detail: witness.detail.clone() }
+    }
+    DemoSighting {
+        failure: final_failure,
+        token: token,
+        seed: witness.seed,
+        draws: best_draws,
+        input: after_input,
+        length_before: before.len(),
+        length_after: after_len,
+        shrink_steps: stats.steps,
+        replayed: replayed,
+    }
+}
+
+test "example: demo parser campaign finds, shrinks and replays the multi-digit bug" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let run: coag.campaign.Run = demo_campaign(0xC0A9_0024u64)?
+                    assert run.failures.len() >= 1u64
+                    assert run.stats.drifts == 0u64
+                    let w: coag.campaign.Witness = run.failures[0u64]
+                    assert w.detail.starts_with("parser rejects a valid number: \"")
+                    let s: DemoSighting = demo_shrink(w)
+                    let text: str = std.text.from_utf8_lossy(s.input.view_of())
+                    let _ = dbg("demo: detail=${s.failure.detail} witness=\"${text}\" bytes=${s.length_after} steps=${s.shrink_steps} token=${s.token}")
+                    assert s.length_after <= 4u64
+                    assert s.token.starts_with("bt1_")
+                    assert s.replayed
+                    assert demo_json_number_ok(s.input.view_of())
+                    assert !demo_parser_accepts(s.input.view_of())
+                }
+            }
+        }
+    }
+}
