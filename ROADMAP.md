@@ -16,8 +16,8 @@ rows:
   - id: R2  status: done  gate: G2  deps: [R0, R1]    est_agent_days: 4  lane: campaign
   - id: R3  status: done  gate: G3  deps: [R0]        est_agent_days: 4  lane: sched
   - id: R3b status: done  gate: G3b deps: [R3]        est_agent_days: 3  lane: sched
-  - id: R14 status: gated gate: G14 deps: [R2]        est_agent_days: 2  lane: campaign
-  - id: R15 status: gated gate: G15 deps: [R3, R3b]   est_agent_days: 2  lane: sched
+  - id: R14 status: done gate: G14 deps: [R2]        est_agent_days: 2  lane: campaign
+  - id: R15 status: done gate: G15 deps: [R3, R3b]   est_agent_days: 2  lane: sched
   - id: R4  status: done  gate: G4  deps: [R1]        est_agent_days: 5  lane: cov
   - id: R5  status: done  gate: G5  deps: [R1, R2]    est_agent_days: 3  lane: fit
   - id: R6  status: done  gate: G6  deps: [R0]        est_agent_days: 3  lane: gram
@@ -28,8 +28,8 @@ rows:
   - id: R13 status: done gate: G13 deps: []          est_agent_days: 1  lane: docs
   - id: R12 status: active  gate: G12 deps: [R2]  est_agent_days: 0.5  lane: campaign
   - id: R10 status: done  gate: G10 deps: [R1, R2, R7]  est_agent_days: 2  lane: cli
-  - id: R17 status: gated gate: G17 deps: []          est_agent_days: 0.5 lane: docs
-  - id: R16 status: gated gate: G16 deps: [R6, R2]  est_agent_days: 1  lane: gram
+  - id: R17 status: done gate: G17 deps: []          est_agent_days: 0.5 lane: docs
+  - id: R16 status: done gate: G16 deps: [R6, R2]  est_agent_days: 1  lane: gram
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
