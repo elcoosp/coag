@@ -49,6 +49,44 @@ pub fn coag.cli.api.run_example(
     }
 }
 
+/// Everything `coag demo` found: the campaign `Run`, the shrunk and strictly replayed witness
+/// when one was found, and the seed and store locations the rendered narrative points at.
+pub struct DemoResult {
+    pub run: coag.campaign.Run,
+    pub sighting: Option<coag.examples.DemoSighting>,
+    pub seed: u64,
+    pub corpus_dir: str,
+    pub ledger: str,
+}
+
+/// Runs the guided demo end to end: the flagship demo campaign, then the shrink and strict
+/// replay of its first witness, on the given fresh corpus directory and ledger path.
+pub fn coag.cli.api.demo(
+    seed: u64,
+    execs: u64,
+    workers: u64,
+    dir: str,
+    ledger: str,
+) -> DemoResult needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Error } {
+    let ran: std.Result<coag.campaign.Run, coag.campaign.Error> = try coag.examples.demo_campaign_with(seed, execs, workers, dir, ledger)
+    let run: coag.campaign.Run = match ran {
+        .Ok(r) => r,
+        .Err(_) => fail Error.Campaign { why: "demo campaign run failed" },
+    }
+    let sighting: Option<coag.examples.DemoSighting> = if run.failures.len() > 0u64 {
+        Option.Some(coag.examples.demo_shrink(run.failures[0u64]))
+    } else {
+        Option.None
+    }
+    DemoResult {
+        run: run,
+        sighting: sighting,
+        seed: seed,
+        corpus_dir: dir.clone(),
+        ledger: ledger.clone(),
+    }
+}
+
 /// Strict-replays a `bt1_` token against the built-in example target.
 pub fn coag.cli.api.replay_token(token: str) -> coag.campaign.Run {
     let opts: coag.campaign.Options = coag.campaign.Options {

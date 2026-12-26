@@ -38,6 +38,7 @@ rows:
   - id: R23 status: done gate: G23 deps: [R4]  est_agent_days: 0.5  lane: cov
   - id: R24 status: done gate: G24 deps: [R2]  est_agent_days: 0.5  lane: docs
   - id: R25 status: done gate: G25 deps: [R10]  est_agent_days: 0.5  lane: cli
+  - id: R26 status: gated gate: G26 deps: [R24, R25]  est_agent_days: 0.5  lane: cli
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -502,3 +503,26 @@ verdict, cyan token, dim labels) and a non-empty `NO_COLOR` forces plain. The ex
 `next` blocks and is deterministic; colour wraps only with ANSI and strips clean to plain;
 `NO_COLOR` forces plain; replay confirms reproduction and passes; `blood build
 coag.cli.main` still succeeds and its run prints the new report (`evidence/G25.md`).
+
+---
+
+## R26 — `coag demo`: the guided three-beat command
+
+**Depends:** R24, R25. **Est:** 0.5 agent-day. **Lane:** cli (`cli/`, `gates/g26.blood`,
+`evidence/G26.md`).
+
+Deliver: a `coag demo` subcommand (`--seed`, `--execs`, `--workers`, `--color`) that runs the
+flagship `DemoParserTarget` campaign over a fresh default store (`.coag/demo-corpus`, ledger
+`.coag/demo-ledger.jsonl`), shrinks the witness with `demo_shrink`, and renders a three-beat
+narrative: a one-line premise naming the target and its reference rule; the campaign report
+blocks; the shrunk witness as readable text (`"10"`, 2 bytes) with before/after size,
+`FailureId` and `bt1_` token; the live strict-replay confirmation (`✔ reproduced`); and a
+`next` block with the replay command, `blood test -k 'gate G24'` and the store/ledger paths.
+Plain by default; `--color` opts into ANSI and a non-empty `NO_COLOR` keeps it plain.
+`coag.examples.demo_campaign_with` carries the explicit budget/workers/store so the flags are
+the ones that actually run; `demo_campaign` keeps its G24 defaults.
+
+**Gate G26** — `blood test -k 'gate G26'`: on a fresh store the demo runs end to end and its
+rendered output contains the premise line, a `FAIL` block with the readable witness `"10"`,
+its `FailureId` and `bt1_` token, and the replay confirmation; rendering is deterministic,
+colour strips back to plain, and `NO_COLOR` forces plain (`evidence/G26.md`).

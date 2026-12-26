@@ -152,6 +152,70 @@ pub fn coag.cli.api.render_replay(run: coag.campaign.Run, token: str, style: Sty
     out
 }
 
+/// The guided `coag demo` narrative: a one-line premise naming the target and its reference
+/// rule, the campaign report, the shrunk witness as readable text with before/after size,
+/// `FailureId` and `bt1_` token, the live strict-replay confirmation, and a `next` block naming
+/// the replay command, the owning gate and where the corpus and ledger live.
+pub fn coag.cli.api.render_demo(
+    run: coag.campaign.Run,
+    sighting: Option<coag.examples.DemoSighting>,
+    seed: u64,
+    corpus_dir: str,
+    ledger: str,
+    style: Style,
+) -> str {
+    let e: coag.report.Entry = run.ledger
+    let out: str = ""
+    out.push(heading(style, "coag demo"))
+    out.push(row(style, "target", "json number parser — a run of digits, no leading zero unless \"0\""))
+    out.push(rule())
+    out.push(heading(style, "[1/3] campaign"))
+    out.push(row(style, "campaign", e.campaign))
+    out.push(row(style, "seed", "0x${std.text.fmt_hex_u64(seed, 0u64)}"))
+    out.push(row(style, "workers", "${run.stats.workers}"))
+    out.push(row(style, "verdict", verdict_painted(style, e.verdict)))
+    out.push(rule())
+    out.push(row(style, "execs", "${group_digits(e.execs)} execs · ${group_digits(e.exec_per_s)} exec/s"))
+    out.push(row(style, "edges", "${group_digits(e.edges)} edges · ${group_digits(e.edge_buckets)} ${unit(e.edge_buckets, "bucket class", "bucket classes")}"))
+    out.push(row(style, "corpus", "${group_digits(e.corpus.entries)} -> ${group_digits(e.corpus.minimised)} entries · ${group_digits(e.corpus.bytes)} bytes"))
+    out.push(row(style, "failures", "${group_digits(e.failures.len())}"))
+    out.push("\n")
+    match sighting {
+        .Some(s) => {
+            let text: str = std.text.from_utf8_lossy(s.input.view_of())
+            let id_text: str = verify.FailureId.text(s.failure.id)
+            out.push(heading(style, "[2/3] shrink"))
+            out.push("${paint(style, "31", "FAIL")}  ${s.failure.detail}\n")
+            out.push(row(style, "  witness", "\"${text}\" (${s.length_after} ${unit(s.length_after, "byte", "bytes")})"))
+            out.push(row(style, "  size", "${s.length_before} ${unit(s.length_before, "byte", "bytes")} -> ${s.length_after} ${unit(s.length_after, "byte", "bytes")} · ${s.shrink_steps} shrink steps"))
+            out.push(row(style, "  failure", id_text))
+            out.push(row(style, "  token", paint(style, "36", s.token)))
+            out.push("\n")
+            out.push(heading(style, "[3/3] replay"))
+            if s.replayed {
+                out.push(row(style, "result", paint(style, "31", "✔ reproduced  ${id_text}")))
+            } else {
+                out.push(row(style, "result", paint(style, "31", "✘ did not reproduce")))
+            }
+            out.push(row(style, "detail", s.failure.detail))
+            out.push("\n")
+            out.push(heading(style, "next"))
+            out.push("  replay  coag replay ${paint(style, "36", s.token)}\n")
+            out.push("  gate    blood test -k 'gate G24'\n")
+            out.push("  store   ${corpus_dir} · ledger ${ledger}\n")
+        },
+        .None => {
+            out.push(heading(style, "[2/3] shrink"))
+            out.push("  no failure found at this budget; raise --execs\n")
+            out.push("\n")
+            out.push(heading(style, "next"))
+            out.push("  gate    blood test -k 'gate G24'\n")
+            out.push("  store   ${corpus_dir} · ledger ${ledger}\n")
+        },
+    }
+    out
+}
+
 /// The human report for a corpus minimisation: before/after entries and bytes.
 pub fn coag.cli.api.render_cmin(r: CminReport, style: Style) -> str {
     let out: str = ""

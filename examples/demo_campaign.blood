@@ -80,22 +80,35 @@ impl coag.campaign.Target for DemoParserTarget {
     }
 }
 
-priv fn demo_options(seed: u64) -> coag.campaign.Options {
+priv fn demo_options(seed: u64, execs: u64, workers: u64, dir: str, ledger: str) -> coag.campaign.Options {
     coag.campaign.Options {
         name: DEMO_SUITE,
         seed: seed,
-        workers: 2u64,
-        max_execs: DEMO_MAX_EXECS,
+        workers: workers,
+        max_execs: execs,
         stop_on_failure: true,
-        corpus: coag.corpus.Options { dir: "/demo-parser-corpus", max_entries: 256u64 },
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 256u64 },
         exec_timeout_ns: 60_000_000_000u64,
+        ledger: ledger.clone(),
     }
 }
 
 /// Runs the flagship demo campaign over `DemoParserTarget` with sensible defaults (two workers,
 /// 256 execs, stop on first failure, a bounded corpus) and returns its `Run`.
 pub fn demo_campaign(seed: u64) -> coag.campaign.Run needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.campaign.Error } {
-    coag.campaign.run<DemoParserTarget>(demo_options(seed))?
+    coag.campaign.run<DemoParserTarget>(demo_options(seed, DEMO_MAX_EXECS, 2u64, "/demo-parser-corpus", ""))?
+}
+
+/// Runs the flagship demo campaign with an explicit budget, worker count, corpus directory and
+/// ledger path; `coag demo` uses this so its flags are the ones that actually run.
+pub fn demo_campaign_with(
+    seed: u64,
+    execs: u64,
+    workers: u64,
+    dir: str,
+    ledger: str,
+) -> coag.campaign.Run needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.campaign.Error } {
+    coag.campaign.run<DemoParserTarget>(demo_options(seed, execs, workers, dir, ledger))?
 }
 
 /// One shrunk demo witness: the same failure id, the `bt1_` token from `std.tape.replay_token`

@@ -29,6 +29,17 @@ pub enum Command {
         @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
         color: bool = false,
     },
+    @cli.Command(help: "Guided three-beat demo: find, shrink and replay the planted parser bug")
+    Demo {
+        @cli.Command(long: "seed", help: "Campaign seed", default: "3232301092")
+        seed: u64,
+        @cli.Command(long: "execs", help: "Maximum executions", default: "256")
+        execs: u64,
+        @cli.Command(long: "workers", help: "Worker count", default: "2")
+        workers: u64,
+        @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
+        color: bool = false,
+    },
     @cli.Command(help: "Strict-replay one bt1_ token against the example target")
     Replay {
         @cli.Command(positional: true, help: "The bt1_ replay token")
@@ -50,6 +61,8 @@ pub enum Command {
 }
 
 priv const DEFAULT_CORPUS_DIR: str = ".coag/corpus"
+priv const DEMO_CORPUS_DIR: str = ".coag/demo-corpus"
+priv const DEMO_LEDGER: str = ".coag/demo-ledger.jsonl"
 
 priv fn dispatch(cmd: Command) -> coag.cli.api.Response needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
     match cmd {
@@ -57,6 +70,14 @@ priv fn dispatch(cmd: Command) -> coag.cli.api.Response needs { std.tasks.Tasks,
             let run: coag.campaign.Run = coag.cli.api.run_example(seed, execs, workers, ledger, DEFAULT_CORPUS_DIR)?
             let style: coag.cli.api.Style = coag.cli.api.style_for(color)
             coag.cli.api.Response { code: 0u8, out: coag.cli.api.render_run(run, seed, style) }
+        },
+        .Demo { seed, execs, workers, color } => {
+            let result: coag.cli.api.DemoResult = coag.cli.api.demo(seed, execs, workers, DEMO_CORPUS_DIR, DEMO_LEDGER)?
+            let style: coag.cli.api.Style = coag.cli.api.style_for(color)
+            coag.cli.api.Response {
+                code: 0u8,
+                out: coag.cli.api.render_demo(result.run, result.sighting, seed, result.corpus_dir, result.ledger, style),
+            }
         },
         .Replay { token, color } => {
             let run: coag.campaign.Run = coag.cli.api.replay_token(token)
