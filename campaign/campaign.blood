@@ -51,6 +51,24 @@ pub struct Ctx {
 pub trait coag.campaign.Target {
     fn name() -> str;
     fn run(mut tape: std.Tape, mut ctx: Ctx) -> Coverage;
+    /// Optional hook (ADR-012): `true` when `run` opens a fresh `std.sim.SimHost` for this trial
+    /// and drives it from the trial tape through `sim_host_enter` / `sim_host_leave`, so the
+    /// simulated clock, fs faults, net and random share the tape with the target's data.
+    fn sim_host() -> bool { false }
+}
+
+/// Moves the trial tape into the active `std.sim.SimHost`'s shared `TapeCtrl` so target data draws
+/// and simulated clock/fs/net/random draws consume one tape stream (ADR-012).
+pub fn coag.campaign.sim_host_enter(move tape: std.Tape) needs { std.sim.TapeCtrl } {
+    std.sim.TapeCtrl.load_tape(move tape)
+}
+
+/// Takes the updated trial tape back out of the active `std.sim.SimHost` (releasing the checkout
+/// gate with a placeholder) so every simulated draw is part of the witness (ADR-012).
+pub fn coag.campaign.sim_host_leave() -> std.Tape needs { std.sim.TapeCtrl } {
+    let (t, tok): (std.Tape, u64) = std.sim.TapeCtrl.take_tape()
+    std.sim.TapeCtrl.put_tape(std.tape.fresh(0u64), tok)
+    t
 }
 
 /// Campaign configuration (ARCHITECTURE §6.2; `fitness` restored by R9 / ADR-009).

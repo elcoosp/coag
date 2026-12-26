@@ -44,7 +44,7 @@ the target's data.
    random state from its own tape. Nothing is shared between workers, so the failure set and
    digests are identical at `workers: 1` and `workers: 8`.
 4. **Driver unchanged.** `run`, `replay`, the trial seed algebra, strict replay, folding and the
-   ledger keep their contracts; `dsim_host()` is read as an opt-in declaration (the driver's
+   ledger keep their contracts; `sim_host()` is read as an opt-in declaration (the driver's
    replay and draw capture work for both kinds of target without a branch).
 
 ## Consequences

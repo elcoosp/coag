@@ -116,3 +116,82 @@ test "cancellation stops every worker within one iteration" {
         }
     }
 }
+
+priv fn sim_test_io_code(e: std.sys.IoError) -> u64 {
+    match e.kind {
+        .Other { code } => code.to_u64(),
+        _ => 1u64,
+    }
+}
+
+/// A minimal SimHost-driven target: clock step, disk faults and simulated random all come from
+/// the trial tape through `sim_host_enter` / `sim_host_leave`.
+@derive(Copy)
+priv struct SimProbe {}
+impl coag.campaign.Target for SimProbe {
+    fn name() -> str { "sim-probe" }
+    fn sim_host() -> bool { true }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk, std.sim.SimEnvStore, std.sim.SimHost } {
+            coag.campaign.sim_host_enter(move tape)
+            let step: u64 = std.sim.TapeCtrl.uint_span(0u64, 7u64)
+            std.sim.ClockCtrl.set_step(step * 1000u64 + 1u64)
+            let t0: u64 = std.sys.Clock.now()
+            let t1: u64 = std.sys.Clock.now()
+            std.sim.Env.disk_faults_from_tape(4u64, 24u64)
+            let eio: u64 = 0u64
+            let payload: Vec<u8> = [1u8, 2u8, 3u8, 4u8]
+            let w: std.Result<(), std.sys.IoError> = try {
+                .Ok(std.sys.Fs.write("/sim-probe", payload)?)
+            } catch {
+                e => .Err(e),
+            }
+            match w {
+                .Ok(_) => (),
+                .Err(e) => { eio = coag.campaign.tests.sim_test_io_code(e) },
+            }
+            let rnd: Vec<u8> = try { std.sys.Random.bytes(8u64)? } catch { std.os.Errno { .. } => [] }
+            tape = coag.campaign.sim_host_leave()
+            let slots: Vec<coag.corpus.EdgeBucket> = [
+                coag.corpus.EdgeBucket { slot: (100u64 + eio * 10u64 + step).to_u32(), bucket: 1u8 },
+                coag.corpus.EdgeBucket { slot: (t0 % 1000u64).to_u32(), bucket: 1u8 },
+                coag.corpus.EdgeBucket { slot: (t1 % 100000u64).to_u32(), bucket: 1u8 },
+                coag.corpus.EdgeBucket { slot: (20000u64 + rnd.len()).to_u32(), bucket: 1u8 },
+            ]
+            coag.campaign.Coverage.hit(slots)
+        }
+    }
+}
+
+test "same trial seed yields the same simulated host sequence and draws" {
+    let ctx: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: 0u64, seed: 0xABCu64 }
+    let ta: std.Tape = std.tape.fresh(0xABCu64)
+    let ca: coag.campaign.Coverage = SimProbe.run(mut ta, mut ctx)
+    let da: Vec<u64> = std.Tape.used_draws(ta)
+    let tb: std.Tape = std.tape.fresh(0xABCu64)
+    let cb: coag.campaign.Coverage = SimProbe.run(mut tb, mut ctx)
+    let db: Vec<u64> = std.Tape.used_draws(tb)
+    assert da == db
+    assert da.len() > 2u64
+    assert ca.edges.len() == cb.edges.len()
+    for i in 0..ca.edges.len() {
+        assert ca.edges[i].slot == cb.edges[i].slot
+        assert ca.edges[i].bucket == cb.edges[i].bucket
+    }
+    assert SimProbe.sim_host()
+    assert !PurePass.sim_host()
+}
+
+test "a simulated host witness replays strictly to the same simulated sequence" {
+    let ctx: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: 0u64, seed: 0xABCu64 }
+    let ta: std.Tape = std.tape.fresh(0xABCu64)
+    let ca: coag.campaign.Coverage = SimProbe.run(mut ta, mut ctx)
+    let draws: Vec<u64> = std.Tape.used_draws(ta)
+    let tr: std.Tape = std.Tape.replaying_strict(draws)
+    let cr: coag.campaign.Coverage = SimProbe.run(mut tr, mut ctx)
+    assert std.tape.check_exact(tr) is .None
+    assert cr.edges.len() == ca.edges.len()
+    for i in 0..ca.edges.len() {
+        assert cr.edges[i].slot == ca.edges[i].slot
+    }
+}
