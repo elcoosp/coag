@@ -30,6 +30,7 @@ rows:
   - id: R10 status: done  gate: G10 deps: [R1, R2, R7]  est_agent_days: 2  lane: cli
   - id: R17 status: done gate: G17 deps: []          est_agent_days: 0.5 lane: docs
   - id: R16 status: done gate: G16 deps: [R6, R2]  est_agent_days: 1  lane: gram
+  - id: R18 status: active gate: G18 deps: [R2]  est_agent_days: 0.5 lane: campaign
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -355,6 +356,21 @@ parser, the grammar campaign finds the bug, the shrunk witness is accepted by th
 and rejected by the mutant, its `bt1_` token replays to the same `FailureId`, the witness is no
 larger than G6's shrunk size (measured 715 → 2 bytes, ≤ G6's 2), and one-span deletion shrinks a
 derivation through the campaign path in one probe (29 → 25, 2 steps). Numbers in `evidence/G16.md`.
+
+---
+## R18 — bound `max_secs` correctly
+
+**Depends:** R2. **Est:** 0.5 agent-day. **Lane:** campaign (`campaign/`, `gates/g18.blood`).
+
+R12 recorded in `evidence/G12.md` that `coag.campaign.Options.max_secs` did not bound a run: each
+worker slice started a fresh `std.time.Timer`, so the deadline never accumulated across rounds and
+`max_execs: 0, max_secs: 1` ran until the test timeout. Measure the deadline from the run-start
+timer once, check it before each round and before each trial so a run stops within one iteration
+after the deadline, and return `Unknown(.BudgetExceeded)` (never `Violated`, never a silent pass).
+
+**Gate G18** — `blood test -k "gate G18"`: with `max_execs: 0` and `max_secs: 2` an open-ended
+campaign stops within one iteration after the deadline and returns `Unknown(.BudgetExceeded)`
+(elapsed and exec count reported); a campaign with `max_secs: 0` still completes its exec budget.
 
 ## Definition of done for any row
 

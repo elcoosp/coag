@@ -272,6 +272,7 @@ priv fn worker_slice<T: Target>(
     stop_on_failure: bool,
     exec_timeout_ns: u64,
     deadline_ns: u64,
+    run_timer: std.time.Timer,
     cancel: std.tasks.CancelToken,
 ) -> TrialSlice needs { std.tasks.Tasks, std.sys.Clock } {
     let n: u64 = specs.len()
@@ -284,7 +285,7 @@ priv fn worker_slice<T: Target>(
     let i: u64 = lo
     while i < hi {
         if cancel.is_cancelled() { break }
-        if deadline_ns > 0u64 && timer.elapsed_ns() >= deadline_ns {
+        if deadline_ns > 0u64 && run_timer.elapsed_ns() >= deadline_ns {
             budget_exceeded = true
             break
         }
@@ -559,6 +560,10 @@ pub fn coag.campaign.run<T: Target>(
     let round_done: bool = false
     let round_no: u64 = 0u64
     while !round_done && !cancel_tok.is_cancelled() && !budget_exceeded {
+        if deadline_ns > 0u64 && run_timer.elapsed_ns() >= deadline_ns {
+            budget_exceeded = true
+            break
+        }
         let remaining: u64 = if options.max_execs == 0u64 {
             0u64
         } else if stats.execs >= options.max_execs {
@@ -620,6 +625,7 @@ pub fn coag.campaign.run<T: Target>(
                 options.stop_on_failure,
                 options.exec_timeout_ns,
                 deadline_ns,
+                run_timer,
                 cancel_tok,
             )
         })
