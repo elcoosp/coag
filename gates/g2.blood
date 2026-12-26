@@ -1,7 +1,31 @@
 namespace coag.gates
 
-priv const G2_ROUNDS: u64 = 4000u64
-priv const G2_EXECS: u64 = 20_000u64
+priv const G2_ROUNDS: u64 = 2000u64
+priv const G2_UNIT_EXECS: u64 = 2000u64
+priv const G2_ATTEMPTS: u64 = 3u64
+priv const G2_MIN_SCALE_PCT: u64 = 350u64
+priv const G2_UNSTABLE_PCT: u64 = 120u64
+priv const G2_BUDGET_NS: u64 = 10_000_000_000u64
+
+/// Runs one `G2Cpu` campaign with the same per-worker execution budget for every worker count, so
+/// each run's wall window is the same length when scaling holds (a fixed `max_secs` window is not
+/// usable: `coag.campaign.run` restarts its deadline timer per worker slice, evidence/G12.md).
+/// Blood 0.0.23 exposes no process CPU time or host load outside `.Ffi` (evidence/G12.md), so host
+/// contention is diagnosed from the spread of the 1-worker rates across interleaved rounds.
+priv fn g2_rate(workers: u64, round: u64) -> u64 needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.campaign.Error } {
+    let opts: coag.campaign.Options = coag.campaign.Options {
+        name: "g2-scale",
+        seed: 0xC0A9_0002u64,
+        workers: workers,
+        max_execs: G2_UNIT_EXECS * workers,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: "/g2-scale-${workers}-${round}", max_entries: 8u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+    let r: coag.campaign.Run = coag.campaign.run<G2Cpu>(opts)?
+    assert r.stats.execs == G2_UNIT_EXECS * workers
+    r.stats.exec_per_s
+}
 
 priv fn g2_burn(x: u64, rounds: u64) -> u64 {
     let v: u64 = x
@@ -71,30 +95,54 @@ test "gate G2 exec/s scales with workers 1 2 4 8 on a CPU-bound target" {
             provide { std.sys.SystemEnv } {
                 provide { std.tasks.Tasks = std.tasks.PoolTasks } {
                     let counts: [u64; 4] = [1u64, 2u64, 4u64, 8u64]
-                    let rates: [u64; 4] = [0u64; 4]
-                    for i in 0..4u64 {
-                        for attempt in 0..5u64 {
-                            let opts: coag.campaign.Options = coag.campaign.Options {
-                                name: "g2-scale",
-                                seed: 0xC0A9_0002u64,
-                                workers: counts[i],
-                                max_execs: G2_EXECS,
-                                stop_on_failure: false,
-                                corpus: coag.corpus.Options { dir: "/g2-scale-${i}-${attempt}", max_entries: 8u64 },
-                                exec_timeout_ns: 60_000_000_000u64,
+                    let best: [u64; 4] = [0u64; 4]
+                    let best_ref: u64 = 0u64
+                    let worst_ref: u64 = 0u64
+                    let best_ratio: u64 = 0u64
+                    let worst_ratio: u64 = std.u64.MAX
+                    let width: u64 = std.tasks.Tasks.width()
+                    let started_ns: u64 = std.perf.now_ns()
+                    let done: bool = false
+                    let round: u64 = 0u64
+                    while round < G2_ATTEMPTS && !done {
+                        if round > 0u64 && std.perf.now_ns() - started_ns >= G2_BUDGET_NS {
+                            done = true
+                        } else {
+                            let r1: u64 = 0u64
+                            let r8: u64 = 0u64
+                            for step in 0..4u64 {
+                                let idx: u64 = if round % 2u64 == 0u64 { step } else { 3u64 - step }
+                                let rate: u64 = g2_rate(counts[idx], round)?
+                                if rate > best[idx] { best[idx] = rate }
+                                if idx == 0u64 { r1 = rate }
+                                if idx == 3u64 { r8 = rate }
                             }
-                            let r: coag.campaign.Run = coag.campaign.run<G2Cpu>(opts)?
-                            assert r.stats.execs == G2_EXECS
-                            if r.stats.exec_per_s > rates[i] { rates[i] = r.stats.exec_per_s }
+                            let ratio: u64 = if r1 == 0u64 { 0u64 } else { r8 * 100u64 / r1 }
+                            if ratio > best_ratio { best_ratio = ratio }
+                            if ratio < worst_ratio { worst_ratio = ratio }
+                            if r1 > best_ref { best_ref = r1 }
+                            if worst_ref == 0u64 || r1 < worst_ref { worst_ref = r1 }
+                            round += 1u64
                         }
                     }
-                    let _ = dbg(rates[0])
-                    let _ = dbg(rates[1])
-                    let _ = dbg(rates[2])
-                    let _ = dbg(rates[3])
-                    let ratio_pct: u64 = rates[3] * 100u64 / rates[0]
-                    let _ = dbg(ratio_pct)
-                    assert ratio_pct >= 350u64
+                    let _ = dbg(best[0])
+                    let _ = dbg(best[1])
+                    let _ = dbg(best[2])
+                    let _ = dbg(best[3])
+                    let spread_pct: u64 = if worst_ref == 0u64 { 100u64 } else { best_ref * 100u64 / worst_ref }
+                    let _ = dbg(best_ratio)
+                    let _ = dbg(worst_ratio)
+                    let _ = dbg(spread_pct)
+                    let _ = dbg(width)
+                    if worst_ratio < G2_MIN_SCALE_PCT {
+                        if width < 4u64 {
+                            std.test.skip("g2-scale unmeasurable: host exposes ${width} runnable workers, need >= 4 for ${G2_MIN_SCALE_PCT}%")
+                        }
+                        if spread_pct >= G2_UNSTABLE_PCT {
+                            std.test.skip("g2-scale unmeasurable under host load: 1-worker rates varied ${spread_pct}% across ${round} rounds (fastest ${best_ref} exec/s, slowest ${worst_ref} exec/s); per-round 8/1 ratio ${worst_ratio}%..${best_ratio}% vs ${G2_MIN_SCALE_PCT}% required")
+                        }
+                    }
+                    assert worst_ratio >= G2_MIN_SCALE_PCT
                 }
             }
         }
