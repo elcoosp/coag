@@ -26,7 +26,7 @@ If it prints an older default, select the pin once: `blood toolchain default 0.0
 
 ```sh
 blood load .                                 # once per store
-blood test -k 'gate G'                       # every gate G0..G13 (33 tests)
+blood test -k 'gate G'                       # every gate G0..G17 (44 tests)
 blood test -k 'quickstart' --show-output     # the runnable example below
 blood test -k 'coag.corpus.tests'            # one lane's tests; same for coag.campaign.tests, ...
 blood test campaign/campaign_tests.blood     # or point at a test file
@@ -57,6 +57,8 @@ A gate is green when its command prints `ok ... failed=0`; each gate's measured 
   [`gram/README.md`](gram/README.md) for the accepted subset.
 - **`coag.report`** — campaign ledger line (JSONL, `schema_version: 1`), SARIF 2.1.0, 16-row text
   frame, and the CI ratchet (`coag.report.ratchet` / `compare`, exit code 0 or 1).
+- **`coag.cli`** — the `coag` binary (`run`, `replay`, `corpus cmin`, `ratchet`), with testable
+  handlers in `coag.cli.api`.
 
 ## Quickstart
 
@@ -134,9 +136,9 @@ It writes the COG1 corpus under `.coag/quickstart/corpus/` and appends one JSON 
   the offline `coag.sched.explore` path (`Mode.Dpor`); `run`/`run_report` stay PCT.
 - **`coag.cov.VmProbe`** mirrors the interpreter edge-map semantics in-library and is pinned by
   golden vectors (16 bucket, 11 slot) rather than holding a live `EdgeCoverage` handle.
-- **No `coag` CLI binary yet.** The tree is a library plus tests; there is no `main` in
-  `package.blood`, so drive it from `blood test` or depend on the packages. Native trap catching is
-  also unimplemented (ADR-007): a native trap aborts instead of becoming a finding.
+- **The `coag` CLI is a thin shell.** `blood build` produces the `coag` binary (`cli/main.blood`);
+  its subcommands drive the built-in example campaign, replay, corpus cmin and ratchet. Native trap
+  catching is unimplemented (ADR-007): a trap aborts instead of becoming a finding.
 - **`Ctx.worker` is the logical worker id (0)** by design; physical worker ids are not exposed, so
   worker count cannot change target choices.
 
@@ -158,7 +160,11 @@ and merge). Every `done` row has its evidence file.
 | R7 | report | G7 | done | [G7](evidence/G7.md) |
 | R8 | cov (differential) | G8 | done | [G8](evidence/G8.md) — WASM/native deferred |
 | R9 | campaign (integration) | G9 | done | [G9](evidence/G9.md) |
-| R13 | docs (this README) | G13 | gated | [G13](evidence/G13.md) |
+| R10 | cli | G10 | done | [G10](evidence/G10.md) |
+| R11 | meta-gates (M1–M5) | M1–M5 | done | [M11](evidence/M11.md) |
+| R12 | campaign (G2 scaling stabilisation) | G12 | active | [G12](evidence/G12.md) |
+| R13 | docs (this README) | G13 | done | [G13](evidence/G13.md) |
+| R17 | docs (contract sync) | G17 | gated | [G17](evidence/G17.md) |
 
 Architecture, contracts and ADRs: [`ARCHITECTURE.md`](ARCHITECTURE.md) and
 [`docs/decisions/`](docs/decisions/). Agent rules: [`AGENTS.md`](AGENTS.md).

@@ -1,0 +1,127 @@
+namespace coag.gates
+
+// Gate G17 — contract sync: the externally visible invariants ARCHITECTURE.md and README.md claim.
+
+test "gate G17: the edge map ABI constants and bucket boundaries match the architecture" {
+    assert coag.cov.EDGE_SLOTS == 65536u64
+    assert coag.cov.SAT_SLOTS == 65536u64
+    assert coag.cov.bucket(0u8) == 0u8
+    assert coag.cov.bucket(1u8) == 1u8
+    assert coag.cov.bucket(2u8) == 2u8
+    assert coag.cov.bucket(3u8) == 3u8
+    assert coag.cov.bucket(4u8) == 4u8
+    assert coag.cov.bucket(7u8) == 4u8
+    assert coag.cov.bucket(8u8) == 5u8
+    assert coag.cov.bucket(15u8) == 5u8
+    assert coag.cov.bucket(16u8) == 6u8
+    assert coag.cov.bucket(31u8) == 6u8
+    assert coag.cov.bucket(32u8) == 7u8
+    assert coag.cov.bucket(127u8) == 7u8
+    assert coag.cov.bucket(128u8) == 8u8
+    assert coag.cov.bucket(255u8) == 8u8
+    assert coag.cov.slot(2u32, 0u32) == 1u32
+    assert coag.cov.slot(0xffff_ffffu32, 0u32) == 65535u32
+}
+
+test "gate G17: the campaign and corpus option fields and defaults match the architecture" {
+    let opts: coag.campaign.Options = coag.campaign.Options { name: "g17" }
+    assert opts.seed == 0u64
+    assert opts.workers == 0u64
+    assert opts.max_execs == 0u64
+    assert opts.max_secs == 0u64
+    assert opts.stop_on_failure
+    assert opts.exec_timeout_ns == 5_000_000_000u64
+    assert opts.ledger.len() == 0u64
+    assert opts.corpus.dir == ".coag/corpus"
+    assert opts.corpus.max_entries == 65536u64
+    let sched: coag.fit.Schedule = .{}
+    assert sched.mode == coag.fit.Mode.Fast
+    assert sched.explore_ratio == 0.7f64
+    assert sched.decay == 0.05f64
+    assert sched.max_energy == 64u32
+    assert sched.edges == 1.0f64
+    assert sched.semantic == 2.0f64
+    let plan: coag.sched.Plan = coag.sched.Plan {
+        threads: 2u32, steps: 24u32, depth: 3u32, mode: coag.sched.Mode.Pct,
+    }
+    assert plan.threads == 2u32
+    assert plan.steps == 24u32
+    assert plan.depth == 3u32
+    assert plan.mode == coag.sched.Mode.Pct
+}
+
+priv fn g17_entry(edges: u64) -> coag.report.Entry {
+    let failures: Vec<coag.report.Failure> = []
+    coag.report.Entry {
+        schema_version: coag.report.SCHEMA_VERSION,
+        campaign: "g17",
+        run: "2026-12-26T00:00:00Z",
+        execs: 10u64,
+        exec_per_s: 5u64,
+        edges: edges,
+        edge_buckets: 9u64,
+        milestones: 12u64,
+        corpus: coag.report.CorpusStat { entries: 2u64, minimised: 1u64, bytes: 64u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 1.0f64, explore_ratio: 0.7f64 },
+        verdict: "Sampled",
+        failures: failures,
+    }
+}
+
+test "gate G17: the ledger schema and frame constants match the documented v1 shape" {
+    assert coag.report.SCHEMA_VERSION == 1u32
+    assert coag.report.FRAME_ROWS == 16u64
+    assert coag.report.FRAME_WIDTH == 78u64
+    let e: coag.report.Entry = g17_entry(100u64)
+    let text: str = std.json.encode(e)
+    assert std.text.contains(text, "\"schema_version\":1")
+    assert std.text.contains(text, "\"edge_buckets\":9")
+    let pass = coag.report.compare(e, g17_entry(100u64))
+    assert coag.report.Verdict.exit_code(pass) == 0u64
+    let drop = coag.report.compare(e, g17_entry(99u64))
+    assert drop is coag.report.Verdict.Regress { .. }
+    assert coag.report.Verdict.exit_code(drop) == 1u64
+}
+
+test "gate G17: COG1 header, version byte and content id over the body match section 5.1" {
+    let spans: Vec<std.tape.Span> = []
+    let tags: Vec<u64> = []
+    let edges: Vec<coag.corpus.EdgeBucket> = []
+    let r: coag.corpus.Record = coag.corpus.Record {
+        draws: [1u64, 2u64],
+        spans: spans,
+        tags: tags,
+        edges: edges,
+        failure: 0u64,
+        energy: 3u32,
+        exec_ns: 9u64,
+    }
+    let enc: Vec<u8> = coag.corpus.encode(r)
+    assert enc.len() >= 16u64
+    assert enc[0] == 67u8 && enc[1] == 79u8 && enc[2] == 71u8 && enc[3] == 49u8
+    assert enc[4] == 1u8
+    let back: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
+    let enc2: Vec<u8> = coag.corpus.encode(back)
+    assert enc2.len() == enc.len()
+    for i in 0..enc.len() {
+        assert enc2[i] == enc[i]
+    }
+    let id1: coag.corpus.Id = coag.corpus.id_of(enc.view_of())
+    let id2: coag.corpus.Id = coag.corpus.record_id(r)
+    assert id1 == id2
+    let header_edited: Vec<u8> = enc.clone()
+    header_edited[1] = 96u8
+    let id3: coag.corpus.Id = coag.corpus.id_of(header_edited.view_of())
+    assert id1 == id3
+}
+
+test "gate G17: the differential engine tuple names the live and deferred engines" {
+    let live: coag.cov.EngineTuple = coag.cov.EngineTuple.available()
+    assert coag.cov.EngineTuple.contains(live, "vm/draws")
+    assert coag.cov.EngineTuple.contains(live, "vm/seed")
+    let deferred: coag.cov.EngineTuple = coag.cov.EngineTuple.deferred()
+    assert coag.cov.EngineTuple.contains(deferred, "native")
+    assert coag.cov.EngineTuple.contains(deferred, "wasm")
+    assert !coag.cov.native_available()
+    assert !coag.cov.wasm_available()
+}
