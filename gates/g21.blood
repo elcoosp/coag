@@ -1,0 +1,58 @@
+namespace coag.gates
+
+@derive(Copy)
+priv struct G21Target {}
+impl coag.campaign.Target for G21Target {
+    fn name() -> str { "g21-bench" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
+        let b: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
+        let edges: Vec<coag.corpus.EdgeBucket> = [
+            coag.corpus.EdgeBucket { slot: (a & 0xffu64).to_u32() ^ 1u32, bucket: 1u8 },
+            coag.corpus.EdgeBucket { slot: (b & 0xffu64).to_u32() ^ 2u32, bucket: 1u8 },
+        ]
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+priv fn g21_opts(dir: str) -> coag.campaign.Options {
+    coag.campaign.Options {
+        name: "g21-bench",
+        seed: 0xC0A9_0021u64,
+        workers: 1u64,
+        max_execs: 2_000u64,
+        max_secs: 0u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 256u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+}
+
+test "gate G21 bench row records a 2000-exec run and encodes to JSON" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let row: coag.cli.api.BenchRow = coag.cli.api.bench<G21Target>(
+                        coag.gates.g21_opts("/g21-bench"),
+                    )?
+                    let _ = dbg(row.target.clone())
+                    let _ = dbg(row.execs)
+                    let _ = dbg(row.elapsed_ns)
+                    let _ = dbg(row.exec_per_s)
+                    let _ = dbg(row.edges)
+                    let _ = dbg(row.corpus_entries)
+                    let text: str = std.json.encode(row)
+                    let got: coag.cli.api.BenchRow = std.json.decode<coag.cli.api.BenchRow>(text)?
+                    assert got.target == "g21-bench"
+                    assert got.execs == 2_000u64
+                    assert got.exec_per_s > 0u64
+                    assert got.elapsed_ns > 0u64
+                    assert got.edges == row.edges
+                    assert got.corpus_entries == row.corpus_entries
+                    assert text.len() > 0u64
+                }
+            }
+        }
+    }
+}

@@ -32,6 +32,7 @@ rows:
   - id: R19 status: done gate: G19 deps: [R17]      est_agent_days: 0.5 lane: docs
   - id: R16 status: done gate: G16 deps: [R6, R2]  est_agent_days: 1  lane: gram
   - id: R18 status: done gate: G18 deps: [R2]  est_agent_days: 0.5 lane: campaign
+  - id: R21 status: gated gate: G21 deps: [R2, R7]  est_agent_days: 0.5 lane: report
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -383,6 +384,20 @@ row), and keep it mechanically checked.
 
 **Gate G19** — `blood test -k 'gate G19'`: the index lists every `ADR-*.md` file in
 `docs/decisions/` and every ADR H1 number matches its filename.
+
+## R21 — bench ledger harness
+
+**Depends:** R2, R7. **Est:** 0.5 agent-day. **Lane:** report (`cli/api/bench.blood`,
+`gates/g21.blood`, `evidence/G21.md`).
+
+Deliver a small benchmarking helper over `coag.campaign` that measures, for a given campaign
+target, exec count, elapsed ns, exec/s, edges and corpus entries, returned as a JSON-encodable
+`coag.cli.api.BenchRow`. It lives in `coag.cli.api` because `coag.report` is below
+`coag.campaign` in the dependency graph. Timing is recorded, never asserted on.
+
+**Gate G21** — `blood test -k 'gate G21'`: a 2000-exec campaign target returns a `BenchRow` with
+`execs == 2000`, `exec_per_s > 0`, and the row round-trips through `std.json`; measured timing
+numbers are printed and recorded in evidence without timing thresholds.
 
 ## Definition of done for any row
 

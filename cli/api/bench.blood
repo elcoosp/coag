@@ -1,0 +1,39 @@
+namespace coag.cli.api
+
+/// One measured benchmark row for a campaign target: execution count, elapsed time and derived
+/// throughput, plus the coverage and corpus sizes the run reached. Timing fields are recorded,
+/// never asserted on.
+@derive(std.Json, std.Eq, std.Show)
+pub struct coag.cli.api.BenchRow {
+    pub target: str,
+    pub execs: u64,
+    pub elapsed_ns: u64,
+    pub exec_per_s: u64,
+    pub edges: u64,
+    pub corpus_entries: u64,
+}
+
+/// Projects an already-completed campaign run into a `BenchRow` without re-measuring anything.
+pub fn coag.cli.api.bench_row(run: coag.campaign.Run) -> BenchRow {
+    let e: coag.report.Entry = run.ledger
+    BenchRow {
+        target: e.campaign.clone(),
+        execs: run.stats.execs,
+        elapsed_ns: run.stats.elapsed_ns,
+        exec_per_s: run.stats.exec_per_s,
+        edges: e.edges,
+        corpus_entries: e.corpus.entries,
+    }
+}
+
+/// Runs a campaign for `T` with `options` and returns the measured `BenchRow`. Timing is
+/// informational: callers assert only on structural facts, never on elapsed time or exec/s.
+pub fn coag.cli.api.bench<T: coag.campaign.Target>(
+    options: coag.campaign.Options,
+) -> BenchRow needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Error } {
+    let ran: std.Result<coag.campaign.Run, coag.campaign.Error> = try coag.campaign.run<T>(options)
+    match ran {
+        .Ok(r) => coag.cli.api.bench_row(r),
+        .Err(_) => fail Error.Campaign { why: "bench campaign run failed" },
+    }
+}
