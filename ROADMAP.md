@@ -37,6 +37,7 @@ rows:
   - id: R22 status: done gate: G22 deps: [R2, R14]  est_agent_days: 0.5 lane: campaign
   - id: R23 status: done gate: G23 deps: [R4]  est_agent_days: 0.5  lane: cov
   - id: R24 status: gated gate: G24 deps: [R2]  est_agent_days: 0.5  lane: docs
+  - id: R25 status: gated gate: G25 deps: [R10]  est_agent_days: 0.5  lane: cli
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -482,3 +483,22 @@ shrunk `bt1_` token.
 **Gate G24** — `blood test -k 'gate G24'`: the campaign finds the bug, the shrunk witness is tiny
 (≤ 4 bytes, printable digit string), and its `bt1_` token replays through `coag.campaign.replay` to
 the same `FailureId`. Numbers and the witness bytes are in `evidence/G24.md`.
+## R25 — human output for the CLI
+
+**Depends:** R10. **Est:** 0.5 agent-day. **Lane:** cli (`cli/`, `gates/g25.blood`,
+`evidence/G25.md`).
+
+Deliver: a human-readable report renderer in `coag.cli.api` (`Style` `Plain`/`Color`,
+`style_for`, `render_run`, `render_replay`, `render_cmin`, `render_ratchet`, `strip_ansi`)
+wired into `cli/main.blood` with a `--color` flag on every subcommand. Plain output is the
+default and uses aligned labelled blocks: header (campaign, hex seed, workers), divider,
+stats with thousands separators and units, a `FAIL` block (detail, shrunk witness size,
+`FailureId`, `bt1_` token) and a `next` block with the exact replay command; replay reads as
+a confirmation (`✔ reproduced  <FailureId>` / `✔ passes`). Colour is ANSI only (red/green
+verdict, cyan token, dim labels) and a non-empty `NO_COLOR` forces plain. The existing
+`run_text`/`replay_text`/`cmin_text`/`ratchet_text` keep their outputs so G10 stays stable.
+
+**Gate G25** — `blood test -k 'gate G25'`: plain report has the header, stats, `FAIL` and
+`next` blocks and is deterministic; colour wraps only with ANSI and strips clean to plain;
+`NO_COLOR` forces plain; replay confirms reproduction and passes; `blood build
+coag.cli.main` still succeeds and its run prints the new report (`evidence/G25.md`).

@@ -7,6 +7,8 @@ pub enum CorpusCommand {
     Cmin {
         @cli.Command(long: "dir", help: "Corpus directory", default: ".coag/corpus")
         dir: str,
+        @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
+        color: bool = false,
     },
 }
 
@@ -24,11 +26,15 @@ pub enum Command {
         workers: u64,
         @cli.Command(long: "ledger", help: "Ledger JSONL path", default: "coag-ledger.jsonl")
         ledger: str,
+        @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
+        color: bool = false,
     },
     @cli.Command(help: "Strict-replay one bt1_ token against the example target")
     Replay {
         @cli.Command(positional: true, help: "The bt1_ replay token")
         token: str,
+        @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
+        color: bool = false,
     },
     @cli.Command(help: "Corpus tools")
     Corpus(CorpusCommand),
@@ -38,6 +44,8 @@ pub enum Command {
         baseline: str,
         @cli.Command(long: "current", help: "Current ledger path")
         current: str,
+        @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
+        color: bool = false,
     },
 }
 
@@ -45,28 +53,32 @@ priv const DEFAULT_CORPUS_DIR: str = ".coag/corpus"
 
 priv fn dispatch(cmd: Command) -> coag.cli.api.Response needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
     match cmd {
-        .Run { seed, execs, workers, ledger } => {
+        .Run { seed, execs, workers, ledger, color } => {
             let run: coag.campaign.Run = coag.cli.api.run_example(seed, execs, workers, ledger, DEFAULT_CORPUS_DIR)?
-            coag.cli.api.Response { code: 0u8, out: coag.cli.api.run_text(run) }
+            let style: coag.cli.api.Style = coag.cli.api.style_for(color)
+            coag.cli.api.Response { code: 0u8, out: coag.cli.api.render_run(run, seed, style) }
         },
-        .Replay { token } => {
+        .Replay { token, color } => {
             let run: coag.campaign.Run = coag.cli.api.replay_token(token)
             let code: u8 = match run.proof {
                 .Unknown { .. } => 2u8,
                 _ => 0u8,
             }
-            coag.cli.api.Response { code: code, out: coag.cli.api.replay_text(run) }
+            let style: coag.cli.api.Style = coag.cli.api.style_for(color)
+            coag.cli.api.Response { code: code, out: coag.cli.api.render_replay(run, token, style) }
         },
         .Corpus(inner) => match inner {
-            .Cmin { dir } => {
+            .Cmin { dir, color } => {
                 let report: coag.cli.api.CminReport = coag.cli.api.corpus_cmin(dir)?
-                coag.cli.api.Response { code: 0u8, out: coag.cli.api.cmin_text(report) }
+                let style: coag.cli.api.Style = coag.cli.api.style_for(color)
+                coag.cli.api.Response { code: 0u8, out: coag.cli.api.render_cmin(report, style) }
             },
         },
-        .Ratchet { baseline, current } => {
+        .Ratchet { baseline, current, color } => {
             let v: coag.report.Verdict = coag.cli.api.ratchet(baseline, current)?
             let code: u8 = coag.report.Verdict.exit_code(v).to_u8()
-            coag.cli.api.Response { code: code, out: coag.cli.api.ratchet_text(v) }
+            let style: coag.cli.api.Style = coag.cli.api.style_for(color)
+            coag.cli.api.Response { code: code, out: coag.cli.api.render_ratchet(v, style) }
         },
     }
 }
