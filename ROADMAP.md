@@ -16,6 +16,7 @@ rows:
   - id: R2  status: done  gate: G2  deps: [R0, R1]    est_agent_days: 4  lane: campaign
   - id: R3  status: done  gate: G3  deps: [R0]        est_agent_days: 4  lane: sched
   - id: R3b status: done  gate: G3b deps: [R3]        est_agent_days: 3  lane: sched
+  - id: R15 status: gated gate: G15 deps: [R3, R3b]   est_agent_days: 2  lane: sched
   - id: R4  status: done  gate: G4  deps: [R1]        est_agent_days: 5  lane: cov
   - id: R5  status: done  gate: G5  deps: [R1, R2]    est_agent_days: 3  lane: fit
   - id: R6  status: done  gate: G6  deps: [R0]        est_agent_days: 3  lane: gram
@@ -158,6 +159,25 @@ exploration offline over the recorded trace. Scope limit documented: only owned 
 **Gate G3b** — `blood test -k "gate G3b"`: on the same KV model, DPOR explores **fewer** complete
 interleavings than PCT at equal bug-finding on a bounded space (numbers in evidence), and never reports a
 false `Violated` (oracle confirms every witness).
+
+---
+
+## R15 — race campaigns
+
+**Depends:** R3, R3b. **Est:** 2 agent-days. **Lane:** sched (`sched/`, `gates/g15.blood`, `evidence/G15.md`).
+
+Deliver: `coag.sched.race_campaign` (ADR-012): driven by a campaign seed, runs a bounded number
+of PCT or DPOR explorations of a user-supplied body over the owned primitives through
+`explore_seeded`; every visited history is fed to the caller's `Spec.linearizable` /
+`Spec.conform` oracle; oracle-confirmed violations are deduplicated by `FailureId`, minimised
+(`ShrinkCursor.for_frames` for PCT, shortest prefix for DPOR), strictly replayed, and recorded as
+`bt1_` tokens. Same campaign seed → same witness set and traces.
+
+**Gate G15** — `blood test -k "gate G15"`: a seeded KV race model run through the race campaign
+finds the lost-update race within the leaf budget; every recorded witness replays strictly and is
+oracle-confirmed; the same seed reproduces the same `FailureId` set and token; two different
+seeds produce different exploration traces (counts and tokens in evidence); DPOR mode finds and
+replays the same race.
 
 ---
 
