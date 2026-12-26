@@ -195,6 +195,29 @@ priv struct PutResult {
     priv grew: bool,
 }
 
+/// Parses the draw index out of `std.tape.check_exact`'s out-of-width sentence. `std.Tape` keeps
+/// the structured `Drift` private, so the sentence is the only way to learn which mutated slot
+/// the clamping replay read as `0` (the slot a witness must store canonically).
+priv fn drift_slot(text: str) -> Option<u64> {
+    let marker: str = "witness draw "
+    let suffix: str = " does not fit width "
+    let from: u64 = match std.text.find_sub_in(text, 0u64, text.len(), marker) {
+        .Some(v) => v + marker.len(),
+        .None => return Option.None,
+    }
+    let to: u64 = match std.text.find_sub_in(text, from, text.len(), suffix) {
+        .Some(v) => v,
+        .None => return Option.None,
+    }
+    let parsed: Option<u64> = try {
+        .Some(std.num.parse_u64(text[from..to])?)
+    } catch {
+        std.Malformed { .. } => Option.None,
+        std.Overflow { .. } => Option.None,
+    }
+    parsed
+}
+
 priv fn failure_kind_text(id: verify.FailureId) -> str {
     verify.FailureKind.text(id.kind)
 }
@@ -665,33 +688,52 @@ pub fn coag.campaign.run<T: Target>(
                     let fail: Failure = match res.failure { .Some(f) => f, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
                     stats.failures += 1u64
                     stats.replayed += 1u64
-                    let rt: std.Tape = std.Tape.replaying_strict(std.slice.to_vec(res.draws))
                     let rctx: Ctx = Ctx { worker: 0u64, iteration: spec.iteration, seed: spec.seed }
-                    let rcov: Coverage = T.run(mut rt, mut rctx)
-                    let exact: Option<str> = std.tape.check_exact(rt)
-                    let same: bool = match rcov.failure {
-                        .Some(again) => again.id == fail.id && exact is .None,
-                        .None => false,
+                    let canon: Vec<u64> = std.slice.to_vec(res.draws)
+                    let same: bool = false
+                    let pass: u64 = 0u64
+                    while pass <= canon.len() {
+                        let rt: std.Tape = std.Tape.replaying_strict(canon)
+                        let rcov: Coverage = T.run(mut rt, mut rctx)
+                        let exact: Option<str> = std.tape.check_exact(rt)
+                        let again_ok: bool = match rcov.failure {
+                            .Some(again) => again.id == fail.id,
+                            .None => false,
+                        }
+                        match exact {
+                            .None => { same = again_ok; break }
+                            .Some(why) => match coag.campaign.drift_slot(why) {
+                                .Some(at) => {
+                                    if at < canon.len() && canon[at] != 0u64 {
+                                        canon[at] = 0u64
+                                    } else {
+                                        break
+                                    }
+                                },
+                                .None => break,
+                            },
+                        }
+                        pass += 1u64
                     }
                     if !same {
                         stats.drifts += 1u64
                     } else {
                         let put: PutResult = put_failure(
                             mut store,
-                            move std.slice.to_vec(res.draws),
+                            move canon.clone(),
                             move nov.milestones.clone(),
                             move coag.campaign.sorted_buckets(res.edges.view_of()),
                             coag.campaign.failure_key(fail.id),
                             coag.campaign.spec_energy(round_picks.view_of(), res.pick_index),
                         )
                         stats.recorded += 1u64
-                        let token: str = std.tape.replay_token(suite, spec.seed, std.slice.to_vec(res.draws))
+                        let token: str = std.tape.replay_token(suite, spec.seed, canon)
                         witnesses.push(Witness {
                             id: fail.id,
                             detail: fail.detail,
                             token: token,
                             seed: spec.seed,
-                            draws: std.slice.to_vec(res.draws),
+                            draws: canon,
                             worker: 0u64,
                             iteration: spec.iteration,
                             edges: novel_eb.clone(),

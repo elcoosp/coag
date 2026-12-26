@@ -34,6 +34,7 @@ rows:
   - id: R18 status: done gate: G18 deps: [R2]  est_agent_days: 0.5 lane: campaign
   - id: R21 status: done gate: G21 deps: [R2, R7]  est_agent_days: 0.5 lane: report
   - id: R20 status: done gate: G20 deps: [R2, R3, R6, R7, R13]  est_agent_days: 1  lane: docs
+  - id: R22 status: gated gate: G22 deps: [R2, R14]  est_agent_days: 0.5 lane: campaign
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -412,6 +413,25 @@ faults, and a CLI-free campaign-run -> `report.Entry` ledger -> `report.ratchet`
 normal suite and the gate calls the four exported example entry points and checks their results
 (witness token replay, shrunk grammar witness, simulated-host digest replay, ratchet pass and
 exit code); `blood check` and `blood lint` clean.
+
+## R22 — fix sim-host drift under `stop_on_failure: false`
+
+**Depends:** R2, R14. **Est:** 0.5 agent-day. **Lane:** campaign (`campaign/`, `gates/g22.blood`,
+`evidence/G22.md`).
+
+`evidence/G20.md` reported that with `stop_on_failure: false` a 128-exec simulated-host campaign
+observed `stats.drifts > 0` on mutated trials. Root cause: `coag.fit.mutate` masks a mutated slot
+with `safe_width(parent_draw)` (a power-of-two bound), so a mutated draw can exceed the width the
+target actually passed to `std.Tape.pick`; the clamping `Tape.replaying` trial silently read it as
+`0`, and the raw draw was then handed to the strict replay, which reports a width drift. Fix the
+campaign to canonicalise a failing trial's draws by replacing each out-of-width slot with the `0`
+the clamping trial read and re-checking strictly until `std.tape.check_exact` is `None`; only then
+record the witness and its `bt1_` token. Add a regression test and gate.
+
+**Gate G22** — `blood test -k 'gate G22'`: a simulated-host campaign with `stop_on_failure: false`
+over 256 execs reports `drifts == 0`, `replayed == failures`, and every recorded witness replays
+serially through `coag.campaign.replay` to the same `FailureId` (counts recorded in
+`evidence/G22.md`).
 
 ---
 

@@ -265,3 +265,58 @@ test "max_secs 0 lets a campaign complete its exec budget" {
         }
     }
 }
+
+/// A narrow-span target: any fresh draw stays in `0..=4` but a conservative bit mask lets a
+/// mutated draw reach `5..=7`; the clamping trial reads those as `0`, so a recorded witness must
+/// carry the canonical in-width zero rather than the raw mutated value.
+@derive(Copy)
+priv struct MutDriftTarget {}
+impl coag.campaign.Target for MutDriftTarget {
+    fn name() -> str { "mut-drift" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 4u64)
+        let b: u64 = tape.uint_span(0u64, 4u64)
+        let edges: Vec<coag.corpus.EdgeBucket> = [
+            coag.corpus.EdgeBucket { slot: a.to_u32(), bucket: 1u8 },
+            coag.corpus.EdgeBucket { slot: (8u64 + b).to_u32(), bucket: 1u8 },
+        ]
+        if b > 0u64 {
+            let id: verify.FailureId = verify.FailureId.in_suite("campaign.tests", "mut_drift", verify.FailureKind.Custom("b-nonzero"))
+            return coag.campaign.Coverage { edges: edges, failure: Option.Some(coag.campaign.Failure { id: id, detail: "b=${b}" }), rejected: false }
+        }
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+test "mutated trials canonicalize out-of-width draws so no recorded witness drifts" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let opts: coag.campaign.Options = coag.campaign.Options {
+                        name: "mut-drift",
+                        seed: 0xC0A9_0022u64,
+                        workers: 2u64,
+                        max_execs: 128u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: "/mut-drift-corpus", max_entries: 1024u64 },
+                    }
+                    let r: coag.campaign.Run = coag.campaign.run<MutDriftTarget>(opts)?
+                    assert r.stats.drifts == 0u64
+                    assert r.stats.failures > 0u64
+                    assert r.failures.len() > 0u64
+                    for i in 0..r.failures.len() {
+                        let w: coag.campaign.Witness = r.failures[i]
+                        assert w.token.starts_with("bt1_")
+                        let rec: coag.campaign.Run = coag.campaign.replay<MutDriftTarget>(opts, w.token.clone())
+                        assert rec.stats.drifts == 0u64
+                        match rec.proof {
+                            verify.Proof.Violated { id, .. } => assert id == w.id,
+                            _ => assert false,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
