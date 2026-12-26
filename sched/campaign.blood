@@ -1,0 +1,318 @@
+namespace coag.sched
+
+/// Configuration for `coag.sched.race_campaign`: a campaign seed, the bound on complete
+/// interleavings explored, the scheduling plan (PCT or DPOR), and the witness shrink budget.
+/// `plan.mode` selects the exploration; `seed` drives the PCT seed ladder and the DPOR data tape
+/// (ADR-012).
+pub struct RaceOptions {
+    pub name: str = "race",
+    pub seed: u64 = 0u64,
+    pub budget: u64 = 64u64,
+    pub plan: Plan = .{},
+    pub shrink: bool = true,
+    pub max_shrink_steps: u64 = 96u64,
+    pub max_frame_steps: u64 = 24u64,
+}
+
+/// One deduplicated, oracle-confirmed race witness: the `FailureId` the oracle assigned, the
+/// `bt1_` token that reproduces the history serially, the schedule prefix (used by DPOR replay),
+/// the data tape draws, frame/step counts, the visit that first found it, and whether the
+/// schedule was shrunk with `ShrinkCursor.for_frames`.
+pub struct RaceWitness {
+    pub id: verify.FailureId,
+    pub token: str,
+    pub schedule: Vec<u64>,
+    pub draws: Vec<u64>,
+    pub frames: u64,
+    pub steps: u64,
+    pub visits: u64,
+    pub minimised: bool,
+}
+
+/// What one race campaign explored: complete interleavings visited, step-budget truncations,
+/// executions and schedule steps spent (the underlying `explore` counters), the number of
+/// oracle-confirmed violating histories, the deduplicated witnesses (sorted by `FailureId` text),
+/// and one `bt1_` trace token per visited complete interleaving in visit order.
+pub struct RaceReport {
+    pub explored: u64,
+    pub truncated: u64,
+    pub runs: u64,
+    pub steps: u64,
+    pub violations: u64,
+    pub drifts: u64,
+    pub witnesses: Vec<RaceWitness>,
+    pub traces: Vec<str>,
+}
+
+priv struct RaceLeaf<A> {
+    priv schedule: Vec<u64>,
+    priv calls: Vec<verify.Call<A>>,
+    priv token: str,
+    priv draws: Vec<u64>,
+    priv frames: u64,
+    priv steps: u64,
+}
+
+priv struct RaceAcc<A> {
+    priv leaves: Vec<RaceLeaf<A>>,
+    priv count: u64,
+}
+
+priv struct RaceCand {
+    priv id: verify.FailureId,
+    priv token: str,
+    priv schedule: Vec<u64>,
+    priv draws: Vec<u64>,
+    priv frames: u64,
+    priv steps: u64,
+    priv visits: u64,
+}
+
+priv fn race_cand_copy(c: view RaceCand) -> RaceCand {
+    RaceCand {
+        id: c.id.clone(),
+        token: c.token.clone(),
+        schedule: std.slice.to_vec(c.schedule),
+        draws: std.slice.to_vec(c.draws),
+        frames: c.frames,
+        steps: c.steps,
+        visits: c.visits,
+    }
+}
+
+/// Orders two candidates for the same `FailureId`: fewest frames, then fewest steps, then
+/// fewest draws, then earliest visit. Total, so the retained witness is deterministic.
+priv fn race_better(a: view RaceCand, b: view RaceCand) -> bool {
+    if a.frames != b.frames { return a.frames < b.frames }
+    if a.steps != b.steps { return a.steps < b.steps }
+    if a.draws.len() != b.draws.len() { return a.draws.len() < b.draws.len() }
+    a.visits < b.visits
+}
+
+/// What a serial race-witness replay produced: the history, whether the whole recorded tape was
+/// read exactly, and whether the token decoded at all.
+pub struct RaceReplay<A> {
+    pub result: Vec<verify.Call<A>>,
+    pub exact: bool,
+    pub ok: bool,
+}
+
+/// Replays a race witness serially: decodes the `bt1_` token, builds a `replaying_strict` tape
+/// from its draws, and runs the body once. Under `.Pct` the tape carries the schedule too; under
+/// `.Dpor` the explicit `schedule` prefix forces the interleaving. `exact` reports whether the
+/// execution read every recorded draw.
+pub fn coag.sched.race_replay<A: std.Clone + std.Copy>(
+    plan: Plan,
+    token: str,
+    schedule: Vec<u64>,
+    epoch: u64,
+    body: |Sched| -> Vec<verify.Call<A>>,
+) -> RaceReplay<A> {
+    let decoded: std.tape.Replay = try {
+        std.tape.decode_token(token)?
+    } catch {
+        std.Malformed { .. } => return RaceReplay<A> { result: [], exact: false, ok: false },
+        std.Overflow {} => return RaceReplay<A> { result: [], exact: false, ok: false },
+    }
+    let draws: Vec<u64> = decoded.draws.clone()
+    let tape: std.Tape = std.Tape.replaying_strict(draws)
+    let result: Vec<verify.Call<A>> = []
+    let exact: bool = false
+    if plan.mode == Mode.Pct {
+        let (res, out) = run_core<Vec<verify.Call<A>>>(tape, plan, body, false, false, [], epoch)
+        let rep: Report = report_of(out, 0u64)
+        result = res
+        exact = !rep.drifted
+    } else {
+        let (res, out) = run_core<Vec<verify.Call<A>>>(tape, plan, body, true, true, schedule, epoch)
+        let drift: Option<str> = std.tape.check_exact(out.tape)
+        result = res
+        exact = drift is Option.None
+    }
+    RaceReplay<A> { result: result, exact: exact, ok: true }
+}
+
+priv fn race_explore<A: std.Clone>(
+    name: str,
+    seed: u64,
+    budget: u64,
+    plan: Plan,
+    body: |Sched| -> Vec<verify.Call<A>>,
+) -> (Vec<RaceLeaf<A>>, Dpor) {
+    let acc = std.sync.Mutex.new<RaceAcc<A>>(RaceAcc<A> { leaves: [], count: 0u64 })
+    let stats: Dpor = coag.sched.explore_seeded(seed, plan, body, |sch: Vec<u64>, calls: Vec<verify.Call<A>>, rep: Report| -> bool {
+        std.sync.Mutex.with(acc, { mut a: RaceAcc<A> =>
+            a.count += 1u64
+            a.leaves.push(RaceLeaf<A> {
+                schedule: sch.clone(),
+                calls: calls.clone(),
+                token: std.tape.replay_token(name, 0u64, rep.draws),
+                draws: rep.draws.clone(),
+                frames: rep.frames,
+                steps: rep.steps,
+            })
+            a.count < budget
+        })
+    })
+    let acc: RaceAcc<A> = std.sync.Mutex.into_inner(move acc)
+    (acc.leaves, stats)
+}
+
+/// A seeded race campaign: explores `body` under `options.plan` with `coag.sched.explore_seeded`
+/// for at most `options.budget` complete interleavings, decides every visited history with
+/// `oracle` (the caller's `Spec.linearizable` / `Spec.conform` call over the history that
+/// `Sched.history` built), deduplicates oracle-confirmed violations by `FailureId`, keeps the
+/// shortest candidate and shrinks PCT witnesses with `ShrinkCursor.for_frames`, and strictly
+/// replays each retained `bt1_` token before recording it. Same campaign seed -> same report.
+pub fn coag.sched.race_campaign<A: std.Clone + std.Copy>(
+    options: RaceOptions,
+    body: |Sched| -> Vec<verify.Call<A>>,
+    oracle: |Vec<verify.Call<A>>| -> Option<verify.FailureId>,
+) -> RaceReport {
+    let name: str = options.name.clone()
+    let seed: u64 = options.seed
+    let budget: u64 = options.budget
+    let plan: Plan = options.plan
+    let (leaves, stats): (Vec<RaceLeaf<A>>, Dpor) = race_explore<A>(name.clone(), seed, budget, plan, body)
+    let cands: Vec<RaceCand> = []
+    let traces: Vec<str> = []
+    let violations: u64 = 0u64
+    for i in 0..leaves.len() {
+        let leaf: RaceLeaf<A> = leaves[i]
+        let tok: str = leaf.token.clone()
+        traces.push(tok.clone())
+        let hist: Vec<verify.Call<A>> = leaf.calls.clone()
+        let leaf_schedule: Vec<u64> = std.slice.to_vec(leaf.schedule)
+        let leaf_draws: Vec<u64> = std.slice.to_vec(leaf.draws)
+        let leaf_frames: u64 = leaf.frames
+        let leaf_steps: u64 = leaf.steps
+        match oracle(hist.clone()) {
+            Option.Some { value: id } => {
+                violations += 1u64
+                cands.push(RaceCand {
+                    id: id,
+                    token: tok,
+                    schedule: leaf_schedule,
+                    draws: leaf_draws,
+                    frames: leaf_frames,
+                    steps: leaf_steps,
+                    visits: i + 1u64,
+                })
+            },
+            Option.None => (),
+        }
+    }
+    // Deduplicate by FailureId, keeping the shortest candidate per id.
+    let dedup: Vec<RaceCand> = []
+    for i in 0..cands.len() {
+        let c = cands[i]
+        let idt: str = verify.FailureId.text(c.id)
+        let at: u64 = 0u64
+        let found: bool = false
+        for j in 0..dedup.len() {
+            if verify.FailureId.text(dedup[j].id) == idt { at = j; found = true }
+        }
+        if !found {
+            dedup.push(race_cand_copy(c))
+        } else if race_better(c, dedup[at]) {
+            dedup[at] = race_cand_copy(c)
+        }
+    }
+    let order: Vec<u64> = []
+    for i in 0..dedup.len() { order.push(i) }
+    let k: u64 = 1u64
+    while k < order.len() {
+        let v: u64 = order[k]
+        let vt: str = verify.FailureId.text(dedup[v].id)
+        let j: u64 = k
+        while j > 0u64 && verify.FailureId.text(dedup[order[j - 1u64]].id) > vt {
+            order[j] = order[j - 1u64]
+            j -= 1u64
+        }
+        order[j] = v
+        k += 1u64
+    }
+    let witnesses: Vec<RaceWitness> = []
+    let drifts: u64 = 0u64
+    let epoch: u64 = 1_000_000_000u64
+    for oi in 0..order.len() {
+        let cand: RaceCand = race_cand_copy(dedup[order[oi]])
+        let idt: str = verify.FailureId.text(cand.id)
+        let best_token: str = cand.token.clone()
+        let best_schedule: Vec<u64> = cand.schedule.clone()
+        let best_draws: Vec<u64> = cand.draws.clone()
+        let best_frames: u64 = cand.frames
+        let best_steps: u64 = cand.steps
+        let minimised: bool = false
+        if options.shrink && plan.mode == Mode.Pct {
+            let cursor = std.tape.ShrinkCursor.for_frames(
+                std.Tape.replaying_strict(cand.draws),
+                options.max_shrink_steps,
+                options.max_frame_steps,
+            )
+            loop {
+                match cursor.next_candidate() {
+                    Option.Some(cand2) => {
+                        let cd: Vec<u64> = cand2.draws.clone()
+                        let ct: std.Tape = std.Tape.replaying_strict(cd)
+                        epoch += 1u64
+                        let (calls2, out2) = run_core<Vec<verify.Call<A>>>(ct, plan, body, false, false, [], epoch)
+                        let rep2: Report = report_of(out2, 0u64)
+                        let same: bool = match oracle(calls2.clone()) {
+                            Option.Some { value: id2 } => verify.FailureId.text(id2) == idt,
+                            Option.None => false,
+                        }
+                        if same && rep2.complete {
+                            let rec = std.Tape.replaying_strict(rep2.draws)
+                            rec.spans = rep2.spans.clone()
+                            rec.at = rep2.draws.len()
+                            let ok: bool = cursor.record_tape(move rec)
+                            if ok {
+                                best_token = std.tape.replay_token(name, 0u64, rep2.draws)
+                                best_draws = rep2.draws.clone()
+                                best_frames = rep2.frames
+                                best_steps = rep2.steps
+                                minimised = true
+                            }
+                        } else {
+                            cursor.record_reject()
+                        }
+                    },
+                    Option.None => break,
+                }
+            }
+        }
+        // Strict serial replay and oracle confirmation before the witness is recorded.
+        epoch += 1u64
+        let replayed: RaceReplay<A> = coag.sched.race_replay<A>(plan, best_token.clone(), best_schedule.clone(), epoch, body)
+        let exact: bool = replayed.ok && replayed.exact
+        let confirmed: bool = match oracle(replayed.result.clone()) {
+            Option.Some { value: id3 } => verify.FailureId.text(id3) == idt,
+            Option.None => false,
+        }
+        if exact && confirmed {
+            witnesses.push(RaceWitness {
+                id: cand.id,
+                token: best_token,
+                schedule: best_schedule,
+                draws: best_draws,
+                frames: best_frames,
+                steps: best_steps,
+                visits: cand.visits,
+                minimised: minimised,
+            })
+        } else {
+            drifts += 1u64
+        }
+    }
+    RaceReport {
+        explored: stats.complete,
+        truncated: stats.truncated,
+        runs: stats.runs,
+        steps: stats.steps,
+        violations: violations,
+        drifts: drifts,
+        witnesses: witnesses,
+        traces: traces,
+    }
+}

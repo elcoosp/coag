@@ -1,0 +1,177 @@
+namespace coag.gates
+
+/// The gate's KV model: one key with an increment whose answer is the value it returned, so a
+/// sequential increment from 0 answers 1, then 2; two increments both answering 1 (a lost
+/// update) is not linearizable.
+@derive(Eq, Ord, Hash, Copy)
+pub enum KvOp15 { Inc { got: u64 } }
+
+@derive(Copy)
+pub struct KvModel15 {}
+
+impl verify.Model<u64, KvOp15> for KvModel15 {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(0u64) }
+    fn actions(_m: Self, s: u64, mut out: Vec<KvOp15>) { out.push(KvOp15.Inc { got: s }) }
+    fn step(_m: Self, s: u64, a: KvOp15) -> Option<u64> {
+        match a {
+            KvOp15.Inc { got } => if got == s + 1u64 { Option.Some { value: got } } else { Option<u64>.None },
+        }
+    }
+}
+
+impl verify.Named<KvOp15> for KvModel15 {
+    fn action_name(_m: Self, a: KvOp15) -> str {
+        match a { KvOp15.Inc { got } => "inc -> ${got}" }
+    }
+}
+
+priv fn kv_spec_15() -> verify.Spec<KvModel15, u64, KvOp15, verify.Exact<KvModel15, u64>> {
+    verify.spec<KvModel15, u64, KvOp15>(KvModel15 {})
+}
+
+priv fn kv_worker_15(s: coag.sched.Sched, mut cell: coag.sched.Cell<u64>) {
+    for _ in 0..1u64 {
+        let key: u64 = s.draw(1u64)
+        let cid: u64 = s.begin(key, 1u64)
+        let v: u64 = coag.sched.Cell.get(mut cell, s)
+        let delay: u64 = s.draw(2u64)
+        if delay == 0u64 { s.yield_point() }
+        coag.sched.Cell.set(mut cell, s, v + 1u64)
+        s.end(cid, v + 1u64)
+    }
+}
+
+priv fn kv_oracle_15(move calls: Vec<verify.Call<KvOp15>>) -> Option<verify.FailureId> {
+    if calls.len() != 2u64 { return Option.None }
+    let p: verify.Proof<verify.Call<KvOp15>> = kv_spec_15().try_linearizable(move calls, name: "kv-race")
+    match p {
+        verify.Proof.Violated { id, .. } => Option.Some(id),
+        _ => Option.None,
+    }
+}
+
+priv fn g15_plan() -> coag.sched.Plan {
+    coag.sched.Plan { threads: 2u32, steps: 96u32, depth: 3u32, mode: coag.sched.Mode.Pct }
+}
+
+priv fn g15_options(seed: u64, plan: coag.sched.Plan) -> coag.sched.RaceOptions {
+    coag.sched.RaceOptions {
+        name: "kv-race",
+        seed: seed,
+        budget: 32u64,
+        plan: plan,
+        shrink: true,
+        max_shrink_steps: 96u64,
+        max_frame_steps: 24u64,
+    }
+}
+
+/// Runs the seeded KV race model through `coag.sched.race_campaign` with the history builder
+/// (`Sched.history`) and the `Spec.linearizable` oracle.
+priv fn g15_campaign(seed: u64, plan: coag.sched.Plan) -> coag.sched.RaceReport {
+    let cell = coag.sched.Cell.new<u64>(0u64)
+    coag.sched.race_campaign<KvOp15>(
+        g15_options(seed, plan),
+        |s: coag.sched.Sched| -> Vec<verify.Call<KvOp15>> {
+            let s1 = s
+            let s2 = s
+            let _t1 = s.fork(|| -> () { kv_worker_15(s1, mut cell) })
+            let _t2 = s.fork(|| -> () { kv_worker_15(s2, mut cell) })
+            s.history<KvOp15>({ h: coag.sched.HistCall => KvOp15.Inc { got: h.answer } })
+        },
+        |calls: Vec<verify.Call<KvOp15>>| -> Option<verify.FailureId> { kv_oracle_15(calls.clone()) },
+    )
+}
+
+/// Serial strict replay of one recorded witness token, returning the oracle id it reproduces.
+priv fn g15_replay(plan: coag.sched.Plan, w: coag.sched.RaceWitness) -> Option<str> {
+    let cell = coag.sched.Cell.new<u64>(0u64)
+    let replayed = coag.sched.race_replay<KvOp15>(
+        plan,
+        w.token.clone(),
+        w.schedule.clone(),
+        7u64,
+        |s: coag.sched.Sched| -> Vec<verify.Call<KvOp15>> {
+            let s1 = s
+            let s2 = s
+            let _t1 = s.fork(|| -> () { kv_worker_15(s1, mut cell) })
+            let _t2 = s.fork(|| -> () { kv_worker_15(s2, mut cell) })
+            s.history<KvOp15>({ h: coag.sched.HistCall => KvOp15.Inc { got: h.answer } })
+        },
+    )
+    if !replayed.ok || !replayed.exact { return Option.None }
+    match kv_oracle_15(replayed.result) {
+        Option.Some { value: id } => Option.Some(verify.FailureId.text(id)),
+        Option.None => Option.None,
+    }
+}
+
+priv fn same_id_set(a: coag.sched.RaceReport, b: coag.sched.RaceReport) -> bool {
+    if a.witnesses.len() != b.witnesses.len() { return false }
+    for i in 0..a.witnesses.len() {
+        if verify.FailureId.text(a.witnesses[i].id) != verify.FailureId.text(b.witnesses[i].id) { return false }
+    }
+    true
+}
+
+priv fn traces_differ(a: coag.sched.RaceReport, b: coag.sched.RaceReport) -> bool {
+    if a.traces.len() != b.traces.len() { return true }
+    for i in 0..a.traces.len() {
+        if a.traces[i] != b.traces[i] { return true }
+    }
+    false
+}
+
+test "gate G15: seeded KV race campaign finds, oracle-confirms, dedups and reproduces lost-update witnesses" {
+    let plan = g15_plan()
+    // 1. Default PCT campaign, seed 7: finds the lost-update race within the leaf budget.
+    let a = g15_campaign(7u64, plan)
+    assert a.explored > 0u64
+    assert a.violations > 0u64
+    assert a.drifts == 0u64
+    assert a.witnesses.len() == 1u64
+    let id_a: str = verify.FailureId.text(a.witnesses[0u64].id)
+    assert id_a == "kv-race history linearizability"
+    assert a.witnesses[0u64].token.starts_with("bt1_")
+    assert a.witnesses[0u64].minimised
+    // 2. Every recorded witness is oracle-confirmed by a strict serial replay of its bt1_ token.
+    match g15_replay(plan, a.witnesses[0u64]) {
+        Option.Some { value: id2 } => assert id2 == id_a,
+        Option.None => assert false,
+    }
+    // 3. Same campaign seed reproduces the same FailureId set and the same traces/tokens.
+    let b = g15_campaign(7u64, plan)
+    assert same_id_set(a, b)
+    assert a.witnesses.len() == b.witnesses.len()
+    assert a.witnesses[0u64].token == b.witnesses[0u64].token
+    assert !traces_differ(a, b)
+    assert a.explored == b.explored && a.violations == b.violations
+    // 4. A different campaign seed explores different traces and yields a different token.
+    let c = g15_campaign(8u64, plan)
+    assert c.explored > 0u64
+    assert c.violations > 0u64
+    assert c.drifts == 0u64
+    assert c.witnesses.len() == 1u64
+    assert traces_differ(a, c)
+    assert a.traces[0u64] != c.traces[0u64]
+    dbg("G15 seed=7 explored=${a.explored} violations=${a.violations} runs=${a.runs} steps=${a.steps} witnesses=${a.witnesses.len()} id=${id_a} frames=${a.witnesses[0u64].frames} steps_w=${a.witnesses[0u64].steps} token_a=${a.witnesses[0u64].token}")
+    dbg("G15 seed=7 trace0=${a.traces[0u64]} trace_last=${a.traces[a.traces.len() - 1u64]}")
+    dbg("G15 seed=7 replay (same seed) explored=${b.explored} violations=${b.violations} witnesses=${b.witnesses.len()} token_b=${b.witnesses[0u64].token}")
+    dbg("G15 seed=8 explored=${c.explored} violations=${c.violations} runs=${c.runs} steps=${c.steps} witnesses=${c.witnesses.len()} token_c=${c.witnesses[0u64].token}")
+    dbg("G15 seed=8 trace0=${c.traces[0u64]} trace_last=${c.traces[c.traces.len() - 1u64]}")
+    // 5. DPOR mode runs the same model through the sleep-set exploration and records a
+    //    replayable oracle-confirmed witness too.
+    let dplan = coag.sched.Plan { threads: 2u32, steps: 96u32, depth: 3u32, mode: coag.sched.Mode.Dpor }
+    let d = g15_campaign(11u64, dplan)
+    assert d.explored > 0u64
+    assert d.violations > 0u64
+    assert d.drifts == 0u64
+    assert d.witnesses.len() == 1u64
+    let id_d: str = verify.FailureId.text(d.witnesses[0u64].id)
+    assert id_d == "kv-race history linearizability"
+    match g15_replay(dplan, d.witnesses[0u64]) {
+        Option.Some { value: id4 } => assert id4 == id_d,
+        Option.None => assert false,
+    }
+    let _ = dbg("G15 dpor seed=11 explored=${d.explored} truncated=${d.truncated} runs=${d.runs} steps=${d.steps} violations=${d.violations} witnesses=${d.witnesses.len()} token_d=${d.witnesses[0u64].token}")
+}

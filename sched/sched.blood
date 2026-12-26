@@ -737,6 +737,17 @@ priv fn run_core<R>(
     (result, out)
 }
 
+priv fn report_of(move out: Core, seed: u64) -> Report {
+    let draws: Vec<u64> = out.tape.used_draws()
+    let token: str = std.tape.replay_token("coag.sched", seed, draws)
+    let spans: Vec<std.tape.Span> = out.tape.spans.clone()
+    let drift: Option<str> = std.tape.check_exact(out.tape)
+    Report {
+        token: token, frames: out.frames, steps: out.step, draws: draws, spans: spans,
+        drifted: drift is Option.Some { .. }, complete: out.quiescent,
+    }
+}
+
 priv fn run_inner<R>(t: std.Tape, plan: Plan, body: |Sched| -> R) -> (R, Report, Option<str>) {
     let (result, out) = run_core<R>(t, plan, body, false, false, [], 0u64)
     let draws: Vec<u64> = out.tape.used_draws()
@@ -798,7 +809,7 @@ priv struct Trace {
     priv complete: bool,
 }
 
-priv fn Trace.of(c: Core) -> Trace {
+priv fn Trace.of(c: view Core) -> Trace {
     let steps: Vec<StepInfo> = []
     let accs: Vec<Acc> = c.accs.clone()
     for i in 0..c.choices.len() {
@@ -898,19 +909,31 @@ priv fn has_tid(xs: Vec<u64>, v: u64) -> bool {
     false
 }
 
-/// The PCT half of `explore`: seeds `0, 1, 2, ...`, one tape-driven schedule each, until `visit`
-/// returns `false`.
+/// The PCT half of `explore`: one tape-driven schedule per seed, until `visit` returns `false`.
+/// With `seeded` off the seed ladder is `0, 1, 2, ...` (the original `explore`); with it on the
+/// ladder is `splitmix_word(base_seed, i + 1)`, so a campaign seed picks the exploration. Every
+/// complete interleaving's callback also receives its `Report` (token, draws, frame spans).
 priv fn pct_explore<R>(
-    plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R| -> bool, mut st: DporState,
+    base_seed: u64, seeded: bool, plan: Plan, body: |Sched| -> R,
+    visit: |Vec<u64>, R, Report| -> bool, mut st: DporState,
 ) -> DporState {
-    let seed: u64 = 0u64
+    let index: u64 = 0u64
     loop {
         st.epoch += 1u64
+        let seed: u64 = if seeded { std.rand.splitmix_word(base_seed, index + 1u64) } else { index }
         let tape = std.tape.fresh(seed)
         let (res, out) = run_core<R>(tape, plan, body, false, true, [], st.epoch)
+        let tr: Trace = Trace.of(out)
         let quiescent: bool = out.quiescent
         let steps: u64 = out.step
-        let tr: Trace = Trace.of(out)
+        let draws: Vec<u64> = out.tape.used_draws()
+        let spans: Vec<std.tape.Span> = out.tape.spans.clone()
+        let drift: Option<str> = std.tape.check_exact(out.tape)
+        let rep: Report = Report {
+            token: std.tape.replay_token("coag.sched", seed, draws),
+            frames: out.frames, steps: steps, draws: draws, spans: spans,
+            drifted: drift is Option.Some { .. }, complete: quiescent,
+        }
         let sch: Vec<u64> = []
         for i in 0..tr.steps.len() { sch.push(tr.steps[i].chosen) }
         let rc: u64 = tr.races()
@@ -919,11 +942,11 @@ priv fn pct_explore<R>(
         if quiescent {
             st.complete += 1u64
             st.races += rc
-            if !visit(sch, res) { break }
+            if !visit(sch, res, rep) { break }
         } else {
             st.truncated += 1u64
         }
-        seed += 1u64
+        index += 1u64
     }
     st
 }
@@ -934,21 +957,29 @@ priv fn pct_explore<R>(
 /// asleep in the child only when its next transition is independent of the one `t` just took, and
 /// after that child is explored `t` sleeps for the remaining siblings.
 priv fn dpor_node<R>(
-    plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R| -> bool,
+    data_seed: u64, plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R, Report| -> bool,
     prefix: Vec<u64>, sleep: Vec<u64>, mut st: DporState,
 ) -> bool {
     let d: u64 = prefix.len()
     st.epoch += 1u64
-    let (res, out) = run_core<R>(std.tape.fresh(0u64), plan, body, true, true, prefix.clone(), st.epoch)
-    let steps: u64 = out.step
+    let (res, out) = run_core<R>(std.tape.fresh(data_seed), plan, body, true, true, prefix.clone(), st.epoch)
     let tr: Trace = Trace.of(out)
+    let steps: u64 = out.step
+    let draws: Vec<u64> = out.tape.used_draws()
+    let spans: Vec<std.tape.Span> = out.tape.spans.clone()
+    let drift: Option<str> = std.tape.check_exact(out.tape)
+    let rep: Report = Report {
+        token: std.tape.replay_token("coag.sched", data_seed, draws),
+        frames: out.frames, steps: steps, draws: draws, spans: spans,
+        drifted: drift is Option.Some { .. }, complete: out.quiescent,
+    }
     st.runs += 1u64
     st.steps += steps
     if d >= tr.steps.len() {
         if tr.complete {
             st.complete += 1u64
             st.races += tr.races()
-            return visit(prefix, res)
+            return visit(prefix, res, rep)
         }
         st.truncated += 1u64
         return true
@@ -965,7 +996,7 @@ priv fn dpor_node<R>(
             let p2: Vec<u64> = prefix.clone()
             p2.push(u)
             st.epoch += 1u64
-            let (_r, out2) = run_core<R>(std.tape.fresh(0u64), plan, body, true, true, p2, st.epoch)
+            let (_r, out2) = run_core<R>(std.tape.fresh(data_seed), plan, body, true, true, p2, st.epoch)
             let steps2: u64 = out2.step
             let tr2: Trace = Trace.of(out2)
             st.runs += 1u64
@@ -998,7 +1029,7 @@ priv fn dpor_node<R>(
         }
         let p2: Vec<u64> = prefix.clone()
         p2.push(t)
-        let cont: bool = dpor_node<R>(plan, body, visit, p2, cs, mut st)
+        let cont: bool = dpor_node<R>(data_seed, plan, body, visit, p2, cs, mut st)
         if !cont { return false }
         sl.push(t)
     }
@@ -1010,18 +1041,39 @@ priv fn dpor_node<R>(
 /// Every execution gets a fresh epoch, so the owned primitives a `body` closure captures start
 /// again from their initial state. Under `.Pct` this sweeps seeds; under `.Dpor` it runs the
 /// sleep-set DFS over the access sets the owned primitives record.
-pub fn coag.sched.explore<R>(
-    plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R| -> bool,
+priv fn explore_run<R>(
+    base_seed: u64, seeded: bool, plan: Plan, body: |Sched| -> R,
+    visit: |Vec<u64>, R, Report| -> bool,
 ) -> Dpor {
     let st: DporState = DporState {
         complete: 0u64, truncated: 0u64, pruned: 0u64, races: 0u64, runs: 0u64, steps: 0u64, epoch: 0u64,
     }
     let out: DporState = match plan.mode {
-        Mode.Pct => pct_explore<R>(plan, body, visit, mut st),
+        Mode.Pct => pct_explore<R>(base_seed, seeded, plan, body, visit, mut st),
         Mode.Dpor => {
-            let _ = dpor_node<R>(plan, body, visit, [], [], mut st)
+            let dseed: u64 = if seeded { base_seed } else { 0u64 }
+            let _ = dpor_node<R>(dseed, plan, body, visit, [], [], mut st)
             st
         },
     }
     Dpor { complete: out.complete, truncated: out.truncated, pruned: out.pruned, races: out.races, runs: out.runs, steps: out.steps }
+}
+
+pub fn coag.sched.explore<R>(
+    plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R| -> bool,
+) -> Dpor {
+    explore_run<R>(0u64, false, plan, body, |sch: Vec<u64>, res: R, _rep: Report| -> bool {
+        visit(sch, res)
+    })
+}
+
+/// Like `explore`, driven by a campaign seed: under `.Pct` the seed ladder is
+/// `splitmix_word(seed, i + 1)` and under `.Dpor` every execution draws its data tape from
+/// `fresh(seed)`. Each complete interleaving's callback also receives its `Report` (the data
+/// tape's draws, frame spans, frame/step counts and a `bt1_` token), which is what
+/// `coag.sched.race_campaign` records.
+pub fn coag.sched.explore_seeded<R>(
+    seed: u64, plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R, Report| -> bool,
+) -> Dpor {
+    explore_run<R>(seed, true, plan, body, visit)
 }
