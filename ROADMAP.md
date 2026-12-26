@@ -32,8 +32,8 @@ rows:
   - id: R19 status: done gate: G19 deps: [R17]      est_agent_days: 0.5 lane: docs
   - id: R16 status: done gate: G16 deps: [R6, R2]  est_agent_days: 1  lane: gram
   - id: R18 status: done gate: G18 deps: [R2]  est_agent_days: 0.5 lane: campaign
-  - id: R21 status: gated gate: G21 deps: [R2, R7]  est_agent_days: 0.5 lane: report
-  - id: R20 status: gated gate: G20 deps: [R2, R3, R6, R7, R13]  est_agent_days: 1  lane: docs
+  - id: R21 status: done gate: G21 deps: [R2, R7]  est_agent_days: 0.5 lane: report
+  - id: R20 status: done gate: G20 deps: [R2, R3, R6, R7, R13]  est_agent_days: 1  lane: docs
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
