@@ -1,7 +1,8 @@
 # ADR-009 — Engine identifier tuple and the differential verdict contract
 
-Status: accepted (R8) · consumers: `coag.cov` (`diff.blood`), differential ledger rows, `coag.report`
-(follow-up) · related: `ARCHITECTURE.md` §5.2, §6.4, §8; ROADMAP R8; ADR-002; ADR-006; ADR-007.
+Status: accepted (R8) · consumers: `coag.cov` (`diff.blood`), differential ledger rows,
+`coag.gates` (G8); `coag.report` not wired (`report.Entry` has no `engines`) · related:
+`ARCHITECTURE.md` §5.2, §6.4, §8; ROADMAP R8; ADR-002; ADR-006; ADR-007.
 
 ## Context
 

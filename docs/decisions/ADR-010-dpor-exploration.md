@@ -1,6 +1,7 @@
-# ADR-007 — DPOR exploration over owned primitives (`Mode.Dpor`)
+# ADR-010 — DPOR exploration over owned primitives (`Mode.Dpor`)
 
-Status: accepted (R3b, lane `sched`). Consumers: none yet (R2 campaign may call `coag.sched.explore`).
+Status: accepted (R3b, lane `sched`). Consumers: `coag.sched` race campaigns (R15, ADR-013),
+`coag.examples`, tests and gates.
 
 ## Context
 

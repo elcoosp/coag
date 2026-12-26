@@ -1,11 +1,12 @@
 # ADR-004 — who builds witness histories for linearizability
 
-Status: accepted (R3, lane `sched`). Consumers: none yet (R2 campaign consumes `coag.sched` later).
+Status: accepted (R3, lane `sched`). Consumers: `coag.sched` race campaigns (R15, ADR-013),
+`coag.examples` quickstart, tests and gates.
 
 ## Context
 
 `coag.sched` finds interleavings over its owned primitives and must hand a history to
-`Spec.linearizable` (`pkg/verify`) without reimplementing the oracle or the tape. §11 question 4
+`Spec.linearizable` (`pkg/verify`) without reimplementing the oracle or the tape. §11 item 4
 asks who turns a schedule witness into `verify.Call` values and how clients/keys are mapped.
 
 ## Decision
@@ -31,6 +32,7 @@ asks who turns a schedule witness into `verify.Call` values and how clients/keys
 ## Consequences
 
 - Scope limit: only fibers created through `coag.sched` and its `Cell`/`Chan`/`Lock` primitives are
-  observed; a race on raw `std` types is invisible. `Mode.Dpor` runs the PCT schedule until R3b.
+  observed; a race on raw `std` types is invisible. `Mode.Dpor` is the offline DPOR path added by
+  R3b (ADR-010).
 - Owned stateful primitives must be created before `run` and captured by the body closure, because
   the cooperative re-run loop invokes the body once per schedule step and re-executes its locals.

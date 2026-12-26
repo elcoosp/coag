@@ -1,0 +1,46 @@
+namespace coag.gates
+
+priv fn g19_adr_files(entries: Vec<std.sys.DirEntry>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in entries {
+        if std.text.starts_with(e.name, "ADR-") && std.text.ends_with(e.name, ".md") {
+            out.push(e.name.clone())
+        }
+    }
+    out
+}
+
+priv fn g19_header_matches(name: str, text: str) -> bool {
+    if name.len < 11u64 { return false }
+    let num: str = name[4..7]
+    let want: str = "# ADR-${num} — "
+    std.text.starts_with(text, want)
+}
+
+test "gate G19: every ADR H1 number matches its filename" {
+    provide { std.sys.SystemFs } {
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list("docs/decisions")?
+        let files: Vec<str> = g19_adr_files(entries)
+        let _ = dbg("G19 ADR files=${files.len()}")
+        assert files.len() >= 14u64
+        for name in files {
+            let text: str = std.sys.Fs.read_text("docs/decisions/${name}")?
+            assert g19_header_matches(name, text)
+        }
+    }
+}
+
+test "gate G19: the decision index lists every ADR file" {
+    provide { std.sys.SystemFs } {
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list("docs/decisions")?
+        let files: Vec<str> = g19_adr_files(entries)
+        let index: str = std.sys.Fs.read_text("docs/decisions/README.md")?
+        let listed: u64 = 0u64
+        for name in files {
+            assert std.text.contains(index, name)
+            listed = listed + 1u64
+        }
+        let _ = dbg("G19 indexed ADRs=${listed}")
+        assert listed == files.len()
+    }
+}

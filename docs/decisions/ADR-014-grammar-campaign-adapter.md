@@ -1,12 +1,11 @@
-# ADR-012 — grammar campaign adapter: a `Check` trait and a shrinking wrapper
+# ADR-014 — grammar campaign adapter: a `Check` trait and a shrinking wrapper
 
 - Status: accepted
 - Date: 2026-12-26
 - Row: R16 (`coag.gram`, adapter in `gram/campaign.blood`, gate `gates/g16.blood`)
 - Consumers: `coag.gates` (G16), callers of `coag.gram.run<C>`
-- Amends: the dependency direction in ARCHITECTURE.md §3 ("`coag.campaign` is the only package that
-  depends on all others"): `coag.gram` now depends on `coag.campaign` (never the reverse, so the
-  package graph stays acyclic).
+- Amends: the dependency direction in ARCHITECTURE.md §3: `coag.gram` depends on `coag.campaign`
+  (and `coag.corpus`, `coag.cov`), never the reverse, so the package graph stays acyclic.
 
 ## Context
 

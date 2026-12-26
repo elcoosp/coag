@@ -29,6 +29,7 @@ rows:
   - id: R12 status: active  gate: G12 deps: [R2]  est_agent_days: 0.5  lane: campaign
   - id: R10 status: done  gate: G10 deps: [R1, R2, R7]  est_agent_days: 2  lane: cli
   - id: R17 status: done gate: G17 deps: []          est_agent_days: 0.5 lane: docs
+  - id: R19 status: gated gate: G19 deps: [R17]      est_agent_days: 0.5 lane: docs
   - id: R16 status: done gate: G16 deps: [R6, R2]  est_agent_days: 1  lane: gram
   - id: R18 status: gated gate: G18 deps: [R2]  est_agent_days: 0.5 lane: campaign
 ```
@@ -371,6 +372,17 @@ after the deadline, and return `Unknown(.BudgetExceeded)` (never `Violated`, nev
 **Gate G18** — `blood test -k "gate G18"`: with `max_execs: 0` and `max_secs: 2` an open-ended
 campaign stops within one iteration after the deadline and returns `Unknown(.BudgetExceeded)`
 (elapsed and exec count reported); a campaign with `max_secs: 0` still completes its exec budget.
+## R19 — decision-record hygiene
+
+**Depends:** R17. **Est:** 0.5 agent-day. **Lane:** docs (`docs/decisions/`, `gates/g19.blood`,
+`evidence/G19.md`).
+
+Fix stale ADR H1 numbers and cross-references without renaming files, refresh stale consumer/amends
+lines to the merged tree, add `docs/decisions/README.md` as a one-line index (number, title, status,
+row), and keep it mechanically checked.
+
+**Gate G19** — `blood test -k 'gate G19'`: the index lists every `ADR-*.md` file in
+`docs/decisions/` and every ADR H1 number matches its filename.
 
 ## Definition of done for any row
 
