@@ -287,6 +287,20 @@ on a fixture (run emits a ledger, replay reproduces a recorded `FailureId`, cmin
 and bytes, ratchet exits 1 on a coverage drop and 0 on equal coverage); `blood build` produces
 a binary that runs (`evidence/G10.md`).
 
+## R14 — per-worker simulated host
+
+**Depends:** R2. **Est:** 2 agent-days. **Lane:** campaign (`campaign/`, `gates/g14.blood`).
+
+Deliver: an optional `Target.sim_host() -> bool` hook and `coag.campaign.sim_host_enter` /
+`sim_host_leave` helpers (ADR-012) that move the trial tape through `std.sim.TapeCtrl`, so a
+target runs inside a fresh `std.sim.SimHost` per iteration (clock, fs faults, net and random all
+drawn from the same tape as its data). No existing signature changes.
+
+**Gate G14** — `blood test -k "gate G14"`: a fixture target observes simulated clock steps and
+`SimFs` faults that vary with the seed; replay of a witness reproduces the exact simulated
+sequence (compared by digest); the campaign reproduces the same failure set with workers `1` and
+`8`; same trial seed yields the same simulated fault sequence.
+
 ## Definition of done for any row
 
 1. Its gate test exists in `gates/`, title starts with `gate G<n>`, and runs green: `blood test -k "gate G<n>"`.
