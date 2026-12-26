@@ -1,0 +1,175 @@
+namespace coag.gram
+
+/// A user checker for a grammar campaign (ADR-012): the EBNF subset the campaign derives from,
+/// the depth cap, and the verdict on one derived input. Static dispatch for the same reason
+/// `coag.campaign.Target` is a trait in Blood 0.0.23 (ADR-008).
+pub trait coag.gram.Check {
+    /// Campaign target name, used when `coag.campaign.Options.name` is empty.
+    fn name() -> str;
+    /// EBNF subset source parsed by `coag.gram.Grammar.parse`.
+    fn grammar() -> str;
+    /// Rule-reference depth cap passed to `coag.gram.dir`.
+    fn max_depth() -> u32;
+    /// Returns `Some(failure)` when `input` violates the property under test.
+    fn check(input: [u8]) -> Option<coag.campaign.Failure>;
+}
+
+/// The campaign target adapter: derives an input from the trial tape and runs `C.check` on it.
+@derive(Copy)
+pub struct coag.gram.Target<C: Check> {
+    priv zero: u8,
+}
+
+impl<C: Check> coag.campaign.Target for coag.gram.Target<C> {
+    fn name() -> str { C.name() }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let derived: Option<Vec<u8>> = coag.gram.derive<C>(mut tape)
+        match derived {
+            .Some(bytes) => {
+                match C.check(bytes.view_of()) {
+                    .Some(failure) => coag.campaign.Coverage.fail(failure.id, failure.detail),
+                    .None => coag.campaign.Coverage.hit(coag.gram.input_edges(bytes.view_of())),
+                }
+            },
+            .None => coag.campaign.Coverage { edges: [], failure: Option.None, rejected: true },
+        }
+    }
+}
+
+/// One shrunk witness from the grammar campaign path: the failure it reproduces, the `bt1_` token
+/// from `std.tape.replay_token` over the shrunk draws, the derived input, the before/after input
+/// lengths and the shrink steps spent. `replayed` is true when a strict serial replay through
+/// `coag.campaign.replay<Target<C>>` reproduced the same `FailureId`.
+pub struct coag.gram.Sighting {
+    pub failure: coag.campaign.Failure,
+    pub token: str,
+    pub seed: u64,
+    pub draws: Vec<u64>,
+    pub input: Vec<u8>,
+    pub length_before: u64,
+    pub length_after: u64,
+    pub shrink_steps: u64,
+    pub shrink_accepted: u64,
+    pub shrink_exhausted: bool,
+    pub replayed: bool,
+}
+
+/// What a grammar campaign decided: the raw `coag.campaign.Run` (proof, stats, ledger entry) and
+/// one shrunk `Sighting` per recorded failure.
+pub struct coag.gram.Report {
+    pub run: coag.campaign.Run,
+    pub witnesses: Vec<coag.gram.Sighting>,
+}
+
+/// Replay budget one witness shrink may spend (`std.tape.ShrinkCursor` steps).
+pub const coag.gram.SHRINK_STEPS: u64 = 512u64
+
+/// Derives one input from `C.grammar()` on `tape` (pure tape). Returns `None` when the grammar
+/// source does not parse; `tape` keeps the draws and marks the derivation consumed.
+pub fn coag.gram.derive<C: Check>(mut tape: std.Tape) -> Option<Vec<u8>> {
+    let parsed: Option<Grammar> = try {
+        .Some(Grammar.parse(C.grammar())?)
+    } catch {
+        Error.Empty => Option.None,
+        Error.Syntax { .. } => Option.None,
+        Error.Duplicate { .. } => Option.None,
+        Error.UnknownRule { .. } => Option.None,
+        Error.Unproductive { .. } => Option.None,
+    }
+    match parsed {
+        .Some(g) => Option.Some(coag.gram.dir(g, mut tape, C.max_depth())),
+        .None => Option.None,
+    }
+}
+
+/// Derives an input on `tape` and runs `C.check` on it; `None` when the grammar does not parse or
+/// the checker accepts the input. `tape` carries the derivation's marks, so callers can pass it to
+/// `ShrinkCursor.record_tape` after a failing replay.
+pub fn coag.gram.feed<C: Check>(mut tape: std.Tape) -> Option<coag.campaign.Failure> {
+    match coag.gram.derive<C>(mut tape) {
+        .Some(bytes) => C.check(bytes.view_of()),
+        .None => Option.None,
+    }
+}
+
+priv fn coag.gram.input_edges(bytes: [u8]) -> Vec<coag.corpus.EdgeBucket> {
+    let out: Vec<coag.corpus.EdgeBucket> = []
+    let prev: u32 = 0u32
+    for i in 0..bytes.len() {
+        let cur: u32 = bytes[i].to_u32()
+        out.push(coag.corpus.EdgeBucket { slot: coag.cov.slot(prev, cur), bucket: 1u8 })
+        prev = cur
+    }
+    out
+}
+
+/// Runs `C`'s grammar through the `coag.campaign` driver, then shrinks every recorded witness with
+/// `std.tape.ShrinkCursor` under "same `FailureId` from `C.check`", replays each shrunk witness
+/// strictly through its `bt1_` token, and returns the raw run plus the shrunk sightings.
+pub fn coag.gram.run<C: Check>(
+    options: coag.campaign.Options,
+) -> Report needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.campaign.Error } {
+    let offered: str = C.name()
+    let suite: str = if options.name.len() == 0u64 {
+        if offered.len() == 0u64 { "campaign" } else { offered }
+    } else {
+        options.name.clone()
+    }
+    let raw: coag.campaign.Run = coag.campaign.run<Target<C>>(options)?
+    let witnesses: Vec<coag.gram.Sighting> = []
+    for i in 0..raw.failures.len() {
+        witnesses.push(coag.gram.shrink<C>(suite, raw.failures[i]))
+    }
+    Report { run: raw, witnesses: witnesses }
+}
+
+priv fn coag.gram.shrink<C: Check>(suite: str, witness: coag.campaign.Witness) -> coag.gram.Sighting {
+    let t_before: std.Tape = std.Tape.replaying_strict(witness.draws)
+    let before_input: Vec<u8> = match coag.gram.derive<C>(mut t_before) {
+        .Some(bytes) => bytes,
+        .None => [],
+    }
+    let cursor = std.tape.ShrinkCursor.new(std.Tape.replaying_strict(witness.draws), SHRINK_STEPS)
+    loop {
+        let .Some(cand) = cursor.next_candidate() else { break }
+        let hit: Option<coag.campaign.Failure> = coag.gram.feed<C>(mut cand)
+        let keep: bool = match hit {
+            .Some(f) => f.id == witness.id,
+            .None => false,
+        }
+        if keep {
+            let _ = cursor.record_tape(move cand)
+        } else {
+            cursor.record_reject()
+        }
+    }
+    let stats: std.tape.ShrinkCursor.Stats = cursor.stats()
+    let best_draws: Vec<u64> = cursor.best().used_draws()
+    let t_after: std.Tape = std.Tape.replaying_strict(best_draws)
+    let after_input: Vec<u8> = match coag.gram.derive<C>(mut t_after) {
+        .Some(bytes) => bytes,
+        .None => [],
+    }
+    let after_len: u64 = after_input.len()
+    let token: str = std.tape.replay_token(suite, witness.seed, best_draws)
+    let replay_opts: coag.campaign.Options = coag.campaign.Options { name: suite.clone(), seed: witness.seed }
+    let replayed_run: coag.campaign.Run = coag.campaign.replay<Target<C>>(replay_opts, token.clone())
+    let replayed: bool = if replayed_run.failures.len() > 0u64 {
+        replayed_run.failures[0].id == witness.id
+    } else {
+        false
+    }
+    coag.gram.Sighting {
+        failure: coag.campaign.Failure { id: witness.id.clone(), detail: witness.detail.clone() },
+        token: token,
+        seed: witness.seed,
+        draws: best_draws,
+        input: after_input,
+        length_before: before_input.len(),
+        length_after: after_len,
+        shrink_steps: stats.steps,
+        shrink_accepted: stats.accepted,
+        shrink_exhausted: stats.exhausted,
+        replayed: replayed,
+    }
+}
