@@ -1,0 +1,6 @@
+# COG1 golden record for meta-gate M4.
+# Record: draws [1,0,42,7], spans [(0,1),(2,3)], tags [5,9,11],
+#         edges [(slot 12, bucket 3), (slot 900, bucket 1)],
+#         failure 0x123456789abcdef0, energy 7, exec_ns 55000.
+# Production: coag.corpus.encode(record) under blood 0.0.23 (#d1b78d0b).
+bytes 67 79 71 49 1 2 15 0 0 0 0 0 0 0 0 0 4 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 42 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0 2 0 0 0 0 0 1 0 0 0 2 0 0 0 3 0 0 0 3 0 5 0 0 0 0 0 0 0 9 0 0 0 0 0 0 0 11 0 0 0 0 0 0 0 2 0 12 0 0 0 3 132 3 0 0 1 240 222 188 154 120 86 52 18 7 0 0 0 216 214 0 0 0 0 0 0
