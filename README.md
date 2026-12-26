@@ -1,170 +1,187 @@
-# coag
-
-coag is the **campaign engine** for Blood's property-based testing and fuzzing stack. Blood already
-ships the substrate — `std.Tape` records and replays every choice as a `bt1_` token, `ShrinkCursor`
-shrinks a failing tape, the VM keeps a 64 KiB edge map, `pkg/verify` supplies `Proof<A>`,
-`FailureId`, reachability watermarks and `Spec.linearizable`, and `std.sim.SimHost` simulates the
-world from one tape — but `blood test --fuzz` runs one campaign in one process, in memory, VM-only.
-coag adds the missing half: a persistent content-addressed minimised corpus, parallel deterministic
-campaigns with serial replay of every witness, schedule exploration (PCT then DPOR) on the same
-tape as the data, coverage-guided hybrid fitness, tape-driven grammar generation, and a campaign
-ledger with SARIF and a CI ratchet. It drives Blood's tape, shrinker, PRNG, edge map, verdict and
-model checker; it never reimplements them.
-
-## Toolchain
-
-Toolchain pin: **Blood 0.0.23**.
-
-```sh
-export PATH="$HOME/.blood/bin:$PATH"
-blood --version          # must print 0.0.23
-```
-
-If it prints an older default, select the pin once: `blood toolchain default 0.0.23`.
-
-## Running the gates and tests
-
-```sh
-blood load .                                 # once per store
-blood test -k 'gate G'                       # every gate G0..G17 (44 tests)
-blood test -k 'quickstart' --show-output     # the runnable example below
-blood test -k 'coag.corpus.tests'            # one lane's tests; same for coag.campaign.tests, ...
-blood test campaign/campaign_tests.blood     # or point at a test file
-blood check && blood lint
-```
-
-A gate is green when its command prints `ok ... failed=0`; each gate's measured numbers live in
-[`evidence/G<n>.md`](evidence/). `blood test -k` exits `2` on zero matches — that is not a pass.
-
-## Modules
-
-- **`coag.corpus`** — persistent COG1 corpus store (append-only CRC-checked frame log, fail-closed open),
-  content ids as BLAKE3 of the record body, deterministic greedy `Store.minimise` set-cover,
-  failure dedup by `(FailureId, top-8 edge sig)` and `regress:` lines built from `std.tape.replay_token`.
-- **`coag.campaign`** — parallel campaign driver: `coag.campaign.run<T: Target>(Options) -> Run`,
-  deterministic per-worker seeds, cooperative cancel, coordinator-only corpus writer, strict serial
-  replay of every witness before it is recorded, and the ledger entry.
-- **`coag.sched`** — PCT schedule exploration (and offline DPOR via `coag.sched.explore`) over
-  deterministic fibers with owned `Cell`/`Chan`/`Lock` primitives; schedule draws and data draws
-  come from one tape, so the schedule is part of the `bt1_` witness.
-- **`coag.cov`** — edge-map client with the VM's 64 KiB ABI (`bucket`, `slot`, `EdgeMap`,
-  `VmProbe`), plus the engine-availability tuple and the differential replay in `cov/diff.blood`.
-- **`coag.fit`** — power schedules (`.Explore`, `.Exploit`, `.Fast`, `.Rare`), hybrid edge +
-  semantic watermark fitness, mutation operators lifted from the VM runner with width-masking,
-  reproducible selection from the campaign seed.
-- **`coag.gram`** — tape-driven EBNF derivation (`Grammar.parse`, `dir`, `dir_str`) with one
-  `Tape.mark` span per repeat iteration, so a derivation shrinks by one span deletion. See
-  [`gram/README.md`](gram/README.md) for the accepted subset.
-- **`coag.report`** — campaign ledger line (JSONL, `schema_version: 1`), SARIF 2.1.0, 16-row text
-  frame, and the CI ratchet (`coag.report.ratchet` / `compare`, exit code 0 or 1).
-- **`coag.cli`** — the `coag` binary (`run`, `replay`, `corpus cmin`, `ratchet`), with testable
-  handlers in `coag.cli.api`.
+<div align="center">
+  <img src="https://cdn.jsdelivr.net/gh/elcoosp/coag@main/docs/logo.png" alt="coag logo" width="300"/>
+  <p>
+    <strong>A campaign engine for Blood's property-testing and fuzzing stack: persistent corpus, parallel coverage-guided runs, schedule-exploring witnesses that replay bit-for-bit.</strong><br/>
+    Blood ships the deterministic choice tape, the shrinker, the 64 KiB edge map, <code>Proof&lt;A&gt;</code> verdicts and a Wing–Gong linearizability checker; <code>blood test --fuzz</code> drives them in one in-memory, VM-only campaign. coag runs them as persistent, parallel, schedule-exploring campaigns and records every failure as a <code>bt1_</code> token that shrinks and replays serially. Written in Blood, for people fuzzing Blood programs.
+  </p>
+  <p>
+    <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-%E2%89%A5%200.0.23-B3122E?style=flat-square" alt="Requires Blood 0.0.23 or later"/></a>
+    <a href="ROADMAP.md"><img src="https://img.shields.io/badge/status-pre--1.0-6b7280?style=flat-square" alt="Status: pre-1.0"/></a>
+    <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/docs-architecture-6b7280?style=flat-square" alt="Architecture documentation"/></a>
+    <a href="evidence"><img src="https://img.shields.io/badge/evidence-every%20gate%20measured-6b7280?style=flat-square" alt="Every gate has a measured evidence file"/></a>
+  </p>
+  <p>
+    <a href="#quickstart">Quickstart</a> •
+    <a href="#features">Features</a> •
+    <a href="#how-it-works">How it works</a> •
+    <a href="#usage">Usage</a> •
+    <a href="#status-and-limits">Status</a>
+  </p>
+</div>
 
 ## Quickstart
 
-The checked-in example is [`examples/quickstart.blood`](examples/quickstart.blood): it runs the
-built-in campaign example against a real corpus and ledger, then schedules two fibers on one tape
-and replays the witness strictly. From the repository root:
+Requires Blood 0.0.23 or later on macOS 15+ arm64 or Linux x86-64-v3, plus git.
 
-```sh
+```bash
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
+sh install.sh
+export PATH="$HOME/.blood/bin:$PATH"
+git clone https://github.com/elcoosp/coag && cd coag
 blood load .
-blood test -k 'quickstart' --show-output
+blood test -k 'gate G0'
 ```
-
-Real output on this tree (Blood 0.0.23):
 
 ```text
-query-v2 test scope=workspace
-coag.examples.quickstart: run the built-in campaign example and read its ledger line and corpus (depth 0, Direct) native
-  pass cases=1
-examples/quickstart.blood:32: campaign=coag-example seed=0xC0A90013 execs=512 edges=23 edge_buckets=1 failures=93 verdict=Violated
-examples/quickstart.blood:44: corpus entries=32 minimised=16 covered_slots=23 headroom=0.5
-
-coag.examples.quickstart: schedule two fibers on one tape and replay the witness strictly (depth 0, Direct) native
-  pass cases=1
-examples/quickstart.blood:72: sched calls=2 frames=10 steps=10 complete=false token=bt1_10_coag.sche
-examples/quickstart.blood:83: sched replay exact=true
-
-ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+ok: load
+ok listed=0 picked=4 executed=4 passed=4 failed=0 skipped=0 refused=0
 ```
 
-The campaign call behind the first block (`coag.campaign.run_campaign_example` is the merged
-library-level example, `coag.campaign.run<ExampleTarget>` with one worker, a `.Fast` schedule, a
-4096-entry corpus and a ledger line):
+Run every gate of the project, then the runnable example:
+
+```bash
+blood test -k 'gate G'                       # 59 gate tests across G0..G23 and M1..M5
+blood test -k 'quickstart' --show-output     # the campaign + scheduler example
+```
+
+```text
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+examples/quickstart.blood:32: campaign=coag-example seed=0xC0A90013 execs=512 edges=23 edge_buckets=1 failures=152 verdict=Violated
+examples/quickstart.blood:44: corpus entries=38 minimised=16 covered_slots=23 headroom=0.5789473684210527
+examples/quickstart.blood:72: sched calls=2 frames=10 steps=10 complete=false token=bt1_10_coag.sche
+```
+
+> [!NOTE]
+> `blood test -k` exits `2` on zero matches — that is not a pass. Each gate's numbers live in [`evidence/`](evidence/).
+
+## Features
+
+- **Persistent, minimised corpus.** COG1 records are content-addressed by BLAKE3 and stored in an append-only CRC-checked log; greedy `Store.minimise` kept **122 of 600** entries at equal coverage — 80% smaller ([evidence/G1.md](evidence/G1.md)).
+- **Parallel campaigns, deterministic witnesses.** Workers get SplitMix64-derived seeds, the coordinator is the only corpus writer, and every failure is strict-replayed serially first: **1203/1203** replays reproduced the same `FailureId` ([evidence/G2.md](evidence/G2.md)). exec/s scaled from 70,043 at 1 worker to 326,336 at 8 on a CPU-bound target — 466% ([evidence/G12.md](evidence/G12.md)).
+- **Schedule exploration on the same tape.** PCT (then DPOR over owned `Cell`/`Chan`/`Lock` primitives) draws priorities and data from one tape, so the schedule is part of the `bt1_` witness: the KV lost-update race was found in 80 steps, oracle-confirmed by `Spec.linearizable`, and shrunk to 12 frames ([evidence/G3.md](evidence/G3.md)); DPOR explored 16 complete interleavings where PCT needed 64 ([evidence/G3b.md](evidence/G3b.md)).
+- **Hybrid fitness with power schedules.** Energy comes from edge-bucket novelty plus reachability watermark deltas; `.Fast` covered 109 bucket classes against 106 for round-robin `.Explore` ([evidence/G5.md](evidence/G5.md)).
+- **Grammar campaigns.** EBNF derivations are drawn from the tape (one span per repetition, so deleting a repetition is one shrink probe); a seeded parser bug shrank from 715 bytes to 2 ([evidence/G16.md](evidence/G16.md)).
+- **Simulated host per trial.** An optional `Target.sim_host()` hook routes the trial tape through `std.sim.SimHost`, so clock, fs faults, net and random vary with the seed and replay exactly ([evidence/G14.md](evidence/G14.md)).
+- **Ledger, SARIF and a CI ratchet.** Every campaign emits a `schema_version: 1` JSONL row; `ratchet` exits non-zero on any bucket-class, edge-count or milestone drop ([evidence/G7.md](evidence/G7.md)).
+
+## How it works
+
+One campaign iteration is one tape. `coag.fit` picks a parent from the corpus and the energy for it, the worker runs the target on a fresh tape derived from the campaign seed, and the coordinator folds the result into one `EdgeMap`, one `Fit` and the single `corpus.Store` writer. Failures are strict-replayed, shrunk with `std.tape.ShrinkCursor` and returned as `bt1_` tokens.
+
+```mermaid
+flowchart TB
+  CLI["coag (facade + CLI)"] --> CAMP["coag.campaign"]
+  CAMP --> CORP["coag.corpus"]
+  CAMP --> FIT["coag.fit"]
+  CAMP --> COV["coag.cov"]
+  CAMP --> SCHED["coag.sched"]
+  CAMP --> GRAM["coag.gram"]
+  CAMP --> REP["coag.report"]
+  FIT --> CORP
+  FIT --> COV
+  CORP --> TAPE["std.Tape · bt1_ · ShrinkCursor"]
+  SCHED --> TASKS["std.tasks · CancelToken · fibers"]
+  CAMP --> VERIFY["pkg/verify · Proof · FailureId · ReachTracker"]
+  CAMP --> SIM["std.sim.SimHost"]
+  REP --> LEDGER[("ledger/*.jsonl")]
+```
+
+The full contract, wire formats and module surfaces are in [ARCHITECTURE.md](ARCHITECTURE.md); the design decisions behind each amendment are in [docs/decisions/](docs/decisions/).
+
+## Usage
+
+### Run the shipped example
+
+```bash
+blood build coag.cli.main -o coag
+./coag run --seed 3232301066 --execs 256 --workers 2 --ledger ledger.jsonl
+```
+
+```text
+verdict=Violated
+execs=256 exec_per_s=475026
+edges=24 edge_buckets=1 milestones=0
+corpus.entries=13 corpus.minimised=12 corpus.bytes=1056
+failures=21
+token=bt1_12_coag-example_7204577530465901098_365985663_1439981972
+```
+
+### Library
+
+A target is a type implementing `coag.campaign.Target`; `coag.campaign.run<T>(options)` drives it and returns a `Proof` plus the ledger row:
 
 ```blood
-let run: coag.campaign.Run = coag.campaign.run_campaign_example(
-    0xC0A9_0013u64,
-    512u64,
-    ".coag/quickstart/corpus",
-    ".coag/quickstart/ledger.jsonl",
-)?
+@derive(Copy)
+struct Split {}
+
+impl coag.campaign.Target for Split {
+    fn name() -> str { "split" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let n: u64 = tape.uint_span(0u64, 63u64)
+        if n == 63u64 {
+            let id: verify.FailureId = verify.FailureId.in_suite("demo", "split", verify.FailureKind.Custom("edge"))
+            return coag.campaign.Coverage.fail(id, "n = 63")
+        }
+        coag.campaign.Coverage.pass()
+    }
+}
 ```
 
-It writes the COG1 corpus under `.coag/quickstart/corpus/` and appends one JSON line per run to
-`.coag/quickstart/ledger.jsonl`; reopen the store with `coag.corpus.Store.open(coag.corpus.Options
-{ dir, max_entries })`, read it with `coag.corpus.Store.len` / `.ids` / `.get` /
-`.minimise(store, coag.corpus.Slots { slots: [] })`, and render the ledger entry with
-`coag.report.render(entry)` or `coag.report.sarif(entry)`. The second block uses
-`coag.sched.run_report(tape, coag.sched.Plan { threads: 2, steps: 24, depth: 3, mode: .Pct }, body)`,
-`coag.sched.Cell.new` / `Cell.get` / `Cell.set`, and `coag.sched.replay(plan, report.token, body)`.
+Then run it:
+
+```blood
+let run: coag.campaign.Run = coag.campaign.run<Split>(coag.campaign.Options {
+    name: "split",
+    seed: 42u64,
+    workers: 4u64,
+    max_execs: 4096u64,
+    ledger: "ledger/split.jsonl",
+})?
+```
+
+Working end-to-end code (campaign, corpus, scheduler and ledger) is in [examples/quickstart.blood](examples/quickstart.blood); four more runnable examples live in [`examples/`](examples/); the snippet above is asserted by [examples/readme_split.blood](examples/readme_split.blood).
+
+### CLI
+
+| Command | What it does |
+| --- | --- |
+| `run` | Run the built-in example campaign and print its ledger summary (`--seed`, `--execs`, `--workers`, `--ledger`) |
+| `replay <token>` | Strict-replay one `bt1_` token against the example target |
+| `corpus cmin --dir DIR` | Minimise a corpus directory and report before/after counts and bytes |
+| `ratchet --baseline A --current B` | Compare the last ledger line of two ledgers; exit 1 on a coverage drop |
+
+### Gate the CI
+
+```bash
+blood test -k 'gate G'      # gates, then
+./coag ratchet --baseline ledger/main.jsonl --current ledger/branch.jsonl
+```
 
 ## Determinism contract
 
-1. **The tape is the only nondeterminism.** Wall clock, hash-map order, addresses, worker count and
-   thread interleaving never influence a target's choices or the verdict. Campaign seed `S` gives
-   worker `w` `splitmix_word(S, w + 1)` and iteration `i` `splitmix_word(worker_seed, i + 1)`.
-2. **Witnesses replay serially.** Every recorded failure is replayed alone on
-   `std.Tape.replaying_strict` and must reproduce the same `FailureId` before it is recorded; a
-   witness that only fails under a schedule carries that schedule in the tape.
-3. **`bt1_` tokens come only from `std.tape.replay_token`**, never formatted by hand.
-4. **Ids are content ids.** A record is addressed by BLAKE3 of its body and every scan/tie-break
-   sorts by content id. Ledger `run` (wall clock) and `exec_per_s` are informational and excluded
-   from determinism comparisons.
+- The tape is the only nondeterminism: no wall clock, no unseeded `Random`, no hash-map order, no worker count inside a target's choices.
+- A campaign is a function of its seed; re-sharding across 1–8 workers yields the same failure set (meta-gate M2).
+- Every recorded witness is replayed alone on a fresh tape and must reproduce the same `FailureId` before it is stored or promoted.
+- Every `bt1_` token comes from `std.tape.replay_token`; content ids are BLAKE3 of the record body, with no timestamps or counters.
 
-## Limitations
+## Status and limits
 
-- **Native coverage is a proposal.** The LLVM edge-map pass is specified in
-  [`docs/upstream/0001-native-edge-map.md`](docs/upstream/0001-native-edge-map.md); it is not
-  merged. `coag.cov.native_available()` is `false`, `NativeProbe` yields no novelty, and the
-  native-vs-VM throughput ratio (the 10× target) is unmeasured.
-- **WASM is unavailable.** The host `wasm-ld` cannot link LLVM 23 bitcode and `blood test` exposes
-  no WASM engine, so `coag.cov.wasm_available()` is `false`; gate G8 compares the two VM replay
-  modes (`vm/draws` vs `vm/seed`) and records `native`/`wasm` as deferred, not as passing.
-- **DPOR is scoped to owned primitives.** `coag.sched` observes only fibers forked through it and
-  operations on `coag.sched.Cell` / `Chan` / `Lock`; races on raw std types are invisible. DPOR is
-  the offline `coag.sched.explore` path (`Mode.Dpor`); `run`/`run_report` stay PCT.
-- **`coag.cov.VmProbe`** mirrors the interpreter edge-map semantics in-library and is pinned by
-  golden vectors (16 bucket, 11 slot) rather than holding a live `EdgeCoverage` handle.
-- **The `coag` CLI is a thin shell.** `blood build` produces the `coag` binary (`cli/main.blood`);
-  its subcommands drive the built-in example campaign, replay, corpus cmin and ratchet. Native trap
-  catching is unimplemented (ADR-007): a trap aborts instead of becoming a finding.
-- **`Ctx.worker` is the logical worker id (0)** by design; physical worker ids are not exposed, so
-  worker count cannot change target choices.
+> [!IMPORTANT]
+> Pre-1.0 and moving fast. Tested on macOS 15+ arm64 with Blood 0.0.23; the workspace pins that toolchain. Interfaces may change without notice before 1.0.
 
-## Status
+Known limits, measured or scoped:
 
-Mirrors [`ROADMAP.md`](ROADMAP.md) (single source of truth; rows flip to `done` only after review
-and merge). Every `done` row has its evidence file.
+- Native coverage guidance exists as a proposal — [docs/upstream/0001-native-edge-map.md](docs/upstream/0001-native-edge-map.md) — not a merged compiler change; `coag.cov.native_available()` is `false` and campaigns are VM-only.
+- WASM execution is unavailable with the current toolchain linker (`wasm-ld` version mismatch); the engine tuple names `wasm` and `native` as deferred.
+- DPOR observes only coag's owned primitives (`Cell`, `Chan`, `Lock`), not arbitrary std types.
+- The G2 wall-clock scaling gate skips with a diagnostic on a heavily loaded host instead of failing; the threshold (3.5× from 1 to 8 workers) was never lowered.
+- `pkg/tui` is not wired: the report frame is plain text.
+- Native trap catching is a documented gap ([ADR-007](docs/decisions/ADR-007-campaign-driver-and-traps.md)).
 
-| Row | Lane | Gate | Status | Evidence |
-|---|---|---|---|---|
-| R0 | skeleton | G0 | done | [G0](evidence/G0.md) |
-| R1 | corpus | G1 | done | [G1](evidence/G1.md) |
-| R2 | campaign | G2 | done | [G2](evidence/G2.md) |
-| R3 | sched (PCT) | G3 | done | [G3](evidence/G3.md) |
-| R3b | sched (DPOR) | G3b | done | [G3b](evidence/G3b.md) |
-| R4 | cov (native coverage) | G4 | done | [G4](evidence/G4.md) — proposal only, native absent |
-| R5 | fit | G5 | done | [G5](evidence/G5.md) |
-| R6 | gram | G6 | done | [G6](evidence/G6.md) |
-| R7 | report | G7 | done | [G7](evidence/G7.md) |
-| R8 | cov (differential) | G8 | done | [G8](evidence/G8.md) — WASM/native deferred |
-| R9 | campaign (integration) | G9 | done | [G9](evidence/G9.md) |
-| R10 | cli | G10 | done | [G10](evidence/G10.md) |
-| R11 | meta-gates (M1–M5) | M1–M5 | done | [M11](evidence/M11.md) |
-| R12 | campaign (G2 scaling stabilisation) | G12 | active | [G12](evidence/G12.md) |
-| R13 | docs (this README) | G13 | done | [G13](evidence/G13.md) |
-| R17 | docs (contract sync) | G17 | gated | [G17](evidence/G17.md) |
+## Learn more
 
-Architecture, contracts and ADRs: [`ARCHITECTURE.md`](ARCHITECTURE.md) and
-[`docs/decisions/`](docs/decisions/). Agent rules: [`AGENTS.md`](AGENTS.md).
+- [ARCHITECTURE.md](ARCHITECTURE.md) — thesis, wire formats, module contracts, deferred work.
+- [ROADMAP.md](ROADMAP.md) — every row, its gate and its measured threshold.
+- [evidence/](evidence/) — the raw output and numbers behind each gate.
+- [docs/decisions/](docs/decisions/) — ADRs, with an index in [docs/decisions/README.md](docs/decisions/README.md).
+- [examples/](examples/) — runnable campaigns: quickstart, race, grammar, simulated host, scripted ledger flow.

@@ -1,0 +1,37 @@
+namespace coag.examples
+
+@derive(Copy)
+struct Split {}
+
+impl coag.campaign.Target for Split {
+    fn name() -> str { "split" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let n: u64 = tape.uint_span(0u64, 63u64)
+        if n == 63u64 {
+            let id: verify.FailureId = verify.FailureId.in_suite("demo", "split", verify.FailureKind.Custom("edge"))
+            return coag.campaign.Coverage.fail(id, "n = 63")
+        }
+        coag.campaign.Coverage.pass()
+    }
+}
+
+test "readme: the Split target compiles and runs a campaign" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all("ledger")?
+                    let run: coag.campaign.Run = coag.campaign.run<Split>(coag.campaign.Options {
+                        name: "split",
+                        seed: 42u64,
+                        workers: 4u64,
+                        max_execs: 4096u64,
+                        ledger: "ledger/split.jsonl",
+                    })?
+                    assert run.stats.execs >= 1u64
+                    assert run.failures.len() >= 1u64
+                }
+            }
+        }
+    }
+}
