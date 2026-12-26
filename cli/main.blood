@@ -1,0 +1,97 @@
+namespace coag.cli
+
+/// The corpus subcommands: `coag corpus cmin`.
+@derive(cli.Command)
+pub enum CorpusCommand {
+    @cli.Command(help: "Minimise a corpus directory and report before/after counts and bytes")
+    Cmin {
+        @cli.Command(long: "dir", help: "Corpus directory", default: ".coag/corpus")
+        dir: str,
+    },
+}
+
+/// The coag command tree.
+@derive(cli.Command)
+@cli.Command(name: "coag", about: "Persistent coverage-guided campaign engine for Blood", version: "0.1.0")
+pub enum Command {
+    @cli.Command(help: "Run the built-in example campaign and print its ledger summary")
+    Run {
+        @cli.Command(long: "seed", help: "Campaign seed", default: "0")
+        seed: u64,
+        @cli.Command(long: "execs", help: "Maximum executions", default: "1024")
+        execs: u64,
+        @cli.Command(long: "workers", help: "Worker count", default: "1")
+        workers: u64,
+        @cli.Command(long: "ledger", help: "Ledger JSONL path", default: "coag-ledger.jsonl")
+        ledger: str,
+    },
+    @cli.Command(help: "Strict-replay one bt1_ token against the example target")
+    Replay {
+        @cli.Command(positional: true, help: "The bt1_ replay token")
+        token: str,
+    },
+    @cli.Command(help: "Corpus tools")
+    Corpus(CorpusCommand),
+    @cli.Command(help: "Compare the last ledger line of two ledgers")
+    Ratchet {
+        @cli.Command(long: "baseline", help: "Baseline ledger path")
+        baseline: str,
+        @cli.Command(long: "current", help: "Current ledger path")
+        current: str,
+    },
+}
+
+priv const DEFAULT_CORPUS_DIR: str = ".coag/corpus"
+
+priv fn dispatch(cmd: Command) -> coag.cli.api.Response needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+    match cmd {
+        .Run { seed, execs, workers, ledger } => {
+            let run: coag.campaign.Run = coag.cli.api.run_example(seed, execs, workers, ledger, DEFAULT_CORPUS_DIR)?
+            coag.cli.api.Response { code: 0u8, out: coag.cli.api.run_text(run) }
+        },
+        .Replay { token } => {
+            let run: coag.campaign.Run = coag.cli.api.replay_token(token)
+            let code: u8 = match run.proof {
+                .Unknown { .. } => 2u8,
+                _ => 0u8,
+            }
+            coag.cli.api.Response { code: code, out: coag.cli.api.replay_text(run) }
+        },
+        .Corpus(inner) => match inner {
+            .Cmin { dir } => {
+                let report: coag.cli.api.CminReport = coag.cli.api.corpus_cmin(dir)?
+                coag.cli.api.Response { code: 0u8, out: coag.cli.api.cmin_text(report) }
+            },
+        },
+        .Ratchet { baseline, current } => {
+            let v: coag.report.Verdict = coag.cli.api.ratchet(baseline, current)?
+            let code: u8 = coag.report.Verdict.exit_code(v).to_u8()
+            coag.cli.api.Response { code: code, out: coag.cli.api.ratchet_text(v) }
+        },
+    }
+}
+
+/// The `coag` binary entry: parse argv, dispatch, print the outcome, return its exit code.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    let parsed: std.Result<Command, cli.Usage> = try cli.parse_self<Command>()
+    let cmd: Command = match parsed {
+        .Ok(c) => c,
+        .Err(u) => return cli.report(u),
+    }
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+        let res: std.Result<coag.cli.api.Response, coag.cli.api.Error> = try coag.cli.dispatch(cmd)
+        match res {
+            .Ok(r) => {
+                let written: std.Result<(), std.sys.IoError> = try std.sys.Stdio.write_out(r.out)
+                match written {
+                    .Ok(_) => r.code,
+                    .Err(_) => 1u8,
+                }
+            },
+            .Err(e) => {
+                std.sys.Stdio.eprintln("coag: ${std.text.show(e)}")
+                2u8
+            },
+        }
+    }
+}

@@ -22,6 +22,7 @@ rows:
   - id: R7  status: done  gate: G7  deps: [R2]        est_agent_days: 2  lane: report
   - id: R8  status: done  gate: G8  deps: [R4, R2]    est_agent_days: 2  lane: cov
   - id: R9  status: done  gate: G9  deps: [R2, R4, R5, R7]  est_agent_days: 2  lane: campaign
+  - id: R10 status: active  gate: G10 deps: [R1, R2, R7]  est_agent_days: 2  lane: cli
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
