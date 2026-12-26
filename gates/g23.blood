@@ -1,0 +1,54 @@
+namespace coag.gates
+
+priv fn g23_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?
+}
+
+test "gate G23: cov/cov.blood states the edge map ABI invariants the native proposal depends on" {
+    provide { std.sys.Host } {
+        let cov = g23_text("cov/cov.blood")?
+        assert std.text.contains(cov, "pub const EDGE_SLOTS: u64 = 65536")
+        assert std.text.contains(cov, "pub const SAT_SLOTS: u64 = 65536")
+        assert std.text.contains(cov, "0,1,2,3,4-7,8-15,16-31,32-127,128+")
+        assert std.text.contains(cov, "docs/upstream/0001-native-edge-map.md")
+        assert std.text.contains(cov, "NativeProbe")
+        assert std.text.contains(cov, "native_available")
+        assert coag.cov.EDGE_SLOTS == 65536u64
+        assert coag.cov.SAT_SLOTS == 65536u64
+        assert coag.cov.bucket(0u8) == 0u8
+        assert coag.cov.bucket(3u8) == 3u8
+        assert coag.cov.bucket(4u8) == 4u8
+        assert coag.cov.bucket(8u8) == 5u8
+        assert coag.cov.bucket(16u8) == 6u8
+        assert coag.cov.bucket(32u8) == 7u8
+        assert coag.cov.bucket(128u8) == 8u8
+        assert coag.cov.slot(2u32, 0u32) == 1u32
+    }
+}
+
+test "gate G23: the native edge map proposal pins the ABI, lifecycle and file list" {
+    provide { std.sys.Host } {
+        let doc = g23_text("docs/upstream/0001-native-edge-map.md")?
+        assert std.text.contains(doc, "EDGE_MAP_BYTES = 65536")
+        assert std.text.contains(doc, "0,1,2,3,4-7,8-15,16-31,32-127,128+")
+        assert std.text.contains(doc, "__coag_edge(i32 %prev, i32 %cur)")
+        assert std.text.contains(doc, "__coag_cov_bind")
+        assert std.text.contains(doc, "__coag_cov_begin")
+        assert std.text.contains(doc, "__coag_cov_finish")
+        assert std.text.contains(doc, "begin_run")
+        assert std.text.contains(doc, "discard_run")
+        assert std.text.contains(doc, "finish_run")
+        assert std.text.contains(doc, "No new CLI flag")
+        assert std.text.contains(doc, "compiler/eval/coverage.blood")
+        assert std.text.contains(doc, "compiler/llvm/body/function.blood")
+        assert std.text.contains(doc, "compiler/llvm/body/terminators.blood")
+        assert std.text.contains(doc, "compiler/llvm/runtime/sigs.blood")
+        assert std.text.contains(doc, "compiler/llvm/llvm_rt_prelude.blood")
+        assert std.text.contains(doc, "compiler/llvm/llvm_unit_entry.blood")
+        assert std.text.contains(doc, "compiler/llvm/llvm_body.blood")
+        assert std.text.contains(doc, "compiler/llvm/llvm_unit.blood")
+        assert std.text.contains(doc, "compiler/emit/entry.blood")
+        assert std.text.contains(doc, "compiler/runner/selected_test_exec.blood")
+        assert std.text.contains(doc, "coag.cov.EDGE_SLOTS")
+    }
+}
