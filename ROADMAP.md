@@ -23,6 +23,7 @@ rows:
   - id: R8  status: done  gate: G8  deps: [R4, R2]    est_agent_days: 2  lane: cov
   - id: R9  status: done  gate: G9  deps: [R2, R4, R5, R7]  est_agent_days: 2  lane: campaign
   - id: R11 status: gated gate: M1-M5 deps: [R0, R1, R2, R4, R5, R8]  est_agent_days: 1  lane: skeleton
+  - id: R13 status: gated gate: G13 deps: []          est_agent_days: 1  lane: docs
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -57,6 +58,7 @@ flowchart LR
 | `fit` | `fit/` | `coag.corpus`, `coag.cov`, `compiler/runner/fuzz.blood` | other lanes |
 | `gram` | `gram/` | `pkg/grammar`, `std/tape.blood` | other lanes |
 | `report` | `report/`, `ledger/` | `coag.campaign` types | other lanes |
+| `docs` | `README.md`, `examples/`, `evidence/G13.md`, this file's R13 row | everything | lane code |
 
 Cross-lane contract changes go through `docs/decisions/ADR-NNN-*.md` **first**, then one commit touching the
 contract, then the lane that consumes it. A row that finds a missing upstream helper stops and files the
@@ -230,6 +232,22 @@ and WASM, drift on mismatch); ledger records the engine tuple.
 **Gate G8** — `blood test -k "gate G8"`: a fixture corpus replays with byte-identical verdicts on VM, native
 and WASM; a planted engine divergence is detected as `Violated` with kind `DiffDiverge`; the differential run
 fits the M5 drift-fuzz harness.
+
+---
+
+## R13 — user-facing docs
+
+**Depends:** none. **Est:** 1 agent-day. **Lane:** docs.
+
+Deliver: root `README.md` (thesis, toolchain pin, gate/test commands, one-line module map,
+copy-pasteable quickstart, 4-bullet determinism contract, honest limitations, status table
+mirroring this file) and `examples/quickstart.blood`, a runnable example on the real filesystem
+that drives `coag.campaign.run_campaign_example`, `coag.corpus.Store`, `coag.sched.run_report` /
+`coag.sched.replay` and `coag.report`.
+
+**Gate G13** — `blood test -k "gate G13"` plus the quickstart command run: the README's code blocks
+are real (the quickstart runs and its output is in `evidence/G13.md`), and every claim in the
+README matches a measured evidence line or an explicit limitation.
 
 ---
 
