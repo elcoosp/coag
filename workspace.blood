@@ -1,5 +1,5 @@
 /// The coag workspace: the facade package plus one member per ARCHITECTURE.md §3 directory.
 /// `gates/` holds the gate tests (one file per gate, titles start with "gate G<n>").
 Workspace {
-    members: [".", "corpus", "campaign", "sched", "cov", "fit", "gram", "report", "gates", "examples"]
+    members: [".", "corpus", "campaign", "sched", "cov", "fit", "gram", "report", "cli", "cli/api", "gates", "examples"]
 }

@@ -1,0 +1,164 @@
+namespace coag.cli.api
+
+/// The CLI failure set: every command failure is a named variant of one flat enum.
+@derive(Show)
+pub enum Error {
+    Campaign { why: str },
+    Corpus { why: str },
+    Ratchet { why: str },
+}
+
+/// What a command hands back to `main`: the process exit code and the text to print.
+pub struct Response {
+    pub code: u8,
+    pub out: str,
+}
+
+/// Before/after view of a corpus minimisation: entry counts and COG1 record bytes.
+@derive(Copy, Eq, Show)
+pub struct CminReport {
+    pub before_entries: u64,
+    pub after_entries: u64,
+    pub before_bytes: u64,
+    pub after_bytes: u64,
+}
+
+/// Runs the built-in example campaign with the requested seed, budget and workers, appending its
+/// ledger line to `ledger` and keeping the corpus under `dir`.
+pub fn coag.cli.api.run_example(
+    seed: u64,
+    execs: u64,
+    workers: u64,
+    ledger: str,
+    dir: str,
+) -> coag.campaign.Run needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Error } {
+    let opts: coag.campaign.Options = coag.campaign.Options {
+        name: "coag-example",
+        seed: seed,
+        workers: workers,
+        max_execs: execs,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 4096u64 },
+        fitness: coag.fit.Schedule { mode: .Fast },
+        ledger: ledger.clone(),
+    }
+    let ran: std.Result<coag.campaign.Run, coag.campaign.Error> = try coag.campaign.run<coag.campaign.ExampleTarget>(opts)
+    match ran {
+        .Ok(r) => r,
+        .Err(_) => fail Error.Campaign { why: "campaign run failed" },
+    }
+}
+
+/// Strict-replays a `bt1_` token against the built-in example target.
+pub fn coag.cli.api.replay_token(token: str) -> coag.campaign.Run {
+    let opts: coag.campaign.Options = coag.campaign.Options {
+        name: "coag-example",
+        workers: 1u64,
+        fitness: coag.fit.Schedule { mode: .Fast },
+    }
+    coag.campaign.replay<coag.campaign.ExampleTarget>(opts, token.clone())
+}
+
+/// Opens a corpus directory, minimises it, and reports the before/after entry counts and COG1
+/// record bytes. Leaves the stored segments untouched.
+pub fn coag.cli.api.corpus_cmin(dir: str) -> CminReport needs { std.sys.Fs } fails { Error } {
+    let opened: std.Result<coag.corpus.Store, coag.corpus.Error> = try coag.corpus.Store.open(
+        coag.corpus.Options { dir: dir.clone(), max_entries: 65536u64 },
+    )
+    let store: coag.corpus.Store = match opened {
+        .Ok(s) => s,
+        .Err(_) => fail Error.Corpus { why: "corpus open failed: ${dir}" },
+    }
+    let ids: Vec<coag.corpus.Id> = coag.corpus.Store.ids(store)
+    let before_entries: u64 = coag.corpus.Store.len(store)
+    let before_bytes: u64 = coag.cli.api.ids_bytes(store, ids.view_of())
+    let mini: coag.corpus.Minimised = coag.corpus.Store.minimise(store, coag.corpus.Slots { slots: [] })
+    CminReport {
+        before_entries: before_entries,
+        after_entries: mini.kept.len(),
+        before_bytes: before_bytes,
+        after_bytes: coag.cli.api.ids_bytes(store, mini.kept.view_of()),
+    }
+}
+
+/// Compares the last ledger line of `baseline` and `current` through `coag.report.ratchet`.
+pub fn coag.cli.api.ratchet(baseline: str, current: str) -> coag.report.Verdict needs { std.sys.Fs } fails { Error } {
+    let res: Option<coag.report.Verdict> = try {
+        .Some(coag.report.ratchet(baseline, current)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+        std.json.Bad { .. } => Option.None,
+        coag.report.Error.Empty => Option.None,
+        coag.report.Error.Missing { .. } => Option.None,
+    }
+    match res {
+        .Some(v) => v,
+        .None => fail Error.Ratchet { why: "ratchet read or decode failed" },
+    }
+}
+
+priv fn copy_record(r: view coag.corpus.Record) -> coag.corpus.Record {
+    let spans: Vec<std.tape.Span> = []
+    for i in 0..r.spans.len() { spans.push(r.spans[i]) }
+    let tags: Vec<u64> = std.slice.to_vec(r.tags)
+    let edges: Vec<coag.corpus.EdgeBucket> = []
+    for i in 0..r.edges.len() { edges.push(r.edges[i]) }
+    coag.corpus.Record {
+        draws: std.slice.to_vec(r.draws),
+        spans: spans,
+        tags: tags,
+        edges: edges,
+        failure: r.failure,
+        energy: r.energy,
+        exec_ns: r.exec_ns,
+    }
+}
+
+priv fn ids_bytes(store: view coag.corpus.Store, ids: [coag.corpus.Id]) -> u64 {
+    let total: u64 = 0u64
+    for i in 0..ids.len() {
+        match coag.corpus.Store.get(store, ids[i]) {
+            .Some(rec) => {
+                let encoded: Vec<u8> = coag.corpus.encode(coag.cli.api.copy_record(rec))
+                total += encoded.len()
+            },
+            .None => (),
+        }
+    }
+    total
+}
+
+/// The printed ledger summary for a `run` result.
+pub fn coag.cli.api.run_text(run: coag.campaign.Run) -> str {
+    let e: coag.report.Entry = run.ledger
+    let out: str = "verdict=${e.verdict}\nexecs=${e.execs} exec_per_s=${e.exec_per_s}\nedges=${e.edges} edge_buckets=${e.edge_buckets} milestones=${e.milestones}\ncorpus.entries=${e.corpus.entries} corpus.minimised=${e.corpus.minimised} corpus.bytes=${e.corpus.bytes}\nfailures=${e.failures.len()}\n"
+    if run.failures.len() > 0u64 {
+        out.push("token=${run.failures[0u64].token}\n")
+    }
+    out
+}
+
+/// The printed result of a strict replay: the `FailureId`, `passes`, or an error line.
+pub fn coag.cli.api.replay_text(run: coag.campaign.Run) -> str {
+    match run.proof {
+        .Violated { id, .. } => "${verify.FailureId.text(id)}\n",
+        .Sampled { .. } => "passes\n",
+        .Proved { .. } => "passes\n",
+        .Bounded { .. } => "passes\n",
+        .Unknown { detail, .. } => "error: ${detail}\n",
+    }
+}
+
+/// The printed before/after minimisation summary.
+pub fn coag.cli.api.cmin_text(r: CminReport) -> str {
+    "entries ${r.before_entries} -> ${r.after_entries}\nbytes ${r.before_bytes} -> ${r.after_bytes}\n"
+}
+
+/// The printed ratchet verdict.
+pub fn coag.cli.api.ratchet_text(v: coag.report.Verdict) -> str {
+    match v {
+        .Pass => "Pass\n",
+        .Regress { field, baseline, current } => "Regress ${field}: baseline ${baseline}, current ${current}\n",
+    }
+}

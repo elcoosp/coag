@@ -5,6 +5,7 @@ Package {
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
         Dep { name: "coag.campaign" }
+        Dep { name: "coag.cli.api" }
         Dep { name: "coag.corpus" }
         Dep { name: "coag.cov" }
         Dep { name: "coag.fit" }

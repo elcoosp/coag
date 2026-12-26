@@ -1,0 +1,112 @@
+namespace coag.gates
+
+// Gate G10 — the coag CLI: run, replay, corpus cmin, ratchet handlers over fixtures.
+
+priv fn g10_entry(edges: u64) -> coag.report.Entry {
+    coag.report.Entry {
+        schema_version: 1u32,
+        campaign: "g10",
+        run: "2026-12-26T00:00:00Z",
+        execs: 100u64,
+        exec_per_s: 10u64,
+        edges: edges,
+        edge_buckets: 1u64,
+        milestones: 0u64,
+        corpus: coag.report.CorpusStat { entries: 1u64, minimised: 1u64, bytes: 10u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 1.0f64, explore_ratio: 0.7f64 },
+        verdict: "Sampled",
+        failures: [],
+    }
+}
+
+test "gate G10 run subcommand emits a ledger line on the example target" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all("ledger")?
+                    let run: coag.campaign.Run = coag.cli.api.run_example(0xC0A9_000Au64, 512u64, 2u64, "ledger/g10.jsonl", "/g10-run")?
+                    let text: str = coag.cli.api.run_text(run)
+                    assert text.contains("verdict=")
+                    assert text.contains("failures=")
+                    let line: str = std.sys.Fs.read_text("ledger/g10.jsonl")?
+                    let got: coag.report.Entry = std.json.decode<coag.report.Entry>(line.trim())?
+                    assert got.schema_version == 1u32
+                    assert got.execs == 512u64
+                    assert got.edges > 0u64
+                    assert got.corpus.entries > 0u64
+                }
+            }
+        }
+    }
+}
+
+test "gate G10 replay subcommand reproduces a recorded FailureId" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let run: coag.campaign.Run = coag.cli.api.run_example(0xC0A9_000Au64, 512u64, 1u64, "", "/g10-replay")?
+                    assert run.failures.len() > 0u64
+                    let token: str = run.failures[0u64].token.clone()
+                    let id_text: str = verify.FailureId.text(run.failures[0u64].id)
+                    let back: coag.campaign.Run = coag.cli.api.replay_token(token)
+                    assert back.proof is .Violated
+                    assert coag.cli.api.replay_text(back) == "${id_text}\n"
+                    let pass_token: str = std.tape.replay_token("coag-example", 0u64, [1u64, 2u64])
+                    let passed: coag.campaign.Run = coag.cli.api.replay_token(pass_token)
+                    assert coag.cli.api.replay_text(passed) == "passes\n"
+                }
+            }
+        }
+    }
+}
+
+test "gate G10 corpus cmin reduces entries and bytes" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let _ = coag.cli.api.run_example(0xC0A9_000Au64, 512u64, 1u64, "", "/g10-cmin")?
+                    let report: coag.cli.api.CminReport = coag.cli.api.corpus_cmin("/g10-cmin")?
+                    assert report.before_entries > 0u64
+                    assert report.after_entries < report.before_entries
+                    assert report.after_bytes < report.before_bytes
+                    let text: str = coag.cli.api.cmin_text(report)
+                    assert text.contains("entries ${report.before_entries} -> ${report.after_entries}")
+                    assert text.contains("bytes ${report.before_bytes} -> ${report.after_bytes}")
+                }
+            }
+        }
+    }
+}
+
+test "gate G10 ratchet exits 1 on a coverage drop and 0 on equal coverage" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                std.sys.Fs.make_dir_all("ledger")?
+                coag.report.append("ledger/g10-base.jsonl", g10_entry(10u64))?
+                coag.report.append("ledger/g10-equal.jsonl", g10_entry(10u64))?
+                coag.report.append("ledger/g10-drop.jsonl", g10_entry(9u64))?
+                let equal: coag.report.Verdict = coag.cli.api.ratchet("ledger/g10-base.jsonl", "ledger/g10-equal.jsonl")?
+                assert equal is .Pass
+                assert coag.report.Verdict.exit_code(equal) == 0u64
+                let drop: coag.report.Verdict = coag.cli.api.ratchet("ledger/g10-base.jsonl", "ledger/g10-drop.jsonl")?
+                assert drop is .Regress
+                assert coag.report.Verdict.exit_code(drop) == 1u64
+            }
+        }
+    }
+}
+
+test "gate G10 argv parses every subcommand" {
+    let run = cli.parse<coag.cli.Command>(["run", "--seed", "7", "--execs", "64", "--workers", "2", "--ledger", "l.jsonl"])?
+    assert run is .Run { seed: s, execs: e, workers: w, ledger: l } && s == 7u64 && e == 64u64 && w == 2u64 && l == "l.jsonl"
+    let replay = cli.parse<coag.cli.Command>(["replay", "bt1_12_s_1_2"])?
+    assert replay is .Replay { token } && token == "bt1_12_s_1_2"
+    let cmin = cli.parse<coag.cli.Command>(["corpus", "cmin", "--dir", "/c"])?
+    assert cmin is .Corpus(i) && i is .Cmin { dir } && dir == "/c"
+    let ratchet = cli.parse<coag.cli.Command>(["ratchet", "--baseline", "a.jsonl", "--current", "b.jsonl"])?
+    assert ratchet is .Ratchet { baseline: b, current: c } && b == "a.jsonl" && c == "b.jsonl"
+}

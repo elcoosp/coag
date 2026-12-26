@@ -25,6 +25,7 @@ rows:
   - id: R11 status: gated gate: M1-M5 deps: [R0, R1, R2, R4, R5, R8]  est_agent_days: 1  lane: skeleton
   - id: R13 status: gated gate: G13 deps: []          est_agent_days: 1  lane: docs
   - id: R12 status: active  gate: G12 deps: [R2]  est_agent_days: 0.5  lane: campaign
+  - id: R10 status: gated  gate: G10 deps: [R1, R2, R7]  est_agent_days: 2  lane: cli
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -271,6 +272,20 @@ until a green scaling pass is observed on an unloaded host; evidence/G12.md reco
 skip observed on 2026-12-26. No threshold was lowered.
 
 ---
+## R10 — the coag CLI
+
+**Depends:** R1, R2, R7. **Est:** 2 agent-days. **Lane:** cli.
+
+Deliver: `cli/` package `coag.cli` with entry `coag.cli.main`; subcommands `run` (`--seed`,
+`--execs`, `--workers`, `--ledger`), `replay <bt1_>`, `corpus cmin --dir`, and
+`ratchet --baseline A --current B` (exit 0/1 via `coag.report.ratchet`). Handlers live in the
+nested `coag.cli.api` package so `gates/` can test them without depending on the entry package
+(Blood 0.0.23 native solve refuses generics in a depended-on entry package).
+
+**Gate G10** — `blood test -k "gate G10"`: each subcommand handler returns the expected result
+on a fixture (run emits a ledger, replay reproduces a recorded `FailureId`, cmin reduces entries
+and bytes, ratchet exits 1 on a coverage drop and 0 on equal coverage); `blood build` produces
+a binary that runs (`evidence/G10.md`).
 
 ## Definition of done for any row
 
