@@ -1,0 +1,97 @@
+namespace coag.examples
+
+/// A JSON-subset grammar: nested objects/arrays, lowercase strings, booleans, null, and
+/// non-negative integers (no leading zeros). `coag.gram` derives from the same EBNF subset.
+pub const JSON_EBNF: str = r#"
+value = object | array | string | number | "true" | "false" | "null" ;
+object = "{" members? "}" ;
+members = pair ("," pair)* ;
+pair = string ":" value ;
+array = "[" elements? "]" ;
+elements = value ("," value)* ;
+string = "\"" letters? "\"" ;
+letters = [a-z]+ ;
+number = "0" | [1-9] digits? ;
+digits = [0-9]+ ;
+"#;
+
+/// The seeded defect: the grammar allows multi-digit numbers, but this checker wrongly rejects
+/// any two adjacent digits (a JSON number with more than one digit).
+@derive(Copy)
+pub struct JsonDigitsCheck {}
+
+impl coag.gram.Check for JsonDigitsCheck {
+    fn name() -> str { "json-no-multidigit" }
+    fn grammar() -> str { JSON_EBNF }
+    fn max_depth() -> u32 { 32u32 }
+    fn check(input: [u8]) -> Option<coag.campaign.Failure> {
+        let prev_digit: bool = false
+        let bad: bool = false
+        for i in 0..input.len() {
+            let d: bool = input[i] >= '0' && input[i] <= '9'
+            if d && prev_digit { bad = true }
+            prev_digit = d
+        }
+        if bad {
+            let id: verify.FailureId = verify.FailureId.in_suite(
+                "coag.examples", "json_multidigit", verify.FailureKind.Custom("rejects-multidigit-number"),
+            )
+            Option.Some(coag.campaign.Failure {
+                id: id,
+                detail: "checker rejects a multi-digit number the grammar allows",
+            })
+        } else {
+            Option.None
+        }
+    }
+}
+
+/// Runs the JSON-subset grammar through `coag.gram.run`: derives inputs on the tape, runs the
+/// seeded checker, and shrinks/strictly replays every failure.
+pub fn grammar_example(seed: u64) -> coag.gram.Report needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.campaign.Error } {
+    coag.gram.run<JsonDigitsCheck>(coag.campaign.Options {
+        name: "json-no-multidigit",
+        seed: seed,
+        workers: 2u64,
+        max_execs: 600u64,
+        stop_on_failure: true,
+        corpus: coag.corpus.Options { dir: "/grammar-example-corpus", max_entries: 256u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    })?
+}
+
+/// True when the derived input contains two adjacent digits (the seeded defect).
+pub fn has_adjacent_digits(input: [u8]) -> bool {
+    let prev_digit: bool = false
+    for i in 0..input.len() {
+        let d: bool = input[i] >= '0' && input[i] <= '9'
+        if d && prev_digit { return true }
+        prev_digit = d
+    }
+    false
+}
+
+test "example: grammar campaign finds and shrinks the JSON multi-digit defect" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let report: coag.gram.Report = grammar_example(0xC0A9_0016u64)?
+                    let _ = dbg("grammar: witnesses=${report.witnesses.len()} token=${report.witnesses[0u64].token} before=${report.witnesses[0u64].length_before} after=${report.witnesses[0u64].length_after}")
+                    assert report.witnesses.len() >= 1u64
+                    let w: coag.gram.Sighting = report.witnesses[0u64]
+                    assert w.token.starts_with("bt1_")
+                    assert w.replayed
+                    assert w.length_after <= w.length_before
+                    assert has_adjacent_digits(w.input.view_of())
+                    let r: coag.campaign.Run = coag.campaign.replay<coag.gram.Target<JsonDigitsCheck>>(
+                        coag.campaign.Options { name: "json-no-multidigit", seed: w.seed },
+                        w.token.clone(),
+                    )
+                    assert r.failures.len() == 1u64
+                    assert r.failures[0u64].id == w.failure.id
+                }
+            }
+        }
+    }
+}

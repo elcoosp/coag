@@ -32,6 +32,7 @@ rows:
   - id: R19 status: done gate: G19 deps: [R17]      est_agent_days: 0.5 lane: docs
   - id: R16 status: done gate: G16 deps: [R6, R2]  est_agent_days: 1  lane: gram
   - id: R18 status: done gate: G18 deps: [R2]  est_agent_days: 0.5 lane: campaign
+  - id: R20 status: gated gate: G20 deps: [R2, R3, R6, R7, R13]  est_agent_days: 1  lane: docs
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -383,6 +384,22 @@ row), and keep it mechanically checked.
 
 **Gate G19** — `blood test -k 'gate G19'`: the index lists every `ADR-*.md` file in
 `docs/decisions/` and every ADR H1 number matches its filename.
+
+## R20 — runnable examples suite
+
+**Depends:** R2, R3, R6, R7, R13. **Est:** 1 agent-day. **Lane:** docs (`examples/`, `gates/g20.blood`, `evidence/G20.md`).
+
+Deliver runnable, idempotent examples beyond the quickstart covering the merged stack end to end:
+a seeded KV race campaign with the `Spec.linearizable` oracle, a JSON-subset grammar campaign
+with a seeded multi-digit defect, a `Target.sim_host()` campaign observing simulated clock/fs
+faults, and a CLI-free campaign-run -> `report.Entry` ledger -> `report.ratchet` flow.
+
+**Gate G20** — `blood test -k 'gate G20'`: every example test in `examples/` runs green in the
+normal suite and the gate calls the four exported example entry points and checks their results
+(witness token replay, shrunk grammar witness, simulated-host digest replay, ratchet pass and
+exit code); `blood check` and `blood lint` clean.
+
+---
 
 ## Definition of done for any row
 

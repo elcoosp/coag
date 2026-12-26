@@ -1,0 +1,139 @@
+namespace coag.examples
+
+/// A tiny coverage target for the scripted flow: two buckets per trial, no failures.
+@derive(Copy)
+pub struct FlowTarget {}
+
+impl coag.campaign.Target for FlowTarget {
+    fn name() -> str { "example-flow" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 7u64)
+        let b: u64 = tape.uint_span(0u64, 7u64)
+        let edges: Vec<coag.corpus.EdgeBucket> = [
+            coag.corpus.EdgeBucket { slot: a.to_u32(), bucket: 1u8 },
+            coag.corpus.EdgeBucket { slot: (8u64 + b).to_u32(), bucket: 1u8 },
+        ]
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+priv fn flow_options(seed: u64, execs: u64, dir: str, ledger: str) -> coag.campaign.Options {
+    coag.campaign.Options {
+        name: "example-flow",
+        seed: seed,
+        workers: 1u64,
+        max_execs: execs,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 256u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+        ledger: ledger.clone(),
+    }
+}
+
+priv fn flow_drop_edges(move e: coag.report.Entry) -> coag.report.Entry {
+    let edges: u64 = if e.edges > 0u64 { e.edges - 1u64 } else { 0u64 }
+    coag.report.Entry {
+        schema_version: e.schema_version,
+        campaign: e.campaign,
+        run: e.run,
+        execs: e.execs,
+        exec_per_s: e.exec_per_s,
+        edges: edges,
+        edge_buckets: e.edge_buckets,
+        milestones: e.milestones,
+        corpus: e.corpus,
+        fitness: e.fitness,
+        verdict: e.verdict,
+        failures: e.failures,
+    }
+}
+
+/// CLI-free scripted flow over MemFs: `coag.campaign.run` writes a ledger line, the returned
+/// `report.Entry` is checked against the line, `report.ratchet` passes on equal coverage and
+/// regresses (exit 1) on a seeded coverage drop. Returns the equal-coverage verdict.
+pub fn scripted_flow(seed: u64) -> coag.report.Verdict needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.campaign.Error } {
+    let base: str = "/flow-baseline.jsonl"
+    let dropped: str = "/flow-drop.jsonl"
+    let run: coag.campaign.Run = coag.campaign.run<FlowTarget>(
+        flow_options(seed, 64u64, "/flow-corpus", base),
+    )?
+    let e: coag.report.Entry = run.ledger
+    assert e.schema_version == 1u32
+    assert e.campaign == "example-flow"
+    assert e.execs == 64u64
+    let text_opt: Option<str> = try {
+        .Some(std.sys.Fs.read_text(base)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+    }
+    let text: str = match text_opt {
+        Option.Some { value } => value,
+        Option.None => fail coag.campaign.Error.Ledger { why: "baseline ledger unreadable" },
+    }
+    let lines: Vec<str> = text.lines()
+    assert lines.len() == 1u64
+    let read_back_opt: Option<coag.report.Entry> = try {
+        .Some(std.json.decode<coag.report.Entry>(lines[0u64].trim())?)
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    let read_back: coag.report.Entry = match read_back_opt {
+        Option.Some { value } => value,
+        Option.None => fail coag.campaign.Error.Ledger { why: "ledger line did not decode" },
+    }
+    assert read_back.campaign == e.campaign
+    assert read_back.execs == e.execs
+    let equal_opt: Option<coag.report.Verdict> = try {
+        .Some(coag.report.ratchet(base, base)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+        std.json.Bad { .. } => Option.None,
+        coag.report.Error.Empty => Option.None,
+        coag.report.Error.Missing { .. } => Option.None,
+    }
+    let equal: coag.report.Verdict = match equal_opt {
+        Option.Some { value } => value,
+        Option.None => fail coag.campaign.Error.Ledger { why: "equal ratchet failed" },
+    }
+    assert equal == coag.report.Verdict.Pass
+    assert coag.report.Verdict.exit_code(equal) == 0u64
+    let appended: Option<()> = try {
+        .Some(coag.report.append(dropped, flow_drop_edges(move e))?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    assert appended is Option.Some { .. }
+    let reg_opt: Option<coag.report.Verdict> = try {
+        .Some(coag.report.ratchet(base, dropped)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+        std.json.Bad { .. } => Option.None,
+        coag.report.Error.Empty => Option.None,
+        coag.report.Error.Missing { .. } => Option.None,
+    }
+    match reg_opt {
+        Option.Some { value: reg } => {
+            assert reg is coag.report.Verdict.Regress { field: "edges", .. }
+            assert coag.report.Verdict.exit_code(reg) == 1u64
+        },
+        Option.None => assert false,
+    }
+    equal
+}
+
+test "example: CLI-free campaign ledger and ratchet flow over MemFs" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let v: coag.report.Verdict = scripted_flow(0xC0A9_0020u64)?
+                    assert v == coag.report.Verdict.Pass
+                    let _ = dbg("flow: ratchet equal=${coag.report.Verdict.exit_code(v)}")
+                }
+            }
+        }
+    }
+}

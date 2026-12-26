@@ -1,0 +1,124 @@
+namespace coag.examples
+
+/// The KV model: one key whose increment returns the value it wrote, so a sequential increment
+/// from 0 must answer 1 then 2. Two increments both answering 1 is a lost update.
+@derive(Eq, Ord, Hash, Copy)
+pub enum KvOp {
+    Inc { got: u64 },
+}
+
+@derive(Copy)
+pub struct KvModel {}
+
+impl verify.Model<u64, KvOp> for KvModel {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(0u64) }
+    fn actions(_m: Self, s: u64, mut out: Vec<KvOp>) { out.push(KvOp.Inc { got: s }) }
+    fn step(_m: Self, s: u64, a: KvOp) -> Option<u64> {
+        match a {
+            KvOp.Inc { got } => if got == s + 1u64 { Option.Some { value: got } } else { Option<u64>.None },
+        }
+    }
+}
+
+impl verify.Named<KvOp> for KvModel {
+    fn action_name(_m: Self, a: KvOp) -> str {
+        match a { KvOp.Inc { got } => "inc -> ${got}" }
+    }
+}
+
+priv fn kv_spec() -> verify.Spec<KvModel, u64, KvOp, verify.Exact<KvModel, u64>> {
+    verify.spec<KvModel, u64, KvOp>(KvModel {})
+}
+
+priv fn kv_worker(s: coag.sched.Sched, mut cell: coag.sched.Cell<u64>) {
+    let key: u64 = s.draw(1u64)
+    let cid: u64 = s.begin(key, 1u64)
+    let v: u64 = coag.sched.Cell.get(mut cell, s)
+    let delay: u64 = s.draw(2u64)
+    if delay == 0u64 { s.yield_point() }
+    coag.sched.Cell.set(mut cell, s, v + 1u64)
+    s.end(cid, v + 1u64)
+}
+
+/// The linearizability oracle: `Spec.try_linearizable` confirms the lost update and returns its
+/// `FailureId`, or `None` when the history is linearizable.
+pub fn race_oracle(move calls: Vec<verify.Call<KvOp>>) -> Option<verify.FailureId> {
+    let p: verify.Proof<verify.Call<KvOp>> = kv_spec().try_linearizable(move calls, name: "kv-race")
+    match p {
+        verify.Proof.Violated { id, .. } => Option.Some(id),
+        _ => Option.None,
+    }
+}
+
+/// The race-campaign plan used by the example: two fibers, PCT beyond the default depth.
+pub fn race_plan() -> coag.sched.Plan {
+    coag.sched.Plan { threads: 2u32, steps: 96u32, depth: 3u32, mode: coag.sched.Mode.Pct }
+}
+
+/// Runs the seeded KV lost-update model through `coag.sched.race_campaign`: explores schedules,
+/// feeds every history to `Spec.try_linearizable`, deduplicates and strictly replays the witness.
+pub fn race_example(seed: u64) -> coag.sched.RaceReport {
+    let cell = coag.sched.Cell.new<u64>(0u64)
+    coag.sched.race_campaign<KvOp>(
+        coag.sched.RaceOptions {
+            name: "kv-race",
+            seed: seed,
+            budget: 32u64,
+            plan: race_plan(),
+            shrink: true,
+            max_shrink_steps: 96u64,
+            max_frame_steps: 24u64,
+        },
+        |s: coag.sched.Sched| -> Vec<verify.Call<KvOp>> {
+            let s1 = s
+            let s2 = s
+            let _t1 = s.fork(|| -> () { kv_worker(s1, mut cell) })
+            let _t2 = s.fork(|| -> () { kv_worker(s2, mut cell) })
+            s.history<KvOp>({ h: coag.sched.HistCall => KvOp.Inc { got: h.answer } })
+        },
+        |calls: Vec<verify.Call<KvOp>>| -> Option<verify.FailureId> { race_oracle(calls.clone()) },
+    )
+}
+
+/// Replays one recorded witness token serially and returns the oracle's `FailureId` text when
+/// the tape was read exactly and the oracle confirms it again.
+pub fn race_replay_witness(w: coag.sched.RaceWitness) -> Option<str> {
+    let cell = coag.sched.Cell.new<u64>(0u64)
+    let replayed = coag.sched.race_replay<KvOp>(
+        race_plan(),
+        w.token.clone(),
+        w.schedule.clone(),
+        7u64,
+        |s: coag.sched.Sched| -> Vec<verify.Call<KvOp>> {
+            let s1 = s
+            let s2 = s
+            let _t1 = s.fork(|| -> () { kv_worker(s1, mut cell) })
+            let _t2 = s.fork(|| -> () { kv_worker(s2, mut cell) })
+            s.history<KvOp>({ h: coag.sched.HistCall => KvOp.Inc { got: h.answer } })
+        },
+    )
+    if !replayed.ok || !replayed.exact { return Option.None }
+    match race_oracle(replayed.result) {
+        Option.Some { value: id } => Option.Some(verify.FailureId.text(id)),
+        Option.None => Option.None,
+    }
+}
+
+test "example: race campaign finds the lost update and replays its witness token" {
+    let r: coag.sched.RaceReport = race_example(7u64)
+    let _ = dbg("race: explored=${r.explored} violations=${r.violations} witnesses=${r.witnesses.len()} token=${r.witnesses[0u64].token}")
+    assert r.explored > 0u64
+    assert r.violations > 0u64
+    assert r.drifts == 0u64
+    assert r.witnesses.len() == 1u64
+    let w: coag.sched.RaceWitness = r.witnesses[0u64]
+    assert w.token.starts_with("bt1_")
+    assert w.minimised
+    assert verify.FailureId.text(w.id) == "kv-race history linearizability"
+    match race_replay_witness(w) {
+        Option.Some { value: id } => assert id == verify.FailureId.text(w.id),
+        Option.None => assert false,
+    }
+    let again: coag.sched.RaceReport = race_example(7u64)
+    assert again.witnesses[0u64].token == w.token
+}
