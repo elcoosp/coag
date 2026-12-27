@@ -12,7 +12,9 @@ runs; see `.github/workflows/external-consumer.yml`).
 ## The one package most consumers want: `coag.campaign`
 
 `coag.campaign` is the campaign driver. Adding it pulls `coag.corpus`, `coag.cov`, `coag.fit`,
-`coag.report` and `verify` transitively.
+`coag.report` and `verify` transitively, so a campaign harness needs **two** `blood pkg add` lines
+(`campaign` + `verify` so your own code can name `verify.FailureId`). `sched` and `gram` are separate
+lines only if you use them.
 
 1. Declare the caps your package may hand on, and the grants for coag's transitive deps, in your
    `package.blood` (or `workspace.blood` if your package is a workspace member):
@@ -35,6 +37,8 @@ runs; see `.github/workflows/external-consumer.yml`).
    ```sh
    blood pkg add github:elcoosp/coag@v0.1.0 --path campaign --name coag.campaign --caps Clock,Env,Fs,Scheduler
    blood pkg add verify
+   blood pkg add github:elcoosp/coag@v0.1.0 --path sched --name coag.sched   # optional
+   blood pkg add github:elcoosp/coag@v0.1.0 --path gram --name coag.gram --caps Clock,Env,Fs,Scheduler  # optional
    blood pkg lock
    ```
 
