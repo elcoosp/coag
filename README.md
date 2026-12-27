@@ -5,7 +5,7 @@
     Blood ships the deterministic choice tape, the shrinker, the 64 KiB edge map, <code>Proof&lt;A&gt;</code> verdicts and a Wing–Gong linearizability checker; <code>blood test --fuzz</code> drives them in one in-memory, VM-only campaign. coag runs them as persistent, parallel, schedule-exploring campaigns and records every failure as a <code>bt1_</code> token that shrinks and replays serially. Written in Blood, for people fuzzing Blood programs.
   </p>
   <p>
-    <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-%E2%89%A5%200.0.23-B3122E?style=flat-square" alt="Requires Blood 0.0.23 or later"/></a>
+    <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-%E2%89%A5%200.0.25-B3122E?style=flat-square" alt="Requires Blood 0.0.25 or later"/></a>
     <a href="ROADMAP.md"><img src="https://img.shields.io/badge/status-pre--1.0-6b7280?style=flat-square" alt="Status: pre-1.0"/></a>
     <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/docs-architecture-6b7280?style=flat-square" alt="Architecture documentation"/></a>
     <a href="evidence"><img src="https://img.shields.io/badge/evidence-every%20gate%20measured-6b7280?style=flat-square" alt="Every gate has a measured evidence file"/></a>
@@ -24,7 +24,7 @@
 
 ## Quickstart
 
-Requires Blood 0.0.23 or later on macOS 15+ arm64 or Linux x86-64-v3, plus git.
+Requires Blood 0.0.25 or later on macOS 15+ arm64 or Linux x86-64-v3, plus git.
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
@@ -205,7 +205,7 @@ blood test -k 'gate G'      # gates, then
 ## Status and limits
 
 > [!IMPORTANT]
-> Pre-1.0 and moving fast. Tested on macOS 15+ arm64 with Blood 0.0.23; the workspace pins that toolchain. Interfaces may change without notice before 1.0.
+> Pre-1.0 and moving fast. Tested on macOS 15+ arm64 with Blood 0.0.25; the workspace pins that toolchain. Interfaces may change without notice before 1.0.
 
 Known limits, measured or scoped:
 

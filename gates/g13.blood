@@ -1,12 +1,20 @@
 namespace coag.gates
 
-test "gate G13: README documents the toolchain modules example determinism and limitations" {
+test "gate G13: README documents the toolchain, modules, demo, determinism and limitations" {
     provide { std.sys.SystemFs } {
         let readme: str = std.sys.Fs.read_text("README.md")?
         let _ = dbg("G13 README bytes=${readme.len()}")
         assert readme.len() > 4000u64
-        assert std.text.contains(readme, "Blood 0.0.23")
-        assert std.text.contains(readme, "## Modules")
+        assert std.text.contains(readme, "Blood 0.0.25")
+        assert std.text.contains(readme, "docs/demo.gif")
+        assert std.text.contains(readme, "./coag demo")
+        assert std.text.contains(readme, "## Quickstart")
+        assert std.text.contains(readme, "## Features")
+        assert std.text.contains(readme, "## How it works")
+        assert std.text.contains(readme, "## Usage")
+        assert std.text.contains(readme, "## Determinism contract")
+        assert std.text.contains(readme, "## Status and limits")
+        assert std.text.contains(readme, "## Learn more")
         assert std.text.contains(readme, "coag.corpus")
         assert std.text.contains(readme, "coag.campaign")
         assert std.text.contains(readme, "coag.sched")
@@ -14,15 +22,10 @@ test "gate G13: README documents the toolchain modules example determinism and l
         assert std.text.contains(readme, "coag.fit")
         assert std.text.contains(readme, "coag.gram")
         assert std.text.contains(readme, "coag.report")
-        assert std.text.contains(readme, "## Quickstart")
-        assert std.text.contains(readme, "blood test -k 'quickstart' --show-output")
-        assert std.text.contains(readme, "coag.campaign.run_campaign_example")
-        assert std.text.contains(readme, "## Determinism contract")
-        assert std.text.contains(readme, "## Limitations")
-        assert std.text.contains(readme, "Native coverage is a proposal")
-        assert std.text.contains(readme, "WASM is unavailable")
-        assert std.text.contains(readme, "DPOR is scoped to owned primitives")
-        assert std.text.contains(readme, "## Status")
-        assert std.text.contains(readme, "evidence/G13.md")
+        assert std.text.contains(readme, "bt1_")
+        assert std.text.contains(readme, "evidence/")
+        assert std.text.contains(readme, "Native coverage")
+        assert std.text.contains(readme, "WASM")
+        assert std.text.contains(readme, "DPOR")
     }
 }

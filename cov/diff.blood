@@ -301,11 +301,11 @@ pub fn replay_corpus<T: DiffTarget>(corpus: Corpus, engines: EngineTuple) -> Dif
             }
         }
         cases_out.push(CaseResult {
-            name: c.name,
+            name: c.name.clone(),
             token: token,
             verdicts: verdicts,
             agreed: case_agreed,
-            expected: c.expected,
+            expected: c.expected.clone(),
         })
     }
     let proof: verify.Proof<DiffVerdict> = match first_divergence {

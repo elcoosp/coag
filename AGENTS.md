@@ -42,7 +42,7 @@ Reimplementing any line of the table fails the row's review, not its tests.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood --version            # must be >= v0.0.23; if behind: blood update
+blood --version            # must be >= v0.0.25 (workspace pin); if behind: blood update
 blood load .               # once per store
 blood test -k 'gate G1'    # your gate
 blood test coag/corpus     # your lane's tests

@@ -3,7 +3,7 @@
 Status: draft v1 · this file is the **single source of truth** for row status. A row is done only when its
 gate has an evidence file (`evidence/G<n>.md`) and this file's status line says `done`.
 
-Toolchain: Blood **v0.0.23** or newer. Everything below is pure Blood — no `.sh`, no `.py`, no heavy YAML.
+Toolchain: Blood **v0.0.25** (workspace pin). Everything below is pure Blood — no `.sh`, no `.py`, no heavy YAML.
 
 ---
 

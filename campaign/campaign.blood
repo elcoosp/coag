@@ -685,7 +685,7 @@ pub fn coag.campaign.run<T: Target>(
                 milestones_total += nov.milestones.len()
                 let failed: bool = match res.failure { .Some(_) => true, .None => false }
                 if failed {
-                    let fail: Failure = match res.failure { .Some(f) => f, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
+                    let fail: Failure = match res.failure { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
                     stats.failures += 1u64
                     stats.replayed += 1u64
                     let rctx: Ctx = Ctx { worker: 0u64, iteration: spec.iteration, seed: spec.seed }
@@ -808,7 +808,6 @@ priv fn decide_proof(suite: str, stats: Stats, witnesses: Vec<Witness>) -> verif
         }
     }
     if witnesses.len() > 0u64 {
-        let witness: Witness = witnesses[0u64]
         let secondary: Vec<verify.FailureId> = []
         for i in 1..witnesses.len() {
             let id: verify.FailureId = witnesses[i].id.clone()
@@ -816,11 +815,11 @@ priv fn decide_proof(suite: str, stats: Stats, witnesses: Vec<Witness>) -> verif
             for j in 0..secondary.len() {
                 if secondary[j] == id { seen = true }
             }
-            if !seen && id != witness.id { secondary.push(id) }
+            if !seen && id != witnesses[0u64].id { secondary.push(id) }
         }
         return verify.Proof.Violated {
-            id: witness.id,
-            detail: witness.detail,
+            id: witnesses[0u64].id.clone(),
+            detail: witnesses[0u64].detail.clone(),
             witness: verify.Witness<Verdict>.Trace { steps: [Verdict.Failed] },
             secondary: secondary,
         }
