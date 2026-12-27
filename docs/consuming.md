@@ -97,6 +97,31 @@ lines only if you use them.
 
 ---
 
+## Targets that call capability-bearing APIs
+
+`coag.campaign.Target` is a trait, and Blood traits are strictly pure: an impl cannot declare
+`needs { … }`. A target can still call an API that requires a capability — an index fit, a corpus
+build, a parallel map — by providing the layer around that call:
+
+```blood
+provide { std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+    pq_fit_seeded(...)
+}
+```
+
+`Tasks.Deterministic` keeps the iteration reproducible (`Tasks.fork` runs inline); with
+`std.tasks.PoolTasks` the call runs across the pool, but the target must then not let scheduling
+influence its tape draws. The same pattern covers `std.sys.Fs` or `std.sys.Clock` (provide a layer,
+or `std.sim.SimHost` for tape-driven clock/fs/net/random). [`examples/target_tasks.blood`](../examples/target_tasks.blood)
+is the tested template.
+
+Traps: a target that traps (index out of bounds, a UTF-8 slice boundary) aborts the iteration.
+coag cannot catch native traps in pure Blood ([ADR-007](../docs/decisions/ADR-007-campaign-driver-and-traps.md)),
+so a trap is never recorded as a witness. Return `Coverage.fail(id, detail)` when you want the
+condition recorded, shrunk and replayable.
+
+---
+
 ## Package map: path, caps, grants
 
 | Path | Package | `Dep.caps` to grant | Grants for its transitive deps |

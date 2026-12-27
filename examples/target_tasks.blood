@@ -1,0 +1,40 @@
+namespace coag.examples
+
+@derive(Copy)
+priv struct ParallelProbe {}
+
+/// A campaign target is a pure trait impl, so it cannot declare `needs`. It can still call APIs
+/// that require a capability by providing the layer for that call: a corpus build or an index fit
+/// that spawns tasks works inside `provide { std.tasks.Tasks = ... } { ... }`. `Tasks.Deterministic`
+/// keeps the iteration reproducible; `Tasks.PoolTasks` runs it across the pool (the target must not
+/// let scheduling influence its tape draws).
+impl coag.campaign.Target for ParallelProbe {
+    fn name() -> str { "parallel-probe" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let n: u64 = tape.uint_span(0u64, 3u64)
+        let xs: Vec<u64> = []
+        for i in 0..n { xs.push(i) }
+        provide { std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+            std.tasks.par_for(xs, { _x: u64 => () })
+        }
+        coag.campaign.Coverage.pass()
+    }
+}
+
+test "a target provides Tasks inside run and the campaign still replays deterministically" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let r: coag.campaign.Run = coag.campaign.run<ParallelProbe>(coag.campaign.Options {
+                        name: "parallel-probe",
+                        seed: 7u64,
+                        workers: 1u64,
+                        max_execs: 8u64,
+                    })?
+                    assert r.stats.execs == 8u64
+                }
+            }
+        }
+    }
+}
