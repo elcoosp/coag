@@ -17,7 +17,11 @@ runs; see `.github/workflows/external-consumer.yml`).
 lines only if you use them.
 
 1. Declare the caps your package may hand on, and the grants for coag's transitive deps, in your
-   `package.blood` (or `workspace.blood` if your package is a workspace member):
+   `package.blood` of a **standalone** package, or in the **root** `workspace.blood` of a workspace
+   (`Workspace { members: ["..."] grants: [ ... ] }`).
+   A `grants` block in a *member's* `package.blood` is refused ("grants are approved only in the root
+   workspace.blood or package.blood"); keep the `caps` on the member's own `package.blood` (they bound
+   what that member may pass on) and put the `grants` in the root:
 
    ```blood
    Package {
