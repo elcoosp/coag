@@ -1,17 +1,17 @@
 Package {
     name: "coag.gates"
     version: "0.1.0"
-    caps: []
+    caps: [.Clock, .Env, .Fs, .Scheduler]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "coag.campaign" }
-        Dep { name: "coag.cli.api" }
-        Dep { name: "coag.corpus" }
-        Dep { name: "coag.examples" }
+        Dep { name: "coag.campaign", caps: [.Fs, .Clock, .Env, .Scheduler] }
+        Dep { name: "coag.cli.api", caps: [.Clock, .Env, .Fs, .Scheduler] }
+        Dep { name: "coag.corpus", caps: [.Fs] }
+        Dep { name: "coag.examples", caps: [.Clock, .Env, .Fs, .Scheduler] }
         Dep { name: "coag.cov" }
-        Dep { name: "coag.fit" }
-        Dep { name: "coag.gram" }
-        Dep { name: "coag.report" }
+        Dep { name: "coag.fit", caps: [.Fs] }
+        Dep { name: "coag.gram", caps: [.Fs, .Clock, .Env, .Scheduler] }
+        Dep { name: "coag.report", caps: [.Fs] }
         Dep { name: "coag.sched" }
         Dep { name: "verify", source: .Blood }
     ]

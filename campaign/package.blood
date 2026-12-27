@@ -1,13 +1,13 @@
 Package {
     name: "coag.campaign"
     version: "0.1.0"
-    caps: []
+    caps: [.Fs, .Clock, .Env, .Scheduler]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "coag.corpus" },
+        Dep { name: "coag.corpus", caps: [.Fs] },
         Dep { name: "coag.cov" },
-        Dep { name: "coag.fit" },
-        Dep { name: "coag.report" },
+        Dep { name: "coag.fit", caps: [.Fs] },
+        Dep { name: "coag.report", caps: [.Fs] },
         Dep { name: "verify", source: .Blood },
     ]
 }

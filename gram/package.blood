@@ -1,11 +1,11 @@
 Package {
     name: "coag.gram"
     version: "0.1.0"
-    caps: []
+    caps: [.Fs, .Clock, .Env, .Scheduler]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "coag.campaign" },
-        Dep { name: "coag.corpus" },
+        Dep { name: "coag.campaign", caps: [.Fs, .Clock, .Env, .Scheduler] },
+        Dep { name: "coag.corpus", caps: [.Fs] },
         Dep { name: "coag.cov" },
     ]
 }

@@ -4,6 +4,6 @@ Package {
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "coag.cli.api" },
+        Dep { name: "coag.cli.api", caps: [.Clock, .Env, .Fs, .Scheduler] },
     ]
 }
