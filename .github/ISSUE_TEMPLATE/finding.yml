@@ -1,0 +1,49 @@
+name: Finding
+description: Report a campaign finding, a witness that does not replay, or a bug in coag
+title: "finding: "
+labels: []
+body:
+  - type: input
+    id: ref
+    attributes:
+      label: coag ref
+      description: Tag or commit SHA you pinned in package.blood
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: blood
+    attributes:
+      label: blood --version
+      placeholder: blood 0.0.25
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The command or test you ran
+    validations:
+      required: true
+  - type: input
+    id: params
+    attributes:
+      label: seed / execs / workers
+      placeholder: seed 42, execs 4096, workers 8
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual
+      description: What you expected, what happened, and the last ledger line if there is one
+    validations:
+      required: true
+  - type: input
+    id: token
+    attributes:
+      label: bt1_ token
+      description: For a witness problem — the token and the FailureId it should reproduce
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Ledger excerpt, error message, minimal repro

@@ -216,6 +216,19 @@ Known limits, measured or scoped:
 - `pkg/tui` is not wired: the report frame is plain text.
 - Native trap catching is a documented gap ([ADR-007](docs/decisions/ADR-007-campaign-driver-and-traps.md)).
 
+## Reporting a finding
+
+Open an issue with the [finding template](https://github.com/elcoosp/coag/issues/new?template=finding.yml). Include:
+
+- the command you ran and the coag ref you pinned (`v0.1.0` or the commit SHA in your `package.blood`);
+- `blood --version`;
+- the seed, `execs`, `workers` (and `--ledger` path if you used one);
+- the failure: expected vs actual, plus the last ledger line (`ledger/<campaign>.jsonl`);
+- for a witness problem: the `bt1_` token and the `FailureId` it should reproduce.
+
+A witness that does not replay serially on a fresh tape is a bug: per the determinism contract it
+must reproduce the same `FailureId`.
+
 ## Learn more
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — thesis, wire formats, module contracts, deferred work.
@@ -223,3 +236,5 @@ Known limits, measured or scoped:
 - [evidence/](evidence/) — the raw output and numbers behind each gate.
 - [docs/decisions/](docs/decisions/) — ADRs, with an index in [docs/decisions/README.md](docs/decisions/README.md).
 - [examples/](examples/) — runnable campaigns: quickstart, race, grammar, simulated host, scripted ledger flow.
+- [docs/consuming.md](docs/consuming.md) — consume coag from another repository via `blood pkg add` (caps and grants per package).
+- [CHANGELOG.md](CHANGELOG.md) — release notes and known issues per tag.

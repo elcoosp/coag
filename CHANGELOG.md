@@ -1,0 +1,55 @@
+# Changelog
+
+## v0.1.0 — 2026-12-27
+
+First tagged release. Requires **Blood 0.0.25** (`toolchain: "0.0.25"` in `workspace.blood`).
+
+### Modules
+
+- `coag.corpus` — COG1 content-addressed records (BLAKE3 of the body), append-only CRC-checked
+  segmented log, fail-closed open, deterministic greedy `Store.minimise`, failure dedup by
+  `(FailureId, top-8 edge sig)`, `regress:` promotion lines built from `std.tape.replay_token`.
+- `coag.campaign` — parallel campaign driver (`run<T: Target>`, `replay<T: Target>`), SplitMix64
+  per-worker seeds, cooperative cancel, single corpus writer, strict serial replay of every
+  witness before recording, per-iteration `std.sim.SimHost` hook (ADR-012), canonicalised mutated
+  draws so strict replay never drifts, ledger entry emitted per run, `max_secs` deadline that
+  actually bounds a run.
+- `coag.sched` — PCT exploration and offline DPOR with sleep sets over owned `Cell`/`Chan`/`Lock`
+  primitives on a single tape, oracle-confirmed histories (`Spec.linearizable`), shrink with
+  `ShrinkCursor.for_frames`, seeded race campaigns (`race_campaign`).
+- `coag.cov` — 64 KiB edge-map client matching the VM map ABI (`bucket`, `slot`, `EdgeMap`,
+  `Novelty`), VM probe live, native probe compiled out behind the upstream proposal, engine
+  differential (`diff.blood`) with a planted divergence surfaced as `Violated(DiffDiverge)`.
+- `coag.fit` — `.Explore`/`.Exploit`/`.Fast`/`.Rare` power schedules, energy from edge-bucket
+  novelty plus reachability watermark deltas, mutation operators lifted from the VM runner.
+- `coag.gram` — EBNF derivation driven by the tape (one `Tape.mark` span per repetition), grammar
+  campaign adapter.
+- `coag.report` — JSONL ledger (`schema_version: 1`), SARIF 2.1.0, ratchet, 16-row text frame.
+- `coag.cli` — `coag demo`, `run`, `replay`, `corpus cmin`, `ratchet`; `--color` with `NO_COLOR`
+  support; plain by default.
+
+### Packaging
+
+- Every package declares its own `caps`; external consumers pin the repo from GitHub
+  (`blood pkg add github:elcoosp/coag@v0.1.0 --path campaign --name coag.campaign --caps …`).
+  See [docs/consuming.md](docs/consuming.md) for the caps and grants per package.
+- `ci/consumer/` + `.github/workflows/external-consumer.yml` build a throwaway consumer from the
+  GitHub dependency on every push.
+
+### Verification
+
+- 67 gate tests (`blood test -k 'gate G'`) and 5 meta-gates (`meta M1`..`M5`), each with its raw
+  output committed under `evidence/`.
+- `blood check` clean, `blood lint` 0 findings, on Blood 0.0.25.
+
+### Known issues
+
+- Native coverage guidance is a proposal ([docs/upstream/0001-native-edge-map.md](docs/upstream/0001-native-edge-map.md)),
+  not a merged compiler change: `coag.cov.native_available()` is `false` and campaigns are VM-only.
+- WASM execution is unavailable with the current toolchain linker; the engine tuple names `wasm`
+  and `native` as deferred.
+- DPOR observes only coag's owned primitives (`Cell`, `Chan`, `Lock`).
+- The G2 scaling gate (wall-clock, threshold 3.5× from 1 to 8 workers) skips with a diagnostic on a
+  heavily loaded host instead of failing; the threshold was never lowered.
+- `pkg/tui` is not wired: the report frame is plain text.
+- Native trap catching is not available in pure Blood ([ADR-007](docs/decisions/ADR-007-campaign-driver-and-traps.md)).

@@ -1,0 +1,13 @@
+/// Throwaway external consumer used by `.github/workflows/external-consumer.yml`: the workflow copies
+/// this folder outside the workspace and adds the GitHub dependency (`blood pkg add ...`).
+Package {
+    name: "coag.consumer"
+    version: "0.1.0"
+    caps: [.Fs, .Clock, .Env, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    grants: [
+        Grant { via: ["coag.campaign", "coag.corpus"], caps: [.Fs] }
+        Grant { via: ["coag.campaign", "coag.fit"], caps: [.Fs] }
+        Grant { via: ["coag.campaign", "coag.report"], caps: [.Fs] }
+    ]
+}

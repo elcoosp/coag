@@ -1,0 +1,38 @@
+name: external consumer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BLOOD_TOOLCHAIN_AUTO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Blood toolchain
+        run: |
+          curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
+          sh install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Build a throwaway consumer from the GitHub dependency
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.blood/bin:$PATH"
+          ref="${{ github.event.pull_request.head.sha || github.sha }}"
+          work="$(mktemp -d)"
+          cp -R ci/consumer/. "$work/"
+          cd "$work"
+          blood pkg add "github:elcoosp/coag@$ref" --path campaign --name coag.campaign --caps Clock,Env,Fs,Scheduler
+          blood pkg add verify
+          blood pkg lock
+          blood load .
+          blood check
+          blood test -k 'an external consumer'
