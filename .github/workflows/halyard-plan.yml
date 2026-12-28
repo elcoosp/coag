@@ -1,0 +1,32 @@
+name: halyard plan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  halyard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build halyard from the Blood-support branch
+        run: cargo install --git https://github.com/elcoosp/halyard --branch feat/blood-ecosystem halyard-cli
+      - name: Plan the workspace releases
+        run: halyard plan --format json > halyard-plan.json
+      - name: Show the plan
+        run: cat halyard-plan.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: halyard-plan
+          path: halyard-plan.json
