@@ -1,7 +1,7 @@
 namespace coag.cli.tests
 
 test "argv parses every subcommand into its typed command" {
-    let run = cli.parse<coag.cli.Command>(["run", "--seed", "7", "--execs", "64", "--workers", "2", "--ledger", "l.jsonl"])?
+    let run = cli.parse<coag.cli.api.Command>(["run", "--seed", "7", "--execs", "64", "--workers", "2", "--ledger", "l.jsonl"])?
     match run {
         .Run { seed, execs, workers, ledger } => {
             assert seed == 7u64
@@ -11,19 +11,19 @@ test "argv parses every subcommand into its typed command" {
         },
         _ => assert false,
     }
-    let replay = cli.parse<coag.cli.Command>(["replay", "bt1_12_s_1_2"])?
+    let replay = cli.parse<coag.cli.api.Command>(["replay", "bt1_12_s_1_2"])?
     match replay {
         .Replay { token } => assert token == "bt1_12_s_1_2",
         _ => assert false,
     }
-    let cmin = cli.parse<coag.cli.Command>(["corpus", "cmin", "--dir", "/c"])?
+    let cmin = cli.parse<coag.cli.api.Command>(["corpus", "cmin", "--dir", "/c"])?
     match cmin {
         .Corpus(inner) => match inner {
             .Cmin { dir } => assert dir == "/c",
         },
         _ => assert false,
     }
-    let ratchet = cli.parse<coag.cli.Command>(["ratchet", "--baseline", "a.jsonl", "--current", "b.jsonl"])?
+    let ratchet = cli.parse<coag.cli.api.Command>(["ratchet", "--baseline", "a.jsonl", "--current", "b.jsonl"])?
     match ratchet {
         .Ratchet { baseline, current } => {
             assert baseline == "a.jsonl"
@@ -170,7 +170,7 @@ test "render_ratchet marks Pass and Regress and colours strip clean" {
 }
 
 test "argv parses demo into its typed command" {
-    let demo = cli.parse<coag.cli.Command>(["demo", "--seed", "7", "--execs", "64", "--workers", "3", "--color"])?
+    let demo = cli.parse<coag.cli.api.Command>(["demo", "--seed", "7", "--execs", "64", "--workers", "3", "--color"])?
     let ok: bool = match demo {
         .Demo { seed, execs, workers, color } => seed == 7u64 && execs == 64u64 && workers == 3u64 && color,
         _ => false,

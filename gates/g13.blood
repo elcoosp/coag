@@ -5,7 +5,7 @@ test "gate G13: README documents the toolchain, modules, demo, determinism and l
         let readme: str = std.sys.Fs.read_text("README.md")?
         let _ = dbg("G13 README bytes=${readme.len()}")
         assert readme.len() > 4000u64
-        assert std.text.contains(readme, "Blood 0.0.25")
+        assert std.text.contains(readme, "Blood 0.0.26")
         assert std.text.contains(readme, "docs/demo.gif")
         assert std.text.contains(readme, "./coag demo")
         assert std.text.contains(readme, "## Quickstart")

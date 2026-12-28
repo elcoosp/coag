@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — toolchain 0.0.26
+
+Pins **Blood 0.0.26** (`toolchain: "0.0.26"` in `workspace.blood`) and follows its dependency rules.
+
+### Changed
+
+- The pure command tree (`Command`, `CorpusCommand`) moves to `coag.cli.api` (`cli/api/commands.blood`),
+  so `coag.cli` stays the only package carrying `.Process` and `.Stdio`; `dispatch` and `main` stay there.
+- Every package now declares the packages it references: `verify` in `coag.cov`, `coag.cli` and
+  `coag.gates`; `coag`, `coag.campaign` and `coag.report` in the ones that use them.
+- `verify` pin refreshed with `blood pkg update`.
+- The halyard-plan workflow installs the prebuilt `halyard v0.1.0` binary instead of building from source.
+
 ## v0.1.0 — 2026-12-27
 
 First tagged release. Requires **Blood 0.0.25** (`toolchain: "0.0.25"` in `workspace.blood`).

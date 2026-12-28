@@ -101,12 +101,12 @@ test "gate G10 ratchet exits 1 on a coverage drop and 0 on equal coverage" {
 }
 
 test "gate G10 argv parses every subcommand" {
-    let run = cli.parse<coag.cli.Command>(["run", "--seed", "7", "--execs", "64", "--workers", "2", "--ledger", "l.jsonl"])?
+    let run = cli.parse<coag.cli.api.Command>(["run", "--seed", "7", "--execs", "64", "--workers", "2", "--ledger", "l.jsonl"])?
     assert run is .Run { seed: s, execs: e, workers: w, ledger: l } && s == 7u64 && e == 64u64 && w == 2u64 && l == "l.jsonl"
-    let replay = cli.parse<coag.cli.Command>(["replay", "bt1_12_s_1_2"])?
+    let replay = cli.parse<coag.cli.api.Command>(["replay", "bt1_12_s_1_2"])?
     assert replay is .Replay { token } && token == "bt1_12_s_1_2"
-    let cmin = cli.parse<coag.cli.Command>(["corpus", "cmin", "--dir", "/c"])?
+    let cmin = cli.parse<coag.cli.api.Command>(["corpus", "cmin", "--dir", "/c"])?
     assert cmin is .Corpus(i) && i is .Cmin { dir } && dir == "/c"
-    let ratchet = cli.parse<coag.cli.Command>(["ratchet", "--baseline", "a.jsonl", "--current", "b.jsonl"])?
+    let ratchet = cli.parse<coag.cli.api.Command>(["ratchet", "--baseline", "a.jsonl", "--current", "b.jsonl"])?
     assert ratchet is .Ratchet { baseline: b, current: c } && b == "a.jsonl" && c == "b.jsonl"
 }

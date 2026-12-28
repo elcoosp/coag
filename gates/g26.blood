@@ -66,7 +66,7 @@ test "gate G26: coag demo runs end to end on a fresh store and renders premise, 
 }
 
 test "gate G26: demo parses its flags and NO_COLOR forces plain" {
-    let parsed = cli.parse<coag.cli.Command>(["demo", "--seed", "3232301092", "--execs", "64", "--workers", "1", "--color"])?
+    let parsed = cli.parse<coag.cli.api.Command>(["demo", "--seed", "3232301092", "--execs", "64", "--workers", "1", "--color"])?
     let ok: bool = match parsed {
         .Demo { seed, execs, workers, color } => seed == 3232301092u64 && execs == 64u64 && workers == 1u64 && color,
         _ => false,

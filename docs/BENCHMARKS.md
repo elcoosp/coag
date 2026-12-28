@@ -89,7 +89,7 @@ in-memory candidate corpus; it is single-threaded and has no persistent record s
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood --version                       # must print 0.0.25
+blood --version                       # must print 0.0.26
 
 # coag side (prints the measured rows, best of 5 per cell; no timing thresholds asserted)
 blood --db /tmp/g30fresh load .

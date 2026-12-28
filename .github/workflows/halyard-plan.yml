@@ -11,18 +11,15 @@ permissions:
 
 jobs:
   halyard:
-    if: false  # disabled until halyard publishes a prebuilt binary installer (no cargo install in CI)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           fetch-tags: true
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build halyard from the Blood-support branch
-        run: cargo install --git https://github.com/elcoosp/halyard --branch feat/blood-ecosystem halyard-cli
+      - name: Install halyard
+        run: curl -LsSf https://github.com/elcoosp/halyard/releases/latest/download/halyard-install.sh | sh
       - name: Plan the workspace releases
         run: halyard plan --format json > halyard-plan.json
       - name: Show the plan

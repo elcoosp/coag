@@ -2,5 +2,5 @@
 /// `gates/` holds the gate tests (one file per gate, titles start with "gate G<n>").
 Workspace {
     members: [".", "corpus", "campaign", "sched", "cov", "fit", "gram", "report", "cli", "cli/api", "gates", "examples"]
-    toolchain: "0.0.25"
+    toolchain: "0.0.26"
 }

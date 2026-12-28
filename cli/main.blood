@@ -1,70 +1,10 @@
 namespace coag.cli
 
-/// The corpus subcommands: `coag corpus cmin`.
-@derive(cli.Command)
-pub enum CorpusCommand {
-    @cli.Command(help: "Minimise a corpus directory and report before/after counts and bytes")
-    Cmin {
-        @cli.Command(long: "dir", help: "Corpus directory", default: ".coag/corpus")
-        dir: str,
-        @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
-        color: bool = false,
-    },
-}
-
-/// The coag command tree.
-@derive(cli.Command)
-@cli.Command(name: "coag", about: "Persistent coverage-guided campaign engine for Blood", version: "0.1.0")
-pub enum Command {
-    @cli.Command(help: "Run the built-in example campaign and print its ledger summary")
-    Run {
-        @cli.Command(long: "seed", help: "Campaign seed", default: "0")
-        seed: u64,
-        @cli.Command(long: "execs", help: "Maximum executions", default: "1024")
-        execs: u64,
-        @cli.Command(long: "workers", help: "Worker count", default: "1")
-        workers: u64,
-        @cli.Command(long: "ledger", help: "Ledger JSONL path", default: "coag-ledger.jsonl")
-        ledger: str,
-        @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
-        color: bool = false,
-    },
-    @cli.Command(help: "Guided three-beat demo: find, shrink and replay the planted parser bug")
-    Demo {
-        @cli.Command(long: "seed", help: "Campaign seed", default: "3232301092")
-        seed: u64,
-        @cli.Command(long: "execs", help: "Maximum executions", default: "256")
-        execs: u64,
-        @cli.Command(long: "workers", help: "Worker count", default: "2")
-        workers: u64,
-        @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
-        color: bool = false,
-    },
-    @cli.Command(help: "Strict-replay one bt1_ token against the example target")
-    Replay {
-        @cli.Command(positional: true, help: "The bt1_ replay token")
-        token: str,
-        @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
-        color: bool = false,
-    },
-    @cli.Command(help: "Corpus tools")
-    Corpus(CorpusCommand),
-    @cli.Command(help: "Compare the last ledger line of two ledgers")
-    Ratchet {
-        @cli.Command(long: "baseline", help: "Baseline ledger path")
-        baseline: str,
-        @cli.Command(long: "current", help: "Current ledger path")
-        current: str,
-        @cli.Command(long: "color", help: "Colourise the report with ANSI escapes")
-        color: bool = false,
-    },
-}
-
 priv const DEFAULT_CORPUS_DIR: str = ".coag/corpus"
 priv const DEMO_CORPUS_DIR: str = ".coag/demo-corpus"
 priv const DEMO_LEDGER: str = ".coag/demo-ledger.jsonl"
 
-priv fn dispatch(cmd: Command) -> coag.cli.api.Response needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+priv fn dispatch(cmd: coag.cli.api.Command) -> coag.cli.api.Response needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
     match cmd {
         .Run { seed, execs, workers, ledger, color } => {
             let run: coag.campaign.Run = coag.cli.api.run_example(seed, execs, workers, ledger, DEFAULT_CORPUS_DIR)?
@@ -106,8 +46,8 @@ priv fn dispatch(cmd: Command) -> coag.cli.api.Response needs { std.tasks.Tasks,
 
 /// The `coag` binary entry: parse argv, dispatch, print the outcome, return its exit code.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
-    let parsed: std.Result<Command, cli.Usage> = try cli.parse_self<Command>()
-    let cmd: Command = match parsed {
+    let parsed: std.Result<coag.cli.api.Command, cli.Usage> = try cli.parse_self<coag.cli.api.Command>()
+    let cmd: coag.cli.api.Command = match parsed {
         .Ok(c) => c,
         .Err(u) => return cli.report(u),
     }
