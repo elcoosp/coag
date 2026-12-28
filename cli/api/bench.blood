@@ -37,3 +37,64 @@ pub fn coag.cli.api.bench<T: coag.campaign.Target>(
         .Err(_) => fail Error.Campaign { why: "bench campaign run failed" },
     }
 }
+
+/// The benchmark target's property: the reference JSON-number rule accepts a one-to-four digit
+/// number whose leading digit is non-zero. The generator only draws such numbers, so the property
+/// holds for every input and neither harness stops early on a failure.
+pub fn coag.cli.api.bench_json_ok(input: [u8]) -> bool {
+    coag.examples.demo_json_number_ok(input)
+}
+
+/// Draws the benchmark input from `tape`: a length in 1..=4, a leading digit in 1..=9, then one
+/// digit in 0..=9 per remaining character.
+priv fn bench_draw_input(mut tape: std.Tape) -> Vec<u8> {
+    let len: u64 = tape.uint_span(1u64, 4u64)
+    let first: u64 = tape.uint_span(1u64, 9u64)
+    let out: Vec<u8> = ['0' + first.to_u8()]
+    for _ in 1..len {
+        let digit: u64 = tape.uint_span(0u64, 9u64)
+        out.push('0' + digit.to_u8())
+    }
+    out
+}
+
+/// Synthetic edges for one drawn input: one slot per character, keyed by length and digit.
+priv fn bench_edges(input: [u8]) -> Vec<coag.corpus.EdgeBucket> {
+    let out: Vec<coag.corpus.EdgeBucket> = []
+    for i in 0..input.len() {
+        let slot: u32 = (input.len().to_u32() * 16u32 + input[i].to_u32()) % 65536u32
+        out.push(coag.corpus.EdgeBucket { slot: slot, bucket: 1u8 })
+    }
+    out
+}
+
+/// The shared benchmark target: draws a short digit string and checks the JSON-number rule.
+/// Expressed a second time as the `(seed, mut tape)` property test below so `blood test --fuzz`
+/// measures the same work on its own VM fuzzer.
+@derive(Copy)
+pub struct coag.cli.api.BenchTarget {}
+
+impl coag.campaign.Target for BenchTarget {
+    fn name() -> str { "bench-json" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let input: Vec<u8> = bench_draw_input(mut tape)
+        let edges: Vec<coag.corpus.EdgeBucket> = bench_edges(input.view_of())
+        if !coag.cli.api.bench_json_ok(input.view_of()) {
+            let id: verify.FailureId = verify.FailureId.in_suite(
+                "coag.bench", "json_number", verify.FailureKind.Custom("bench-property"),
+            )
+            let text: str = std.text.from_utf8_lossy(input.view_of())
+            return coag.campaign.Coverage {
+                edges: edges,
+                failure: Option.Some(coag.campaign.Failure { id: id, detail: "rejected valid number: \"${text}\"" }),
+                rejected: false,
+            }
+        }
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+test "bench fuzz json-number property" (seed: u64, mut tape: std.Tape) {
+    let input: Vec<u8> = bench_draw_input(mut tape)
+    assert coag.cli.api.bench_json_ok(input.view_of())
+}
