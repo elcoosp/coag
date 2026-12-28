@@ -73,7 +73,7 @@ next
 `--color` adds ANSI colour (honours `NO_COLOR`). Then run the gates and the scheduler example:
 
 ```bash
-blood test -k 'gate G'                       # every gate G0..G26 and meta M1..M5
+blood test -k 'gate G'                       # every gate G0..G32 and meta M1..M5
 blood test -k 'quickstart' --show-output     # the campaign + scheduler example
 ```
 
