@@ -9,11 +9,9 @@ priv fn g31_record(seed: u64, i: u64) -> coag.corpus.Record {
     let spans: Vec<std.tape.Span> = []
     let ns: u64 = rng.below(5u64)
     for _ in 0..ns {
-        spans.push(std.tape.Span {
-            len_slot: rng.below(6u64),
-            start: rng.below(1_000_000u64),
-            end: rng.below(1_000_000u64),
-        })
+        let len_slot: u64 = rng.below(nd + 1u64)
+        let start: u64 = rng.below(nd + 1u64)
+        spans.push(std.tape.Span { len_slot: len_slot, start: start, end: start })
     }
     let tags: Vec<u64> = []
     let nt: u64 = rng.below(6u64)
