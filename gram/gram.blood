@@ -15,8 +15,24 @@ pub const coag.gram.TERMINAL_RUN_CAP: u64 = 8u64
 /// Most iterations one `*` or `+` repetition may emit (`?` stays at 1).
 pub const coag.gram.MAX_REPEAT: u64 = 8u64
 
+/// Deepest rule-reference nesting `dir` will expand before falling back to the precomputed
+/// shortest derivation; a caller-supplied larger `max_depth` is clamped to this value.
+pub const coag.gram.MAX_DERIVE_DEPTH: u32 = 64u32
+
+/// Most derivation node visits one `dir` call may spend before it stops (bounded work).
+pub const coag.gram.MAX_DERIVE_NODES: u64 = 200_000u64
+
+/// Most output bytes one `dir` call may emit (bounded allocation).
+pub const coag.gram.MAX_DERIVED_BYTES: u64 = 1_048_576u64
+
+priv const MAX_PARSE_DEPTH: u64 = 64u64
+priv const MAX_GRAMMAR_RULES: u64 = 1024u64
+priv const MAX_GRAMMAR_NODES: u64 = 4096u64
+priv const MAX_MINIMAL_BYTES: u64 = 4096u64
+
 /// What the EBNF reader rejects: malformed syntax, an empty source, a duplicate production, a
-/// reference to no production, or a production with no finite derivation.
+/// reference to no production, a production with no finite derivation, or an input beyond the
+/// reader's documented resource bounds (nesting depth, rule/node count, minimal derivation size).
 @derive(Copy, std.Eq, std.Show)
 pub enum coag.gram.Error {
     Empty,
@@ -24,6 +40,7 @@ pub enum coag.gram.Error {
     Duplicate { at: u64 },
     UnknownRule { at: u64 },
     Unproductive { at: u64 },
+    Limit { at: u64 },
 }
 
 /// One compiled node of the grammar arena. Payload vectors live in `Grammar` so the node stays
@@ -54,6 +71,7 @@ pub struct coag.gram.Grammar {
 priv struct coag.gram.Parser {
     priv bytes: Vec<u8>,
     priv at: u64,
+    priv depth: u64,
     priv exprs: Vec<Expr>,
     priv lits: Vec<Vec<u8>>,
     priv classes: Vec<Vec<u8>>,
@@ -76,6 +94,7 @@ pub fn coag.gram.Grammar.parse(src: str) -> Grammar fails { Error } {
     let p: Parser = Parser {
         bytes: std.bytes.of_str(src),
         at: 0u64,
+        depth: 0u64,
         exprs: [],
         lits: [],
         classes: [],
@@ -89,6 +108,7 @@ pub fn coag.gram.Grammar.parse(src: str) -> Grammar fails { Error } {
         skip_ws(mut p)
         if p.at >= p.bytes.len() { break }
         let start_at: u64 = p.at
+        if p.rule_names.len() >= MAX_GRAMMAR_RULES { fail .Limit { at: start_at } }
         let name: Vec<u8> = expect_word(mut p)?
         for i in 0..p.rule_names.len() {
             if p.rule_names[i] == name { fail .Duplicate { at: start_at } }
@@ -123,11 +143,16 @@ pub fn coag.gram.Grammar.parse(src: str) -> Grammar fails { Error } {
 /// atom draws a run length with `t.uint_span(1, TERMINAL_RUN_CAP)` and one `t.pick(class.len())`
 /// per byte, and every repetition iteration is marked with `Tape.mark(len_slot, start)`.
 /// At `max_depth` nested rule references the derivation emits the precomputed shortest
-/// derivation of that rule, so the result is always in the language.
+/// derivation of that rule, so the result is always in the language for well-formed grammars.
+/// `max_depth` is clamped to [[coag.gram.MAX_DERIVE_DEPTH]], and one call visits at most
+/// [[coag.gram.MAX_DERIVE_NODES]] nodes and emits at most [[coag.gram.MAX_DERIVED_BYTES]] bytes,
+/// so a hostile grammar cannot exhaust the stack or memory.
 pub fn coag.gram.dir(g: Grammar, mut t: std.Tape, max_depth: u32) -> Vec<u8> {
     let out: Vec<u8> = []
     let pos: u64 = t.used_draws().len()
-    derive_node(g, g.start, mut t, 0u32, max_depth, mut pos, mut out)
+    let limit: u32 = if max_depth > MAX_DERIVE_DEPTH { MAX_DERIVE_DEPTH } else { max_depth }
+    let budget: u64 = MAX_DERIVE_NODES
+    derive_node(g, g.start, mut t, 0u32, limit, mut pos, mut out, mut budget)
     out
 }
 
@@ -137,7 +162,8 @@ pub fn coag.gram.dir_str(g: Grammar, mut t: std.Tape, max_depth: u32) -> str {
     std.text.from_utf8_lossy(bytes.view_of())
 }
 
-priv fn coag.gram.add_expr(mut p: Parser, e: Expr) -> u64 {
+priv fn coag.gram.add_expr(mut p: Parser, e: Expr) -> u64 fails { Error } {
+    if p.exprs.len() >= MAX_GRAMMAR_NODES { fail .Limit { at: p.at } }
     p.exprs.push(e)
     p.exprs.len() - 1u64
 }
@@ -289,7 +315,10 @@ priv fn coag.gram.parse_atom(mut p: Parser) -> u64 fails { Error } {
     let b: u8 = p.bytes[p.at]
     if b == '(' {
         p.at += 1u64
+        p.depth += 1u64
+        if p.depth > MAX_PARSE_DEPTH { fail .Limit { at: p.at } }
         let inner: u64 = parse_alt(mut p)?
+        p.depth -= 1u64
         skip_ws(mut p)
         if p.at >= p.bytes.len() || p.bytes[p.at] != ')' { fail .Syntax { at: p.at } }
         p.at += 1u64
@@ -298,22 +327,22 @@ priv fn coag.gram.parse_atom(mut p: Parser) -> u64 fails { Error } {
     if b == '"' {
         let lit: Vec<u8> = parse_quoted(mut p)?
         p.lits.push(lit)
-        return add_expr(mut p, Expr.Lit(p.lits.len() - 1u64))
+        return add_expr(mut p, Expr.Lit(p.lits.len() - 1u64))?
     }
     if b == '[' {
         let cls: Vec<u8> = parse_class(mut p)?
         p.classes.push(cls)
-        return add_expr(mut p, Expr.Class(p.classes.len() - 1u64))
+        return add_expr(mut p, Expr.Class(p.classes.len() - 1u64))?
     }
     if b == 0xceu8 && p.at + 1u64 < p.bytes.len() && p.bytes[p.at + 1u64] == 0xb5u8 {
         p.at += 2u64
-        return add_expr(mut p, Expr.Empty)
+        return add_expr(mut p, Expr.Empty)?
     }
     if is_ident_start(b) {
         let w: Vec<u8> = expect_word(mut p)?
         p.ref_words.push(w)
         let at: u64 = p.at
-        return add_expr(mut p, Expr.RefName { idx: p.ref_words.len() - 1u64, at: at })
+        return add_expr(mut p, Expr.RefName { idx: p.ref_words.len() - 1u64, at: at })?
     }
     fail .Syntax { at: p.at }
 }
@@ -325,13 +354,13 @@ priv fn coag.gram.parse_repeat(mut p: Parser) -> u64 fails { Error } {
     let b: u8 = p.bytes[p.at]
     if b == '*' {
         p.at += 1u64
-        add_expr(mut p, Expr.Rep { child: atom, min: 0u32, max: MAX_REPEAT.to_u32() })
+        add_expr(mut p, Expr.Rep { child: atom, min: 0u32, max: MAX_REPEAT.to_u32() })?
     } else if b == '+' {
         p.at += 1u64
-        add_expr(mut p, Expr.Rep { child: atom, min: 1u32, max: MAX_REPEAT.to_u32() })
+        add_expr(mut p, Expr.Rep { child: atom, min: 1u32, max: MAX_REPEAT.to_u32() })?
     } else if b == '?' {
         p.at += 1u64
-        add_expr(mut p, Expr.Rep { child: atom, min: 0u32, max: 1u32 })
+        add_expr(mut p, Expr.Rep { child: atom, min: 0u32, max: 1u32 })?
     } else {
         atom
     }
@@ -346,10 +375,10 @@ priv fn coag.gram.parse_seq(mut p: Parser) -> u64 fails { Error } {
         if b == '|' || b == ')' || b == ';' { break }
         kids.push(parse_repeat(mut p)?)
     }
-    if kids.len() == 0u64 { return add_expr(mut p, Expr.Empty) }
+    if kids.len() == 0u64 { return add_expr(mut p, Expr.Empty)? }
     if kids.len() == 1u64 { return kids[0] }
     p.kids.push(kids)
-    add_expr(mut p, Expr.Seq(p.kids.len() - 1u64))
+    add_expr(mut p, Expr.Seq(p.kids.len() - 1u64))?
 }
 
 priv fn coag.gram.parse_alt(mut p: Parser) -> u64 fails { Error } {
@@ -366,7 +395,7 @@ priv fn coag.gram.parse_alt(mut p: Parser) -> u64 fails { Error } {
     }
     if kids.len() == 1u64 { return first }
     p.kids.push(kids)
-    add_expr(mut p, Expr.Alt(p.kids.len() - 1u64))
+    add_expr(mut p, Expr.Alt(p.kids.len() - 1u64))?
 }
 
 priv fn coag.gram.resolve_refs(mut p: Parser) -> () fails { Error } {
@@ -407,6 +436,7 @@ priv fn coag.gram.compute_minimal(p: Parser) -> Vec<Vec<u8>> fails { Error } {
                 .Empty => { ok = true },
                 .Lit(idx) => {
                     cand = p.lits[idx].clone()
+                    if cand.len() > MAX_MINIMAL_BYTES { fail .Limit { at: 0u64 } }
                     ok = true
                 },
                 .Class(idx) => {
@@ -430,6 +460,7 @@ priv fn coag.gram.compute_minimal(p: Parser) -> Vec<Vec<u8>> fails { Error } {
                             all = false
                             break
                         }
+                        if acc.len() + mins[k].len() > MAX_MINIMAL_BYTES { fail .Limit { at: 0u64 } }
                         for b in mins[k] { acc.push(b) }
                     }
                     if all {
@@ -455,6 +486,7 @@ priv fn coag.gram.compute_minimal(p: Parser) -> Vec<Vec<u8>> fails { Error } {
                     } else if have[child] {
                         let acc: Vec<u8> = []
                         for _ in 0..min.to_u64() {
+                            if acc.len() + mins[child].len() > MAX_MINIMAL_BYTES { fail .Limit { at: 0u64 } }
                             for b in mins[child] { acc.push(b) }
                         }
                         cand = acc
@@ -486,7 +518,10 @@ priv fn coag.gram.derive_node(
     max_depth: u32,
     mut pos: u64,
     mut out: Vec<u8>,
+    mut budget: u64,
 ) {
+    if budget == 0u64 || out.len() >= MAX_DERIVED_BYTES { return }
+    budget -= 1u64
     match g.exprs[node] {
         .Empty => {},
         .Lit(idx) => {
@@ -510,20 +545,20 @@ priv fn coag.gram.derive_node(
                     out.push(g.minimal[body][i])
                 }
             } else {
-                derive_node(g, body, mut t, depth + 1u32, max_depth, mut pos, mut out)
+                derive_node(g, body, mut t, depth + 1u32, max_depth, mut pos, mut out, mut budget)
             }
         },
         .Seq(idx) => {
             for i in 0..g.kids[idx].len() {
                 let child: u64 = g.kids[idx][i]
-                derive_node(g, child, mut t, depth, max_depth, mut pos, mut out)
+                derive_node(g, child, mut t, depth, max_depth, mut pos, mut out, mut budget)
             }
         },
         .Alt(idx) => {
             let pick: u64 = t.pick(g.kids[idx].len())
             pos += 1u64
             let child: u64 = g.kids[idx][pick]
-            derive_node(g, child, mut t, depth, max_depth, mut pos, mut out)
+            derive_node(g, child, mut t, depth, max_depth, mut pos, mut out, mut budget)
         },
         .Rep { child, min, max } => {
             let len_slot: u64 = pos
@@ -540,7 +575,7 @@ priv fn coag.gram.derive_node(
             }
             for _ in 0..count {
                 let start: u64 = pos
-                derive_node(g, child, mut t, depth, max_depth, mut pos, mut out)
+                derive_node(g, child, mut t, depth, max_depth, mut pos, mut out, mut budget)
                 t.mark(len_slot, start)
             }
         },

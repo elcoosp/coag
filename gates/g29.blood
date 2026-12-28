@@ -1,0 +1,538 @@
+namespace coag.gates
+
+// Gate G29 — R29 security: threat model, parser audit, adversarial corpus.
+//
+// Every untrusted input coag parses or decodes (COG1 records/frames, EBNF grammars, ledger JSONL,
+// SARIF strings, bt1_ tokens, CLI paths, hostile target outputs) must fail with a named Error
+// variant or a bounded result, never a trap/OOB/overflow/unbounded allocation.
+
+priv fn g29_cog_header(mut b: std.bytes.Bytes) {
+    b.push_byte('C')
+    b.push_byte('O')
+    b.push_byte('G')
+    b.push_byte('1')
+    b.push_byte(1u8)
+    b.push_byte(0u8)
+    b.push_byte(0u8)
+    b.push_byte(0u8)
+    b.push_u32_le(0u32)
+    b.push_u32_le(0u32)
+}
+
+priv fn g29_cog_tail(mut b: std.bytes.Bytes) {
+    b.push_u64_le(0u64)
+    b.push_u32_le(0u32)
+    b.push_u64_le(0u64)
+}
+
+priv fn g29_cog_valid() -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    g29_cog_header(mut b)
+    b.push_u32_le(1u32)
+    b.push_u64_le(7u64)
+    b.push_u16_le(0u16)
+    b.push_u16_le(0u16)
+    b.push_u16_le(0u16)
+    g29_cog_tail(mut b)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn g29_cog_with_span(len_slot: u32, start: u32) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    g29_cog_header(mut b)
+    b.push_u32_le(1u32)
+    b.push_u64_le(7u64)
+    b.push_u16_le(1u16)
+    b.push_u32_le(len_slot)
+    b.push_u32_le(start)
+    b.push_u16_le(0u16)
+    b.push_u16_le(0u16)
+    g29_cog_tail(mut b)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn g29_cog_declared_draws(n: u32) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    g29_cog_header(mut b)
+    b.push_u32_le(n)
+    b.push_u16_le(0u16)
+    b.push_u16_le(0u16)
+    b.push_u16_le(0u16)
+    g29_cog_tail(mut b)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn g29_frame(body: [u8]) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8u64 + body.len())
+    b.push_u32_le(body.len().to_u32())
+    b.push_u32_le(std.hash.crc32c(body))
+    b.push_bytes(body)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn g29_concat(a: [u8], b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..a.len() { out.push(a[i]) }
+    for i in 0..b.len() { out.push(b[i]) }
+    out
+}
+
+priv fn g29_decode_is_corrupt(bytes: [u8]) -> bool {
+    let res: bool = try {
+        let _ = coag.corpus.decode(bytes)?
+        false
+    } catch {
+        e => if e is coag.corpus.Error.Corrupt { .. } { true } else { false },
+    }
+    res
+}
+
+priv fn g29_open_is_corrupt(dir: str) -> bool needs { std.sys.Fs } {
+    let res: bool = try {
+        let _ = coag.corpus.Store.open(coag.corpus.Options { dir: dir.clone() })?
+        false
+    } catch {
+        e => if e is coag.corpus.Error.Corrupt { .. } { true } else { false },
+    }
+    res
+}
+
+priv fn g29_gram_is_limit(src: str) -> bool {
+    let res: bool = try {
+        let _ = coag.gram.Grammar.parse(src)?
+        false
+    } catch {
+        e => if e is coag.gram.Error.Limit { .. } { true } else { false },
+    }
+    res
+}
+
+priv struct G29Texts {
+    priv campaign: str,
+    priv kind: str,
+    priv id: str,
+    priv token: str,
+}
+
+priv fn g29_entry(t: G29Texts) -> coag.report.Entry {
+    coag.report.Entry {
+        schema_version: 1u32,
+        campaign: t.campaign.clone(),
+        run: "2026-12-28T00:00:00Z",
+        execs: 1u64,
+        exec_per_s: 1u64,
+        edges: 1u64,
+        edge_buckets: 1u64,
+        milestones: 1u64,
+        corpus: coag.report.CorpusStat { entries: 1u64, minimised: 1u64, bytes: 1u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 1.0f64, explore_ratio: 1.0f64 },
+        verdict: "Violated",
+        failures: [
+            coag.report.Failure { id: t.id.clone(), kind: t.kind.clone(), token: t.token.clone(), minimised: false },
+        ],
+    }
+}
+
+priv fn g29_ratchet_failed(baseline: str, current: str) -> bool needs { std.sys.Fs } {
+    let failed: bool = try {
+        let _ = coag.report.ratchet(baseline, current)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+        std.Malformed { .. } => true,
+        std.json.Bad { .. } => true,
+        coag.report.Error.Empty => true,
+        coag.report.Error.Missing { .. } => true,
+    }
+    failed
+}
+
+@derive(Copy)
+priv struct G29HostileTarget {}
+
+impl coag.campaign.Target for G29HostileTarget {
+    fn name() -> str { "g29-hostile" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        for i in 0..100_000u64 {
+            edges.push(coag.corpus.EdgeBucket { slot: 0xffff_ffffu32 - i.to_u32(), bucket: 1u8 })
+        }
+        edges.push(coag.corpus.EdgeBucket { slot: 7u32, bucket: 9u8 })
+        let detail: str = std.text.repeat("x", 500_000u64)
+        let id = verify.FailureId.invariant("g29-hostile", verify.FailureKind.Custom("hostile"))
+        coag.campaign.Coverage {
+            edges: edges,
+            failure: Option.Some(coag.campaign.Failure { id: id, detail: detail }),
+            rejected: false,
+        }
+    }
+}
+
+@derive(Copy)
+priv struct G29FullMapTarget {}
+
+impl coag.campaign.Target for G29FullMapTarget {
+    fn name() -> str { "g29-full-map" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        for i in 0..65_536u64 {
+            edges.push(coag.corpus.EdgeBucket { slot: i.to_u32(), bucket: 1u8 })
+        }
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+test "gate G29: malformed COG1 records fail closed and never trap" {
+    let valid: Vec<u8> = g29_cog_valid()
+    assert !g29_decode_is_corrupt(valid.view_of())
+    let cases: Vec<Vec<u8>> = [
+        [],
+        [1u8, 2u8, 3u8, 4u8, 5u8],
+        std.slice.to_vec(valid.view_of()[0u64 .. 15u64]),
+        g29_cog_declared_draws(0xffff_ffffu32),
+        g29_cog_with_span(0u32, 99_999u32),
+        g29_cog_with_span(99_999u32, 0u32),
+    ]
+    for i in 0..cases.len() {
+        assert g29_decode_is_corrupt(cases[i].view_of())
+    }
+    let bad_magic: Vec<u8> = valid.clone()
+    bad_magic[0u8] = 'X'
+    let bad_version: Vec<u8> = valid.clone()
+    bad_version[4u8] = 2u8
+    let bad_reserved: Vec<u8> = valid.clone()
+    bad_reserved[7u8] = 1u8
+    let trailing: Vec<u8> = valid.clone()
+    trailing.push(0u8)
+    let muts: Vec<Vec<u8>> = [bad_magic, bad_version, bad_reserved, trailing]
+    for i in 0..muts.len() {
+        assert g29_decode_is_corrupt(muts[i].view_of())
+    }
+}
+
+test "gate G29: deterministic random byte corpus never traps the COG1 decoder" {
+    let state: u64 = 0x9e37_79b9_7f4a_7c15u64
+    let checked: u64 = 0u64
+    let rejected: u64 = 0u64
+    let unexpected: u64 = 0u64
+    for i in 0..2048u64 {
+        state = std.rand.splitmix_word(state, i + 1u64)
+        let n: u64 = state % 120u64
+        let bytes: Vec<u8> = []
+        if (state & 1u64) == 0u64 {
+            let hdr: Vec<u8> = g29_cog_valid()
+            for j in 0..16u64 { bytes.push(hdr[j]) }
+        }
+        for j in 0..n {
+            state = std.rand.splitmix_word(state, j + 17u64)
+            bytes.push((state & 0xffu64).to_u8())
+        }
+        let code: u64 = try {
+            let _ = coag.corpus.decode(bytes.view_of())?
+            0u64
+        } catch {
+            e => if e is coag.corpus.Error.Corrupt { .. } { 1u64 } else { 2u64 },
+        }
+        checked += 1u64
+        if code == 1u64 { rejected += 1u64 }
+        if code == 2u64 { unexpected += 1u64 }
+    }
+    let _ = dbg("G29 fuzz checked=${checked} corrupt=${rejected} unexpected=${unexpected}")
+    assert checked == 2048u64
+    assert unexpected == 0u64
+}
+
+test "gate G29: Store.open fails closed on hostile frames, CRCs and segment names" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/g29-crc")?
+        std.sys.Fs.write("/g29-crc/seg-0000.cog", g29_frame(std.bytes.of_str("garbage body")))? 
+        assert g29_open_is_corrupt("/g29-crc")
+
+        std.sys.Fs.make_dir_all("/g29-trunc")?
+        std.sys.Fs.write("/g29-trunc/seg-0000.cog", [1u8, 0u8, 0u8])?
+        assert g29_open_is_corrupt("/g29-trunc")
+
+        std.sys.Fs.make_dir_all("/g29-truncbody")?
+        // a frame header declaring 100 bytes with no body after it
+        std.sys.Fs.write("/g29-truncbody/seg-0000.cog", [100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8])?
+        assert g29_open_is_corrupt("/g29-truncbody")
+
+        std.sys.Fs.make_dir_all("/g29-huge")?
+        std.sys.Fs.write("/g29-huge/seg-0000.cog", [255u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 0u8])?
+        assert g29_open_is_corrupt("/g29-huge")
+
+        std.sys.Fs.make_dir_all("/g29-badcrc")?
+        let good: Vec<u8> = g29_frame(g29_cog_valid().view_of())
+        good[4u8] = good[4u8] ^ 1u8
+        std.sys.Fs.write("/g29-badcrc/seg-0000.cog", good)?
+        assert g29_open_is_corrupt("/g29-badcrc")
+
+        std.sys.Fs.make_dir_all("/g29-segmax")?
+        std.sys.Fs.write("/g29-segmax/seg-4294967295.cog", [])?
+        assert g29_open_is_corrupt("/g29-segmax")
+
+        std.sys.Fs.make_dir_all("/g29-dup")?
+        let body: Vec<u8> = g29_cog_valid()
+        let frame: Vec<u8> = g29_frame(body.view_of())
+        std.sys.Fs.write("/g29-dup/seg-0000.cog", g29_concat(frame.view_of(), frame.view_of()))?
+        let store: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: "/g29-dup" })?
+        assert coag.corpus.Store.len(store) == 1u64
+    }
+}
+
+test "gate G29: Store.put rejects a record whose counts overflow the COG1 widths" {
+    provide { std.sys.MemFs } {
+        let store: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: "/g29-put" })?
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        for i in 0..70_000u64 {
+            edges.push(coag.corpus.EdgeBucket { slot: i.to_u32(), bucket: 1u8 })
+        }
+        let rec: coag.corpus.Record = coag.corpus.Record {
+            draws: [1u64], spans: [], tags: [], edges: edges,
+            failure: 0u64, energy: 0u32, exec_ns: 0u64,
+        }
+        let rejected: bool = try {
+            let _ = store.put(rec)?
+            false
+        } catch {
+            e => if e is coag.corpus.Error.Corrupt { .. } { true } else { false },
+        }
+        assert rejected
+        assert coag.corpus.Store.len(store) == 0u64
+    }
+}
+
+test "gate G29: the EBNF reader rejects deep, oversized and uncapped grammars with named errors" {
+    let open: str = ""
+    for _ in 0..5000u64 { open.push("(") }
+    let close: str = ""
+    for _ in 0..5000u64 { close.push(")") }
+    assert g29_gram_is_limit("a = ${open}\"x\"${close};")
+
+    let many_rules: str = ""
+    for i in 0..1100u64 {
+        many_rules.push("r${i} = \"x\" ;\n")
+    }
+    assert g29_gram_is_limit(many_rules)
+
+    let chain: str = ""
+    for i in 0..14u64 {
+        chain.push("r${i} = r${i + 1u64} r${i + 1u64} ;\n")
+    }
+    chain.push("r14 = \"x\" ;")
+    assert g29_gram_is_limit(chain)
+
+    let cyclic: bool = try {
+        let _ = coag.gram.Grammar.parse("a = a;")?
+        false
+    } catch {
+        e => if e is coag.gram.Error.Unproductive { .. } { true } else { false },
+    }
+    assert cyclic
+}
+
+test "gate G29: gram derivation work is bounded for recursive and nested-repetition grammars" {
+    let branch = coag.gram.Grammar.parse("a = \"(\" a a \")\" | \"x\";")?
+    let t1 = std.tape.fresh(11u64)
+    let s1: Vec<u8> = coag.gram.dir(branch, mut t1, 0xffff_ffffu32)
+    assert s1.len() > 0u64
+    assert s1.len() <= coag.gram.MAX_DERIVED_BYTES
+
+    let nested: str = "\"x\""
+    for _ in 0..20u64 { nested = "(${nested}*)" }
+    let rep = coag.gram.Grammar.parse("a = ${nested};")?
+    let t2 = std.tape.fresh(12u64)
+    let s2: Vec<u8> = coag.gram.dir(rep, mut t2, 8u32)
+    assert s2.len() <= coag.gram.MAX_DERIVED_BYTES
+
+    let ok = coag.gram.Grammar.parse("s = \"ab\" (\"c\" | \"de\")+ \"!\";")?
+    let t3 = std.tape.fresh(13u64)
+    let s3: Vec<u8> = coag.gram.dir(ok, mut t3, 8u32)
+    assert s3.len() >= 4u64
+}
+
+test "gate G29: ledger and SARIF JSON escape hostile witness strings and decode cleanly" {
+    let hostile_campaign: str = "ev\"il\ncamp\\aign\tname"
+    let hostile_kind: str = "kind\" ,\"edges\":999\n\\"
+    let hostile_id: str = "id\u{1}\"}"
+    let hostile_token: str = "bt1_4_a\"b_1_2"
+    let e: coag.report.Entry = g29_entry(G29Texts { campaign: hostile_campaign.clone(), kind: hostile_kind.clone(), id: hostile_id.clone(), token: hostile_token.clone() })
+    let text: str = std.json.encode(e)
+    let got: coag.report.Entry = std.json.decode<coag.report.Entry>(text)?
+    assert got.campaign == hostile_campaign
+    assert got.failures[0u64].kind == hostile_kind
+    assert got.failures[0u64].id == hostile_id
+    assert got.failures[0u64].token == hostile_token
+
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/g29-json")?
+        coag.report.append("/g29-json/ledger.jsonl", e)?
+        let file: str = std.sys.Fs.read_text("/g29-json/ledger.jsonl")?
+        let lines: Vec<str> = []
+        for line in file.lines() {
+            if line.trim().len() > 0u64 { lines.push(line.clone()) }
+        }
+        assert lines.len() == 1u64
+        let back: coag.report.Entry = std.json.decode<coag.report.Entry>(lines[0u64])?
+        assert back.campaign == hostile_campaign
+        assert back.failures[0u64].kind == hostile_kind
+    }
+
+    let sarif: str = coag.report.sarif(e)
+    let decoded: std.json.Value = std.json.decode<std.json.Value>(sarif)?
+    let _ = decoded
+    assert sarif.contains("\\\"")
+    assert !sarif.contains("\n")
+}
+
+test "gate G29: hostile ledger lines fail cleanly in the ratchet" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/g29-ratchet")?
+        let base: coag.report.Entry = g29_entry(G29Texts { campaign: "base", kind: "Linearizability", id: "0x1", token: "bt1_4_base_1_2" })
+        coag.report.append("/g29-ratchet/base.jsonl", base)?
+        let deep: str = ""
+        for _ in 0..2000u64 { deep.push("[") }
+        for _ in 0..2000u64 { deep.push("]") }
+        let bad_lines: Vec<str> = [
+            "{",
+            "[]",
+            "{\"schema_version\":1}",
+            "{\"schema_version\":\"x\",\"campaign\":1}",
+            "${deep}\n",
+        ]
+        for i in 0..bad_lines.len() {
+            let path: str = "/g29-ratchet/bad${i}.jsonl"
+            std.sys.Fs.write(path, std.bytes.of_str("${bad_lines[i]}\n"))?
+            assert g29_ratchet_failed("/g29-ratchet/base.jsonl", path)
+        }
+        let missing: bool = try {
+            let _ = coag.report.ratchet("/g29-ratchet/base.jsonl", "/g29-ratchet/missing.jsonl")?
+            false
+        } catch {
+            std.sys.IoError { .. } => true,
+            std.Malformed { .. } => true,
+            std.json.Bad { .. } => true,
+            coag.report.Error.Empty => true,
+            coag.report.Error.Missing { .. } => true,
+        }
+        assert missing
+    }
+}
+
+test "gate G29: report render truncates multibyte strings without trapping" {
+    let accents: str = std.text.repeat("é", 100u64)
+    let e: coag.report.Entry = g29_entry(G29Texts { campaign: accents.clone(), kind: accents.clone(), id: accents.clone(), token: accents })
+    let f = coag.report.render(e)
+    assert f.lines.len() == coag.report.FRAME_ROWS
+    for i in 0..f.lines.len() {
+        assert f.lines[i].len() <= coag.report.FRAME_WIDTH + 2u64
+    }
+}
+
+test "gate G29: hostile CLI tokens and paths fail cleanly through the api" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let tokens: Vec<str> = [
+                        "",
+                        "bt1_",
+                        "bt1_12_s_1_2",
+                        "bt1_1_a_0_z999999999",
+                        "bt1_1_a_0_999999999999999999999999999999999999999",
+                        "bt1_1_a_0__1",
+                        "not a token at all",
+                    ]
+                    for i in 0..tokens.len() {
+                        let run: coag.campaign.Run = coag.cli.api.replay_token(tokens[i])
+                        assert run.failures.len() == 0u64
+                        assert run.proof is verify.Proof.Unknown { .. }
+                    }
+
+                    std.sys.Fs.make_dir_all("/g29-cli-bad")?
+                    std.sys.Fs.write("/g29-cli-bad/seg-0000.cog", [9u8, 9u8, 9u8])?
+                    let cmin_failed: bool = try {
+                        let _ = coag.cli.api.corpus_cmin("/g29-cli-bad")?
+                        false
+                    } catch {
+                        coag.cli.api.Error.Corpus { .. } => true,
+                        coag.cli.api.Error.Campaign { .. } => false,
+                        coag.cli.api.Error.Ratchet { .. } => false,
+                    }
+                    assert cmin_failed
+
+                    let weird_path: str = "/g29-weird \"x\"\npath"
+                    let weird_ok: bool = try {
+                        let _ = coag.cli.api.corpus_cmin(weird_path)?
+                        true
+                    } catch {
+                        coag.cli.api.Error.Corpus { .. } => true,
+                        coag.cli.api.Error.Campaign { .. } => true,
+                        coag.cli.api.Error.Ratchet { .. } => true,
+                    }
+                    assert weird_ok
+
+                    let ratchet_failed: bool = try {
+                        let _ = coag.cli.api.ratchet("/g29-cli-none.jsonl", "/g29-cli-bad/seg-0000.cog")?
+                        false
+                    } catch {
+                        coag.cli.api.Error.Ratchet { .. } => true,
+                        coag.cli.api.Error.Campaign { .. } => false,
+                        coag.cli.api.Error.Corpus { .. } => false,
+                    }
+                    assert ratchet_failed
+                }
+            }
+        }
+    }
+}
+
+test "gate G29: a hostile target's edges and detail keep the ledger bounded" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all("/g29-h")?
+                    let opts: coag.campaign.Options = coag.campaign.Options {
+                        name: "g29-hostile",
+                        seed: 1u64,
+                        workers: 1u64,
+                        max_execs: 4u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: "/g29-h/corpus" },
+                        ledger: "/g29-h/ledger.jsonl",
+                    }
+                    let run: coag.campaign.Run = coag.campaign.run<G29HostileTarget>(opts)?
+                    assert run.failures.len() >= 1u64
+                    let line: str = std.sys.Fs.read_text("/g29-h/ledger.jsonl")?
+                    let _ = dbg("G29 hostile ledger bytes=${line.len()} failures=${run.failures.len()} execs=${run.stats.execs}")
+                    assert line.len() < 4096u64
+
+                    let full_opts: coag.campaign.Options = coag.campaign.Options {
+                        name: "g29-full-map",
+                        seed: 2u64,
+                        workers: 1u64,
+                        max_execs: 1u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: "/g29-h/full-corpus" },
+                    }
+                    let full_run: coag.campaign.Run = coag.campaign.run<G29FullMapTarget>(full_opts)?
+                    let _ = dbg("G29 full-map execs=${full_run.stats.execs} recorded=${full_run.stats.recorded} corpus=${full_run.ledger.corpus.entries}")
+                    assert full_run.stats.execs >= 1u64
+                    assert full_run.ledger.corpus.entries == 0u64
+                }
+            }
+        }
+    }
+}
+
+test "gate G29: edge map ignores out-of-map slots instead of indexing out of bounds" {
+    let em: coag.cov.EdgeMap = coag.cov.EdgeMap.new()
+    em.add(0xffff_ffffu32, 1u8)
+    em.touch(65_536u32)
+    em.add(65_536u32, 4u8)
+    em.add(7u32, 2u8)
+    let n: coag.cov.Novelty = em.finish()
+    assert n.edges == 1u64
+    assert em.covered() == 1u64
+}
