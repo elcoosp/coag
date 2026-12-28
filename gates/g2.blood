@@ -135,8 +135,8 @@ test "gate G2 exec/s scales with workers 1 2 4 8 on a CPU-bound target" {
                     let _ = dbg(spread_pct)
                     let _ = dbg(width)
                     if worst_ratio < G2_MIN_SCALE_PCT {
-                        if width < 4u64 {
-                            std.test.skip("g2-scale unmeasurable: host exposes ${width} runnable workers, need >= 4 for ${G2_MIN_SCALE_PCT}%")
+                        if width < 8u64 {
+                            std.test.skip("g2-scale unmeasurable: host exposes ${width} runnable workers, the 8-worker ratio needs >= 8 (threshold ${G2_MIN_SCALE_PCT}% unchanged)")
                         }
                         if spread_pct >= G2_UNSTABLE_PCT {
                             std.test.skip("g2-scale unmeasurable under host load: 1-worker rates varied ${spread_pct}% across ${round} rounds (fastest ${best_ref} exec/s, slowest ${worst_ref} exec/s); per-round 8/1 ratio ${worst_ratio}%..${best_ratio}% vs ${G2_MIN_SCALE_PCT}% required")
