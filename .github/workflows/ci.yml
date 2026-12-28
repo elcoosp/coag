@@ -26,6 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/.blood/bin:$PATH"
+          blood pkg fetch
           blood load .
           blood check
           blood lint
