@@ -45,6 +45,7 @@ rows:
   - id: R29 status: done gate: G29 deps: [R1, R2, R6, R7, R10]  est_agent_days: 1  lane: security
   - id: R30 status: done gate: G30 deps: [R21, R2]  est_agent_days: 0.5  lane: report
   - id: R32 status: done gate: G32 deps: [R29, R31]  est_agent_days: 0.5  lane: security  # post-0.0.26 hardening pass
+  - id: R33 status: done gate: G33 deps: [R3, R3b, R15] est_agent_days: 0.5 lane: sched
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -599,3 +600,20 @@ re-encode to themselves; the soak must keep zero drifts and replay every witness
 **Gate G32** — `blood test -k 'gate G32'`: 4096 mutated encodings all accepted-and-stable or refused as
 `Error.Corrupt`; the 64-seed soak shows zero drifts and 100 % strict replays (numbers in
 `evidence/G32.md`).
+
+## R33 — adversarial pass on the schedule lane
+
+**Depends:** R3, R3b, R15. **Est:** 0.5 agent-day. **Lane:** sched (`gates/g33.blood`,
+`evidence/G33.md`, `sched/`).
+
+Give `coag.sched` its first adversarial pass: zero, one and many tasks (including duplicate
+identical tasks), max-u32 plan threads/steps/depth, too-short and malformed `bt1_` tapes, bad race
+seeds and zero/huge budgets, out-of-range DPOR schedules, explosive interleaving spaces, and
+shrinking odd-frame schedule witnesses. Every input returns a named error or a bounded result;
+hardening clamps plan threads/steps and race budget/exploration runs, rejects drifted shrink
+candidates, and records `minimised` only when a candidate actually shrank.
+
+**Gate G33** — `blood test -k 'gate G33'`: degenerate/huge plans stay bounded (steps ≤ 4096, draws
+≤ 12,000), short/malformed tapes return `Error.Drift`/`Error.Malformed`, hostile race seeds and
+budgets stay within the measured caps, and an odd-frame shrunk witness strict-replays to the same
+`FailureId` (numbers in `evidence/G33.md`).

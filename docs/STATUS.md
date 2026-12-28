@@ -1,11 +1,11 @@
 # Status
 
-Updated: 2026-12-28 · release: **v0.1.0** · toolchain: **Blood 0.0.26**
+Updated: 2026-12-29 · release: **v0.1.0** · toolchain: **Blood 0.0.26**
 
 | | |
 | --- | --- |
-| Library + CLI | `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`, `coag.cli` — 78 `.blood` files |
-| Gates | 87 gate tests (`blood test -k 'gate G'`) + 5 meta-gates (`meta M1`..`M5`); every gate has its raw output under [evidence/](evidence/) |
+| Library + CLI | `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`, `coag.cli` — 79 `.blood` files |
+| Gates | 91 gate tests (`blood test -k 'gate G'`) + 5 meta-gates (`meta M1`..`M5`); every gate has its raw output under [evidence/](evidence/) |
 | Static checks | `blood check` ok, `blood lint` 0 findings |
 | External consumer | green — `.github/workflows/external-consumer.yml` builds a throwaway package from the GitHub dependency; last completed run: success |
 | Consumption | `docs/consuming.md` — caps and grants per package, pin `github:elcoosp/coag@v0.1.0` |

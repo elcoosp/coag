@@ -1,0 +1,262 @@
+namespace coag.gates
+
+/// The gate's KV model, shared shape with G3/G15: one key whose increment returns the new value,
+/// so two increments both returning 1 (a lost update) is not linearizable.
+@derive(Eq, Ord, Hash, Copy)
+pub enum KvOp33 { Inc { got: u64 } }
+
+@derive(Copy)
+pub struct KvModel33 {}
+
+impl verify.Model<u64, KvOp33> for KvModel33 {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(0u64) }
+    fn actions(_m: Self, s: u64, mut out: Vec<KvOp33>) { out.push(KvOp33.Inc { got: s }) }
+    fn step(_m: Self, s: u64, a: KvOp33) -> Option<u64> {
+        match a {
+            KvOp33.Inc { got } => if got == s + 1u64 { Option.Some { value: got } } else { Option<u64>.None },
+        }
+    }
+}
+
+impl verify.Named<KvOp33> for KvModel33 {
+    fn action_name(_m: Self, a: KvOp33) -> str {
+        match a { KvOp33.Inc { got } => "inc -> ${got}" }
+    }
+}
+
+priv fn g33_spec() -> verify.Spec<KvModel33, u64, KvOp33, verify.Exact<KvModel33, u64>> {
+    verify.spec<KvModel33, u64, KvOp33>(KvModel33 {})
+}
+
+priv fn g33_worker(s: coag.sched.Sched, mut cell: coag.sched.Cell<u64>) {
+    let key: u64 = s.draw(1u64)
+    let cid: u64 = s.begin(key, 1u64)
+    let v: u64 = coag.sched.Cell.get(mut cell, s)
+    let delay: u64 = s.draw(2u64)
+    if delay == 0u64 { s.yield_point() }
+    coag.sched.Cell.set(mut cell, s, v + 1u64)
+    s.end(cid, v + 1u64)
+}
+
+priv fn g33_oracle(move calls: Vec<verify.Call<KvOp33>>) -> Option<verify.FailureId> {
+    if calls.len() == 0u64 { return Option.None }
+    let p: verify.Proof<verify.Call<KvOp33>> = g33_spec().try_linearizable(move calls, name: "kv-race-33")
+    match p {
+        verify.Proof.Violated { id, .. } => Option.Some(id),
+        _ => Option.None,
+    }
+}
+
+priv fn g33_body(s: coag.sched.Sched, tasks: u64) -> Vec<verify.Call<KvOp33>> {
+    let cell = coag.sched.Cell.new<u64>(0u64)
+    for _ in 0..tasks {
+        let si = s
+        let _t = s.fork(|| -> () { g33_worker(si, mut cell) })
+    }
+    s.history<KvOp33>({ h: coag.sched.HistCall => KvOp33.Inc { got: h.answer } })
+}
+
+priv fn g33_run(seed: u64, plan: coag.sched.Plan, tasks: u64) -> coag.sched.Report {
+    let tape = std.tape.fresh(seed)
+    let (_calls, rep) = coag.sched.run_report(mut tape, plan, |s: coag.sched.Sched| -> Vec<verify.Call<KvOp33>> {
+        g33_body(s, tasks)
+    })
+    rep
+}
+
+priv fn g33_options(name: str, seed: u64, budget: u64, plan: coag.sched.Plan, shrink: bool, shrink_steps: u64, frame_steps: u64) -> coag.sched.RaceOptions {
+    coag.sched.RaceOptions {
+        name: name.clone(),
+        seed: seed,
+        budget: budget,
+        plan: plan,
+        shrink: shrink,
+        max_shrink_steps: shrink_steps,
+        max_frame_steps: frame_steps,
+    }
+}
+
+priv fn g33_campaign(options: coag.sched.RaceOptions, tasks: u64) -> coag.sched.RaceReport {
+    coag.sched.race_campaign<KvOp33>(
+        options,
+        |s: coag.sched.Sched| -> Vec<verify.Call<KvOp33>> { g33_body(s, tasks) },
+        |calls: Vec<verify.Call<KvOp33>>| -> Option<verify.FailureId> { g33_oracle(calls.clone()) },
+    )
+}
+
+priv fn g33_replay(plan: coag.sched.Plan, w: coag.sched.RaceWitness, tasks: u64) -> coag.sched.RaceReplay<KvOp33> {
+    coag.sched.race_replay<KvOp33>(
+        plan,
+        w.token.clone(),
+        w.schedule.clone(),
+        33u64,
+        |s: coag.sched.Sched| -> Vec<verify.Call<KvOp33>> { g33_body(s, tasks) },
+    )
+}
+
+test "gate G33 degenerate and huge plans return bounded reports without traps" {
+    // Zero threads, zero steps, zero depth: one bounded pass of a task-free body.
+    let zero = coag.sched.Plan { threads: 0u32, steps: 0u32, depth: 0u32, mode: coag.sched.Mode.Pct }
+    let r0: coag.sched.Report = g33_run(0u64, zero, 0u64)
+    assert r0.steps <= 1u64
+    assert r0.frames <= 1u64
+    // Zero tasks with a normal plan still reaches quiescence within the step budget.
+    let base = coag.sched.Plan { threads: 0u32, steps: 24u32, depth: 2u32, mode: coag.sched.Mode.Pct }
+    let r1: coag.sched.Report = g33_run(1u64, base, 0u64)
+    assert r1.complete
+    assert r1.steps <= 24u64
+    assert r1.draws.len() <= 96u64
+    // One task and many identical (duplicate) tasks stay inside the step and draw budget.
+    let one = coag.sched.Plan { threads: 1u32, steps: 96u32, depth: 2u32, mode: coag.sched.Mode.Pct }
+    let r2: coag.sched.Report = g33_run(2u64, one, 1u64)
+    assert r2.steps <= 96u64
+    assert r2.frames <= 96u64
+    let many = coag.sched.Plan { threads: 4u32, steps: 48u32, depth: 2u32, mode: coag.sched.Mode.Pct }
+    let r3: coag.sched.Report = g33_run(3u64, many, 8u64)
+    assert r3.steps <= 48u64
+    assert r3.frames <= 48u64
+    // Duplicate identical tasks at the same seed are deterministic and bounded.
+    let r3b: coag.sched.Report = g33_run(3u64, many, 8u64)
+    assert r3b.steps == r3.steps
+    assert r3b.frames == r3.frames
+    assert r3b.token == r3.token
+    // Hostile max-u32 threads/steps/depth must be clamped, not allocate a 2^32 permutation or loop 2^32 times.
+    let huge = coag.sched.Plan { threads: 4_294_967_295u32, steps: 4_294_967_295u32, depth: 4_294_967_295u32, mode: coag.sched.Mode.Pct }
+    let r4: coag.sched.Report = g33_run(4u64, huge, 1u64)
+    assert r4.steps <= 4096u64
+    assert r4.frames <= 4096u64
+    assert r4.draws.len() <= 12_000u64
+    let _ = dbg("G33 huge plan steps=${r4.steps} frames=${r4.frames} draws=${r4.draws.len()} drifted=${r4.drifted}")
+}
+
+test "gate G33 too-short and malformed tapes fail cleanly in run, replay and race replay" {
+    let plan = coag.sched.Plan { threads: 2u32, steps: 32u32, depth: 2u32, mode: coag.sched.Mode.Pct }
+    // A strict tape with zero draws is too short for a body that draws: run reports drift, no trap.
+    let no_draws: Vec<u64> = []
+    let short_tape = std.Tape.replaying_strict(no_draws)
+    let (_calls, short_rep) = coag.sched.run_report<Vec<verify.Call<KvOp33>>>(mut short_tape, plan, |s: coag.sched.Sched| -> Vec<verify.Call<KvOp33>> {
+        let _ = s.draw(8u64)
+        g33_body(s, 2u64)
+    })
+    assert short_rep.drifted
+    assert short_rep.steps <= 32u64
+    // A valid bt1_ token with no recorded draws replays to Error.Drift.
+    let empty_token: str = std.tape.replay_token("coag.sched", 0u64, [])
+    let drift_outcome: u8 = try {
+        let _ = coag.sched.replay<Vec<verify.Call<KvOp33>>>(plan, empty_token, |s: coag.sched.Sched| -> Vec<verify.Call<KvOp33>> {
+            let _ = s.draw(8u64)
+            g33_body(s, 2u64)
+        })?
+        0u8
+    } catch {
+        e => if e is coag.sched.Error.Drift { 1u8 } else if e is coag.sched.Error.Malformed { 2u8 } else { 3u8 },
+    }
+    assert drift_outcome == 1u8
+    // Malformed tokens return the named Malformed error.
+    let bad_outcome: u8 = try {
+        let _ = coag.sched.replay<Vec<verify.Call<KvOp33>>>(plan, "not-a-bt1-token", |s: coag.sched.Sched| -> Vec<verify.Call<KvOp33>> {
+            g33_body(s, 2u64)
+        })?
+        0u8
+    } catch {
+        e => if e is coag.sched.Error.Malformed { 1u8 } else if e is coag.sched.Error.Overflow { 2u8 } else { 3u8 },
+    }
+    assert bad_outcome == 1u8
+    // race_replay refuses a malformed token cleanly.
+    let rr_bad = coag.sched.race_replay<KvOp33>(plan, "not-a-bt1-token", [], 1u64, |s: coag.sched.Sched| -> Vec<verify.Call<KvOp33>> { g33_body(s, 2u64) })
+    assert !rr_bad.ok
+    assert !rr_bad.exact
+    assert rr_bad.result.len() == 0u64
+    // race_replay on a too-short token returns ok but exact=false and a bounded result.
+    let rr_short = coag.sched.race_replay<KvOp33>(plan, empty_token, [], 2u64, |s: coag.sched.Sched| -> Vec<verify.Call<KvOp33>> { g33_body(s, 2u64) })
+    assert rr_short.ok
+    assert !rr_short.exact
+    assert rr_short.result.len() <= 8u64
+    // DPOR replay with a hostile out-of-range schedule is bounded and never indexes out of bounds.
+    let dplan = coag.sched.Plan { threads: 2u32, steps: 32u32, depth: 2u32, mode: coag.sched.Mode.Dpor }
+    let hostile: Vec<u64> = [std.u64.MAX, 0u64, 1u64, 123456789u64, std.u64.MAX]
+    let rr_hostile = coag.sched.race_replay<KvOp33>(dplan, empty_token, hostile, 3u64, |s: coag.sched.Sched| -> Vec<verify.Call<KvOp33>> { g33_body(s, 2u64) })
+    assert rr_hostile.result.len() <= 32u64
+    let _ = dbg("G33 short tape steps=${short_rep.steps} drift=${short_rep.drifted} replay_short=${rr_short.result.len()} hostile=${rr_hostile.result.len()}")
+}
+
+test "gate G33 seeded race campaigns handle bad seeds, tiny and huge budgets, and explosive interleavings" {
+    let plan = coag.sched.Plan { threads: 2u32, steps: 32u32, depth: 2u32, mode: coag.sched.Mode.Pct }
+    let seeds: Vec<u64> = [0u64, 1u64, std.u64.MAX]
+    for s in seeds {
+        let r: coag.sched.RaceReport = g33_campaign(g33_options("g33-seed", s, 8u64, plan, false, 16u64, 3u64), 2u64)
+        assert r.explored <= 8u64
+        assert r.traces.len() == r.explored
+        assert r.runs <= 2048u64
+        assert r.steps <= r.runs * plan.steps.to_u64()
+        assert r.drifts == 0u64
+    }
+    // Zero budget explores nothing and allocates nothing.
+    let zero_budget = g33_campaign(g33_options("g33-zero", 0u64, 0u64, plan, false, 16u64, 3u64), 2u64)
+    assert zero_budget.explored == 0u64
+    assert zero_budget.runs == 0u64
+    assert zero_budget.steps == 0u64
+    assert zero_budget.traces.len() == 0u64
+    assert zero_budget.witnesses.len() == 0u64
+    // A one-leaf budget visits exactly one leaf.
+    let one_budget = g33_campaign(g33_options("g33-one", 0u64, 1u64, plan, false, 16u64, 3u64), 2u64)
+    assert one_budget.explored <= 1u64
+    assert one_budget.runs <= 2048u64
+    // A u64::MAX budget is clamped to a bounded number of interleavings.
+    let huge_budget = g33_campaign(g33_options("g33-huge", 0u64, std.u64.MAX, plan, false, 16u64, 3u64), 2u64)
+    assert huge_budget.explored <= 256u64
+    assert huge_budget.runs <= 2048u64
+    // A step budget too small to ever quiesce must still stop at the run cap, not spin forever.
+    let stuck_plan = coag.sched.Plan { threads: 2u32, steps: 0u32, depth: 0u32, mode: coag.sched.Mode.Pct }
+    let stuck = g33_campaign(g33_options("g33-stuck", 0u64, 8u64, stuck_plan, false, 16u64, 3u64), 2u64)
+    assert stuck.explored == 0u64
+    assert stuck.runs <= 2048u64
+    // Duplicate campaign names at the same seed reproduce the same traces.
+    let dup_a = g33_campaign(g33_options("duplicate-name", 5u64, 4u64, plan, false, 16u64, 3u64), 2u64)
+    let dup_b = g33_campaign(g33_options("duplicate-name", 5u64, 4u64, plan, false, 16u64, 3u64), 2u64)
+    assert dup_a.traces.len() == dup_b.traces.len()
+    if dup_a.traces.len() > 0u64 {
+        assert dup_a.traces[0u64] == dup_b.traces[0u64]
+    }
+    // Six tasks produce an explosive interleaving space; DPOR under a tiny budget stays bounded.
+    let dplan = coag.sched.Plan { threads: 2u32, steps: 24u32, depth: 2u32, mode: coag.sched.Mode.Dpor }
+    let explosive = g33_campaign(g33_options("g33-explode", 7u64, 3u64, dplan, false, 16u64, 3u64), 6u64)
+    assert explosive.explored <= 3u64
+    assert explosive.runs <= 4096u64
+    assert explosive.steps <= explosive.runs * dplan.steps.to_u64()
+    assert explosive.drifts == 0u64
+    let _ = dbg("G33 race seeds=3 budget_max=${huge_budget.explored} explosive_complete=${explosive.explored} runs=${explosive.runs} steps=${explosive.steps}")
+}
+
+test "gate G33 shrinking odd frame witnesses stays bounded and preserves the oracle id" {
+    let plan = coag.sched.Plan { threads: 2u32, steps: 48u32, depth: 2u32, mode: coag.sched.Mode.Pct }
+    let odd_frames: u64 = 0u64
+    let odd_id: str = ""
+    let found: bool = false
+    for seed in 0..32u64 {
+        if found { break }
+        let r = g33_campaign(g33_options("g33-odd", seed, 8u64, plan, true, 17u64, 3u64), 2u64)
+        assert r.drifts == 0u64
+        if r.witnesses.len() == 1u64 {
+            let w = r.witnesses[0u64]
+            if w.minimised && w.frames > 0u64 && (w.frames % 2u64) == 1u64 {
+                found = true
+                odd_frames = w.frames
+                odd_id = verify.FailureId.text(w.id)
+                let replayed = g33_replay(plan, w, 2u64)
+                assert replayed.ok
+                assert replayed.exact
+                match g33_oracle(replayed.result) {
+                    Option.Some { value: rid } => assert verify.FailureId.text(rid) == odd_id,
+                    Option.None => assert false,
+                }
+                let plain = g33_campaign(g33_options("g33-odd", seed, 8u64, plan, false, 17u64, 3u64), 2u64)
+                assert plain.witnesses.len() == 1u64
+                assert plain.witnesses[0u64].frames >= w.frames
+                let _ = dbg("G33 odd shrink seed=${seed} frames_before=${plain.witnesses[0u64].frames} frames_after=${w.frames} steps=${w.steps} id=${odd_id}")
+            }
+        }
+    }
+    assert found
+    assert odd_frames % 2u64 == 1u64
+}

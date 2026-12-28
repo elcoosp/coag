@@ -132,13 +132,16 @@ pub fn coag.sched.race_replay<A: std.Clone + std.Copy>(
     RaceReplay<A> { result: result, exact: exact, ok: true }
 }
 
+priv const MAX_RACE_BUDGET: u64 = 256u64
+
 priv fn race_explore<A: std.Clone>(
     name: str,
     seed: u64,
-    budget: u64,
+    requested_budget: u64,
     plan: Plan,
     body: |Sched| -> Vec<verify.Call<A>>,
 ) -> (Vec<RaceLeaf<A>>, Dpor) {
+    let budget: u64 = std.num.min<u64>(requested_budget, MAX_RACE_BUDGET)
     let acc = std.sync.Mutex.new<RaceAcc<A>>(RaceAcc<A> { leaves: [], count: 0u64 })
     let stats: Dpor = coag.sched.explore_seeded(seed, plan, body, |sch: Vec<u64>, calls: Vec<verify.Call<A>>, rep: Report| -> bool {
         std.sync.Mutex.with(acc, { mut a: RaceAcc<A> =>
@@ -171,8 +174,14 @@ pub fn coag.sched.race_campaign<A: std.Clone + std.Copy>(
 ) -> RaceReport {
     let name: str = options.name.clone()
     let seed: u64 = options.seed
-    let budget: u64 = options.budget
+    let budget: u64 = std.num.min<u64>(options.budget, MAX_RACE_BUDGET)
     let plan: Plan = options.plan
+    if budget == 0u64 {
+        return RaceReport {
+            explored: 0u64, truncated: 0u64, runs: 0u64, steps: 0u64, violations: 0u64,
+            drifts: 0u64, witnesses: [], traces: [],
+        }
+    }
     let (leaves, stats): (Vec<RaceLeaf<A>>, Dpor) = race_explore<A>(name.clone(), seed, budget, plan, body)
     let cands: Vec<RaceCand> = []
     let traces: Vec<str> = []
@@ -262,17 +271,18 @@ pub fn coag.sched.race_campaign<A: std.Clone + std.Copy>(
                             Option.Some { value: id2 } => verify.FailureId.text(id2) == idt,
                             Option.None => false,
                         }
-                        if same && rep2.complete {
+                        if same && rep2.complete && !rep2.drifted {
                             let rec = std.Tape.replaying_strict(rep2.draws)
                             rec.spans = rep2.spans.clone()
                             rec.at = rep2.draws.len()
                             let ok: bool = cursor.record_tape(move rec)
                             if ok {
+                                let shrunk: bool = rep2.draws != best_draws || rep2.frames != best_frames
                                 best_token = std.tape.replay_token(name, 0u64, rep2.draws)
                                 best_draws = rep2.draws.clone()
                                 best_frames = rep2.frames
                                 best_steps = rep2.steps
-                                minimised = true
+                                if shrunk { minimised = true }
                             }
                         } else {
                             cursor.record_reject()

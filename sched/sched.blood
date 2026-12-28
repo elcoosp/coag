@@ -83,6 +83,9 @@ pub struct Sched { priv core: view std.sync.Mutex<Core> }
 priv const MODE_REPLAY: u64 = 0u64
 priv const MODE_LIVE: u64 = 1u64
 priv const MODE_SHADOW: u64 = 2u64
+priv const MAX_PLAN_THREADS: u64 = 1024u64
+priv const MAX_PLAN_STEPS: u64 = 4096u64
+priv const MAX_EXPLORE_RUNS: u64 = 2048u64
 
 priv struct ThreadState {
     priv log: Vec<u64>,
@@ -157,10 +160,10 @@ priv fn draw_next_change(mut t: std.Tape, step: u64, planned: u64) -> u64 {
 }
 
 priv fn Core.init(mut c: Core) {
-    let max_steps: u64 = if c.plan.steps == 0u32 { 1u64 } else { c.plan.steps.to_u64() }
+    let max_steps: u64 = if c.plan.steps == 0u32 { 1u64 } else { std.num.min<u64>(c.plan.steps.to_u64(), MAX_PLAN_STEPS) }
     let planned: u64 = c.tape.pick(max_steps) + 1u64
     c.planned = planned
-    let n: u64 = if c.plan.threads == 0u32 { 1u64 } else { c.plan.threads.to_u64() }
+    let n: u64 = if c.plan.threads == 0u32 { 1u64 } else { std.num.min<u64>(c.plan.threads.to_u64(), MAX_PLAN_THREADS) }
     let perm: Vec<u64> = draw_perm(mut c.tape, n)
     c.perm = perm.clone()
     let root_prio: u64 = if perm.len() > 0u64 { perm[0] } else { 0u64 }
@@ -176,7 +179,7 @@ priv fn Core.init(mut c: Core) {
 }
 
 priv fn Core.init_dpor(mut c: Core) {
-    let max_steps: u64 = if c.plan.steps == 0u32 { 1u64 } else { c.plan.steps.to_u64() }
+    let max_steps: u64 = if c.plan.steps == 0u32 { 1u64 } else { std.num.min<u64>(c.plan.steps.to_u64(), MAX_PLAN_STEPS) }
     c.planned = max_steps
     c.threads.push(ThreadState { log: [], prio: 0u64, done: false, calls: 0u64, shadow: false, advanced: false, ran: false })
     c.step = 0u64
@@ -919,6 +922,7 @@ priv fn pct_explore<R>(
 ) -> DporState {
     let index: u64 = 0u64
     loop {
+        if st.runs >= MAX_EXPLORE_RUNS { break }
         st.epoch += 1u64
         let seed: u64 = if seeded { std.rand.splitmix_word(base_seed, index + 1u64) } else { index }
         let tape = std.tape.fresh(seed)
@@ -960,6 +964,7 @@ priv fn dpor_node<R>(
     data_seed: u64, plan: Plan, body: |Sched| -> R, visit: |Vec<u64>, R, Report| -> bool,
     prefix: Vec<u64>, sleep: Vec<u64>, mut st: DporState,
 ) -> bool {
+    if st.runs >= MAX_EXPLORE_RUNS { return false }
     let d: u64 = prefix.len()
     st.epoch += 1u64
     let (res, out) = run_core<R>(std.tape.fresh(data_seed), plan, body, true, true, prefix.clone(), st.epoch)
