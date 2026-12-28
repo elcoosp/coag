@@ -5,11 +5,13 @@
     Blood ships the deterministic choice tape, the shrinker, the 64 KiB edge map, <code>Proof&lt;A&gt;</code> verdicts and a Wing–Gong linearizability checker; <code>blood test --fuzz</code> drives them in one in-memory, VM-only campaign. coag runs them as persistent, parallel, schedule-exploring campaigns and records every failure as a <code>bt1_</code> token that shrinks and replays serially. Written in Blood, for people fuzzing Blood programs.
   </p>
   <p>
-    <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-%E2%89%A5%200.0.25-B3122E?style=flat-square" alt="Requires Blood 0.0.25 or later"/></a>
-    <a href="ROADMAP.md"><img src="https://img.shields.io/badge/status-pre--1.0-6b7280?style=flat-square" alt="Status: pre-1.0"/></a>
-    <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/docs-architecture-6b7280?style=flat-square" alt="Architecture documentation"/></a>
-    <a href="evidence"><img src="https://img.shields.io/badge/evidence-every%20gate%20measured-6b7280?style=flat-square" alt="Every gate has a measured evidence file"/></a>
-    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-6b7280?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
+    <a href="https://github.com/elcoosp/coag/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/coag/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
+    <a href="https://github.com/elcoosp/coag/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/coag?style=flat-square" alt="Latest release"/></a>
+    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
+    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.25-B3122E?style=flat-square" alt="Blood toolchain 0.0.25"/></a>
+    <a href="docs/STATUS.md"><img src="https://img.shields.io/badge/tests-145%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
+    <a href="docs/CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
+    <a href="evidence/"><img src="https://img.shields.io/badge/gates-67%20passing-brightgreen?style=flat-square" alt="Gates passing"/></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> •

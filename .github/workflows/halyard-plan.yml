@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   halyard:
+    if: false  # disabled until halyard publishes a prebuilt binary installer (no cargo install in CI)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true
