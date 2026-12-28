@@ -41,7 +41,7 @@ rows:
   - id: R26 status: done gate: G26 deps: [R24, R25]  est_agent_days: 0.5  lane: cli
   - id: R27 status: todo gate: G27 deps: [R26]  est_agent_days: 1  lane: cli   # coag.cli rebuilt on aorte (issue #5, scoped with AORT-1)
   - id: R28 status: todo gate: G28 deps: [R27]  est_agent_days: 0.5  lane: cli  # thrombin for CLI error reporting
-  - id: R30 status: active gate: G30 deps: [R21, R2]  est_agent_days: 0.5  lane: report
+  - id: R30 status: gated gate: G30 deps: [R21, R2]  est_agent_days: 0.5  lane: report
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
