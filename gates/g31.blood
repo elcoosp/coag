@@ -1,0 +1,247 @@
+namespace coag.gates
+
+/// Deterministic random Record generator: random draw lengths, spans, tags, edges and failure ids.
+priv fn g31_record(seed: u64, i: u64) -> coag.corpus.Record {
+    let rng: std.rand.Rng = std.rand.seeded(seed ^ i.wrapping_mul(0x9E37_79B9_7F4A_7C15u64))
+    let draws: Vec<u64> = []
+    let nd: u64 = rng.below(21u64)
+    for _ in 0..nd { draws.push(rng.next()) }
+    let spans: Vec<std.tape.Span> = []
+    let ns: u64 = rng.below(5u64)
+    for _ in 0..ns {
+        spans.push(std.tape.Span {
+            len_slot: rng.below(6u64),
+            start: rng.below(1_000_000u64),
+            end: rng.below(1_000_000u64),
+        })
+    }
+    let tags: Vec<u64> = []
+    let nt: u64 = rng.below(6u64)
+    for _ in 0..nt { tags.push(rng.next()) }
+    let edges: Vec<coag.corpus.EdgeBucket> = []
+    let ne: u64 = rng.below(5u64)
+    for _ in 0..ne {
+        edges.push(coag.corpus.EdgeBucket {
+            slot: rng.below(64u64).to_u32(),
+            bucket: rng.below(4u64).to_u8(),
+        })
+    }
+    let failure: u64 = if rng.below(3u64) == 0u64 { rng.next() } else { 0u64 }
+    let energy: u32 = rng.below(64u64).to_u32()
+    let exec_ns: u64 = rng.next()
+    coag.corpus.Record {
+        draws: draws,
+        spans: spans,
+        tags: tags,
+        edges: edges,
+        failure: failure,
+        energy: energy,
+        exec_ns: exec_ns,
+    }
+}
+
+/// A narrow-width target whose failure does not depend on draw `b`: a mutated out-of-width `b`
+/// still fails once the clamping replay reads it as zero, so a witness that is not canonicalised
+/// drifts on strict replay (the G22 defect class).
+@derive(Copy)
+priv struct G31Narrow {}
+impl coag.campaign.Target for G31Narrow {
+    fn name() -> str { "g31-narrow" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 1u64)
+        let b: u64 = tape.uint_span(0u64, 2u64)
+        let c: u64 = tape.uint_span(0u64, 7u64)
+        if a == 1u64 && c == 5u64 {
+            let id: verify.FailureId = verify.FailureId.in_suite("coag.gates", "g31_narrow", verify.FailureKind.Custom("narrow"))
+            return coag.campaign.Coverage.fail(id, "narrow failure b=${b}")
+        }
+        coag.campaign.Coverage.pass()
+    }
+}
+
+/// The soak fixture: draws three values, reports several edge buckets and fails on one rare pair.
+@derive(Copy)
+priv struct G31Soak {}
+impl coag.campaign.Target for G31Soak {
+    fn name() -> str { "g31-soak" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 15u64)
+        let b: u64 = tape.uint_span(0u64, 15u64)
+        let c: u64 = tape.uint_span(0u64, 63u64)
+        let edges: Vec<coag.corpus.EdgeBucket> = [
+            coag.corpus.EdgeBucket { slot: ((a % 16u64) + (b % 16u64) * 16u64).to_u32(), bucket: 4u8 },
+            coag.corpus.EdgeBucket { slot: (256u64 + (c % 64u64)).to_u32(), bucket: 5u8 },
+            coag.corpus.EdgeBucket { slot: (400u64 + ((a * 17u64 + b) % 64u64)).to_u32(), bucket: 6u8 },
+        ]
+        if a == 7u64 && b == 13u64 {
+            let id: verify.FailureId = verify.FailureId.in_suite("coag.gates", "g31_soak", verify.FailureKind.Custom("soak"))
+            return coag.campaign.Coverage {
+                edges: edges,
+                failure: Option.Some(coag.campaign.Failure { id: id, detail: "soak failure" }),
+                rejected: false,
+            }
+        }
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+priv fn g31_opts(name: str, seed: u64, workers: u64, max_execs: u64, dir: str) -> coag.campaign.Options {
+    coag.campaign.Options {
+        name: name.clone(),
+        seed: seed,
+        workers: workers,
+        max_execs: max_execs,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 4096u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+}
+
+test "gate G31 COG1 round trip is byte identical over random records" {
+    let records: u64 = 256u64
+    let seed: u64 = 0xC0A9_001B_0001u64
+    let checked: u64 = 0u64
+    for i in 0..records {
+        let r: coag.corpus.Record = g31_record(seed, i)
+        let enc: Vec<u8> = coag.corpus.encode(r)
+        let dec: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
+        let enc2: Vec<u8> = coag.corpus.encode(dec)
+        assert enc2.len() == enc.len()
+        assert enc2 == enc
+        assert coag.corpus.id_of(enc2.view_of()) == coag.corpus.id_of(enc.view_of())
+        checked += 1u64
+    }
+    assert checked == records
+    let _ = dbg("G31 roundtrip records=${checked} seed=${seed}")
+}
+
+test "gate G31 store put is idempotent and minimise ignores insertion order" {
+    provide { std.sys.MemFs } {
+        let seed: u64 = 0xC0A9_001B_0002u64
+        let n: u64 = 64u64
+        let a: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: "/g31-cmin-a", max_entries: 4096u64 })?
+        let b: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: "/g31-cmin-b", max_entries: 4096u64 })?
+
+        for i in 0..n {
+            let id: coag.corpus.Id = a.put(g31_record(seed, i))?
+            assert id == coag.corpus.record_id(g31_record(seed, i))
+        }
+        assert a.len() == n
+
+        // Idempotence: re-putting a stored record keeps one entry and returns the same id.
+        let again: coag.corpus.Id = a.put(g31_record(seed, 0u64))?
+        assert again == coag.corpus.record_id(g31_record(seed, 0u64))
+        assert a.len() == n
+
+        // Same record set inserted in a shuffled order.
+        let perm: Vec<u64> = []
+        for i in 0..n { perm.push(i) }
+        let prng: std.rand.Rng = std.rand.seeded(seed ^ 0xABCDu64)
+        let k: u64 = n - 1u64
+        while k > 0u64 {
+            let j: u64 = prng.below(k + 1u64)
+            let tmp: u64 = perm[k]
+            perm[k] = perm[j]
+            perm[j] = tmp
+            k -= 1u64
+        }
+        for p in 0..n {
+            let idx: u64 = perm[p]
+            let id: coag.corpus.Id = b.put(g31_record(seed, idx))?
+            assert id == coag.corpus.record_id(g31_record(seed, idx))
+        }
+        assert b.len() == n
+
+        let ma: coag.corpus.Minimised = a.minimise(coag.corpus.Slots { slots: [] })
+        let mb: coag.corpus.Minimised = b.minimise(coag.corpus.Slots { slots: [] })
+        let ma2: coag.corpus.Minimised = a.minimise(coag.corpus.Slots { slots: [] })
+        assert ma.kept == ma2.kept
+        assert ma.kept == mb.kept
+        assert ma.covered == mb.covered
+        assert ma.kept.len() > 0u64 && ma.kept.len() < n
+        let _ = dbg("G31 cmin entries=${n} kept=${ma.kept.len()} insertion_orders=2")
+    }
+}
+
+test "gate G31 narrow-width mutation witnesses never drift across a deterministic seed fuzz" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let seeds: u64 = 8u64
+                    let execs_per: u64 = 128u64
+                    let total_execs: u64 = 0u64
+                    let total_witnesses: u64 = 0u64
+                    for s in 0..seeds {
+                        let opts: coag.campaign.Options = g31_opts("g31-narrow", 0xC0A9_001B_1000u64 + s, 2u64, execs_per, "/g31-narrow-${s}")
+                        let r: coag.campaign.Run = coag.campaign.run<G31Narrow>(opts)?
+                        assert r.stats.drifts == 0u64
+                        assert r.stats.execs == execs_per
+                        assert r.stats.replayed == r.stats.failures
+                        total_execs += r.stats.execs
+                        total_witnesses += r.failures.len()
+                    }
+                    assert total_witnesses > 0u64
+                    let _ = dbg("G31 narrow_fuzz seeds=${seeds} execs=${total_execs} witnesses=${total_witnesses} drifts=0")
+                }
+            }
+        }
+    }
+}
+
+test "gate G31 soak over 32 seeds has zero drifts replays every witness and grows edges" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let seeds: u64 = 32u64
+                    let execs_per: u64 = 512u64
+                    let total_execs: u64 = 0u64
+                    let total_witnesses: u64 = 0u64
+                    let total_replays: u64 = 0u64
+                    for s in 0..seeds {
+                        let opts: coag.campaign.Options = g31_opts("g31-soak", 0xC0A9_001B_2000u64 + s, 2u64, execs_per, "/g31-soak-${s}")
+                        let r: coag.campaign.Run = coag.campaign.run<G31Soak>(opts)?
+                        assert r.stats.drifts == 0u64
+                        assert r.stats.execs == execs_per
+                        assert r.stats.replayed == r.stats.failures
+                        total_execs += r.stats.execs
+                        total_witnesses += r.failures.len()
+                        for i in 0..r.failures.len() {
+                            let w: coag.campaign.Witness = r.failures[i]
+                            assert w.token.starts_with("bt1_")
+                            let rec: coag.campaign.Run = coag.campaign.replay<G31Soak>(opts, w.token.clone())
+                            assert rec.stats.drifts == 0u64
+                            match rec.proof {
+                                verify.Proof.Violated { id, .. } => assert id == w.id,
+                                _ => assert false,
+                            }
+                            total_replays += 1u64
+                        }
+                    }
+                    assert total_execs == seeds * execs_per
+                    assert total_witnesses > 0u64
+                    assert total_replays == total_witnesses
+
+                    // Deterministic prefix: growing the budget across rounds never lowers the
+                    // cumulative edge coverage or the corpus size.
+                    let ladder_seed: u64 = 0xC0A9_001B_2001u64
+                    let budgets: [u64; 3] = [128u64, 256u64, 512u64]
+                    let prev_edges: u64 = 0u64
+                    let prev_corpus: u64 = 0u64
+                    for bi in 0..3u64 {
+                        let opts: coag.campaign.Options = g31_opts("g31-ladder", ladder_seed, 2u64, budgets[bi], "/g31-ladder-${bi}")
+                        let r: coag.campaign.Run = coag.campaign.run<G31Soak>(opts)?
+                        assert r.stats.drifts == 0u64
+                        assert r.stats.novel_edges >= prev_edges
+                        assert r.stats.corpus_after >= prev_corpus
+                        prev_edges = r.stats.novel_edges
+                        prev_corpus = r.stats.corpus_after
+                    }
+                    assert prev_edges > 0u64
+                    let _ = dbg("G31 soak seeds=${seeds} execs=${total_execs} witnesses=${total_witnesses} replays=${total_replays} drifts=0 ladder_edges=${prev_edges} ladder_corpus=${prev_corpus}")
+                }
+            }
+        }
+    }
+}

@@ -41,6 +41,7 @@ rows:
   - id: R26 status: done gate: G26 deps: [R24, R25]  est_agent_days: 0.5  lane: cli
   - id: R27 status: todo gate: G27 deps: [R26]  est_agent_days: 1  lane: cli   # coag.cli rebuilt on aorte (issue #5, scoped with AORT-1)
   - id: R28 status: todo gate: G28 deps: [R27]  est_agent_days: 0.5  lane: cli  # thrombin for CLI error reporting
+  - id: R31 status: gated gate: G31 deps: [R1, R2, R22]  est_agent_days: 1  lane: soak  # invariants and soak
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -528,3 +529,20 @@ the ones that actually run; `demo_campaign` keeps its G24 defaults.
 rendered output contains the premise line, a `FAIL` block with the readable witness `"10"`,
 its `FailureId` and `bt1_` token, and the replay confirmation; rendering is deterministic,
 colour strips back to plain, and `NO_COLOR` forces plain (`evidence/G26.md`).
+
+---
+
+## R31 — invariants and soak
+
+**Depends:** R1, R2, R22. **Est:** 1 agent-day. **Lane:** soak (`gates/g31.blood`,
+`evidence/G31.md`).
+
+Deliver property and soak tests over the shipped campaign/corpus invariants: COG1 encode/decode
+round-trip over random records, store `put` idempotence and insertion-order-independent
+`minimise`, narrow-width mutated witness canonicalisation over a deterministic seed fuzz, and a
+short soak (32 seeds x 512 execs) checking zero drifts, serial witness replays and non-decreasing
+edge coverage across an increasing-budget ladder.
+
+**Gate G31** — `blood test -k 'gate G31'`: all four property/soak tests pass; the soak records
+zero drifts, replays every witness through `coag.campaign.replay` to the same `FailureId`, and the
+budget ladder never lowers cumulative novel edges or corpus size (`evidence/G31.md`).
