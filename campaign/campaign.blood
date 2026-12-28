@@ -232,41 +232,68 @@ priv fn bucket_count(b: u8) -> u8 {
     else { 128u8 }
 }
 
+priv fn slot_bucket(cand: [coag.corpus.EdgeBucket], s: u32) -> u8 {
+    let lo: u64 = 0u64
+    let hi: u64 = cand.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        if cand[mid].slot < s {
+            lo = mid + 1u64
+        } else if cand[mid].slot > s {
+            hi = mid
+        } else {
+            return cand[mid].bucket
+        }
+    }
+    0u8
+}
+
+/// Folds an untrusted target edge list into `marks` (one byte per 64 KiB map slot) and a sorted
+/// unique slot list, ignoring slots outside the map and bucket-0 entries.
+priv fn accumulate_edges(cand: [coag.corpus.EdgeBucket], mut marks: Vec<u8>, mut touched: Vec<u32>) {
+    for i in 0..cand.len() {
+        let e: coag.corpus.EdgeBucket = cand[i]
+        if e.bucket > 0u8 && e.slot.to_u64() < coag.cov.EDGE_SLOTS {
+            let idx: u64 = e.slot.to_u64()
+            if marks[idx] == 0u8 { touched.push(e.slot) }
+            if e.bucket > marks[idx] { marks[idx] = e.bucket }
+        }
+    }
+    std.slice.sort_u32(mut touched)
+}
+
+priv fn drain_edges(mut marks: Vec<u8>, touched: [u32]) -> Vec<coag.corpus.EdgeBucket> {
+    let out: Vec<coag.corpus.EdgeBucket> = []
+    for i in 0..touched.len() {
+        let s: u32 = touched[i]
+        let idx: u64 = s.to_u64()
+        out.push(coag.corpus.EdgeBucket { slot: s, bucket: marks[idx] })
+        marks[idx] = 0u8
+    }
+    out
+}
+
+priv fn normalise_edges(cand: [coag.corpus.EdgeBucket]) -> Vec<coag.corpus.EdgeBucket> {
+    let marks: Vec<u8> = Vec.filled(coag.cov.EDGE_SLOTS, 0u8)
+    let touched: Vec<u32> = []
+    coag.campaign.accumulate_edges(cand, mut marks, mut touched)
+    coag.campaign.drain_edges(mut marks, touched.view_of())
+}
+
 priv fn novel_edges(cand: [coag.corpus.EdgeBucket], slots: [u32]) -> Vec<coag.corpus.EdgeBucket> {
     let out: Vec<coag.corpus.EdgeBucket> = []
     for i in 0..slots.len() {
         let s: u32 = slots[i]
-        let best: u8 = 0u8
-        for j in 0..cand.len() {
-            if cand[j].slot == s && cand[j].bucket > best { best = cand[j].bucket }
-        }
+        let best: u8 = coag.campaign.slot_bucket(cand, s)
         if best > 0u8 { out.push(coag.corpus.EdgeBucket { slot: s, bucket: best }) }
-    }
-    let i: u64 = 1u64
-    while i < out.len() {
-        let v: coag.corpus.EdgeBucket = out[i]
-        let j: u64 = i
-        while j > 0u64 && (out[j - 1u64].slot > v.slot || (out[j - 1u64].slot == v.slot && out[j - 1u64].bucket > v.bucket)) {
-            out[j] = out[j - 1u64]
-            j -= 1u64
-        }
-        out[j] = v
-        i += 1u64
     }
     out
 }
 
 priv fn sorted_buckets(cand: [coag.corpus.EdgeBucket]) -> Vec<coag.corpus.EdgeBucket> {
-    let slots: Vec<u32> = []
-    for i in 0..cand.len() {
-        let s: u32 = cand[i].slot
-        let seen: bool = false
-        for j in 0..slots.len() {
-            if slots[j] == s { seen = true }
-        }
-        if !seen { slots.push(s) }
-    }
-    coag.campaign.novel_edges(cand, slots.view_of())
+    let out: Vec<coag.corpus.EdgeBucket> = []
+    for i in 0..cand.len() { out.push(cand[i]) }
+    out
 }
 
 priv fn bit_mask(v: u64) -> u64 {
@@ -305,6 +332,8 @@ priv fn worker_slice<T: Target>(
     let overlapped: u64 = 0u64
     let budget_exceeded: bool = false
     let timer: std.time.Timer = std.time.Timer.start()
+    let marks: Vec<u8> = Vec.filled(coag.cov.EDGE_SLOTS, 0u8)
+    let touched_slots: Vec<u32> = []
     let i: u64 = lo
     while i < hi {
         if cancel.is_cancelled() { break }
@@ -342,11 +371,14 @@ priv fn worker_slice<T: Target>(
         }
         let draws: Vec<u64> = std.Tape.used_draws(tape)
         let has_failure: bool = cov.failure is .Some
+        coag.campaign.accumulate_edges(cov.edges.view_of(), mut marks, mut touched_slots)
+        let norm_edges: Vec<coag.corpus.EdgeBucket> = coag.campaign.drain_edges(mut marks, touched_slots.view_of())
+        touched_slots.clear()
         let tr: TrialResult = TrialResult {
             index: spec.index,
             pick_index: spec.pick_index,
             rejected: cov.rejected,
-            edges: cov.edges,
+            edges: norm_edges,
             failure: cov.failure,
             draws: draws,
         }
@@ -903,7 +935,8 @@ pub fn coag.campaign.replay<T: Target>(options: Options, token: str) -> Run {
     }
     let rejected: bool = cov.rejected
     if rejected { stats.rejected = 1u64 } else { stats.accepted = 1u64 }
-    stats.novel_edges = cov.edges.len()
+    let norm_edges: Vec<coag.corpus.EdgeBucket> = coag.campaign.normalise_edges(cov.edges.view_of())
+    stats.novel_edges = norm_edges.len()
     let failed: Option<Failure> = move cov.failure
     match move failed {
         .Some(fail) => {
@@ -916,7 +949,7 @@ pub fn coag.campaign.replay<T: Target>(options: Options, token: str) -> Run {
                 draws: draws,
                 worker: 0u64,
                 iteration: 0u64,
-                edges: cov.edges.clone(),
+                edges: norm_edges,
                 record: Option.None,
             }
             stats.failures = 1u64

@@ -198,6 +198,9 @@ pub fn coag.corpus.decode(bytes: [u8]) -> Record fails { Error } {
     for _ in 0..n_spans {
         let len_slot: u64 = std.bytes.load_u32_le(bytes, at).to_u64()
         let start: u64 = std.bytes.load_u32_le(bytes, at + 4u64).to_u64()
+        if len_slot > draws.len() || start > draws.len() {
+            fail Error.Corrupt { at: at, why: "span out of range" }
+        }
         spans.push(std.tape.Span { len_slot: len_slot, start: start, end: start })
         at += 8u64
     }
@@ -427,7 +430,12 @@ pub fn coag.corpus.Store.open(options: Options) -> Store needs { std.sys.Fs } fa
             at = body_at + flen
         }
     }
-    let next_seg: u32 = if have_seg { max_seg + 1u32 } else { 0u32 }
+    let next_seg: u32 = if have_seg {
+        if max_seg == std.u32.MAX { fail Error.Corrupt { at: 0u64, why: "segment index overflow" } }
+        max_seg + 1u32
+    } else {
+        0u32
+    }
     Store {
         dir: dir,
         max_entries: options.max_entries,
@@ -439,6 +447,13 @@ pub fn coag.corpus.Store.open(options: Options) -> Store needs { std.sys.Fs } fa
 
 /// Stores `r`, returning its content id. Idempotent: a record already present is not written.
 pub fn coag.corpus.Store.put(mut s: Store, move r: Record) -> Id needs { std.sys.Fs } fails { Error } {
+    if r.draws.len() > std.u32.MAX.to_u64()
+        || r.spans.len() > 65535u64
+        || r.tags.len() > 65535u64
+        || r.edges.len() > 65535u64
+    {
+        fail Error.Corrupt { at: 0u64, why: "record exceeds COG1 field width" }
+    }
     let body: Vec<u8> = coag.corpus.encode(r)
     let id: Id = coag.corpus.id_of(body.view_of())
     if has_id(s.ids.view_of(), id) { return id }

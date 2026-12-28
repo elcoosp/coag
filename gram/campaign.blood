@@ -75,6 +75,7 @@ pub fn coag.gram.derive<C: Check>(mut tape: std.Tape) -> Option<Vec<u8>> {
         Error.Duplicate { .. } => Option.None,
         Error.UnknownRule { .. } => Option.None,
         Error.Unproductive { .. } => Option.None,
+        Error.Limit { .. } => Option.None,
     }
     match parsed {
         .Some(g) => Option.Some(coag.gram.dir(g, mut tape, C.max_depth())),
