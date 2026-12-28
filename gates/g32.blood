@@ -1,0 +1,129 @@
+namespace coag.gates
+
+/// Deterministic in-range COG1 record for the mutation pass: everything decode accepts is produced
+/// by the encoder, so any rejection below comes from the mutation alone.
+priv fn g32_record(seed: u64, i: u64) -> coag.corpus.Record {
+    let rng: std.rand.Rng = std.rand.seeded(seed ^ i.wrapping_mul(0x9E37_79B9_7F4A_7C15u64))
+    let draws: Vec<u64> = []
+    let nd: u64 = rng.below(9u64)
+    for _ in 0..nd { draws.push(rng.next()) }
+    let spans: Vec<std.tape.Span> = []
+    let ns: u64 = rng.below(3u64)
+    for _ in 0..ns {
+        let len_slot: u64 = rng.below(nd + 1u64)
+        let start: u64 = rng.below(nd + 1u64)
+        spans.push(std.tape.Span { len_slot: len_slot, start: start, end: start })
+    }
+    let tags: Vec<u64> = []
+    let nt: u64 = rng.below(3u64)
+    for _ in 0..nt { tags.push(rng.next()) }
+    let edges: Vec<coag.corpus.EdgeBucket> = []
+    let ne: u64 = rng.below(3u64)
+    for _ in 0..ne {
+        edges.push(coag.corpus.EdgeBucket { slot: rng.below(64u64).to_u32(), bucket: rng.below(4u64).to_u8() })
+    }
+    let failure: u64 = if rng.below(2u64) == 0u64 { rng.next() } else { 0u64 }
+    coag.corpus.Record {
+        draws: draws,
+        spans: spans,
+        tags: tags,
+        edges: edges,
+        failure: failure,
+        energy: rng.below(32u64).to_u32(),
+        exec_ns: rng.next(),
+    }
+}
+
+/// One structural mutation: truncate, flip a bit in place, or append a stray byte.
+priv fn g32_mutate(enc: Vec<u8>, seed: u64, j: u64) -> Vec<u8> {
+    let rng: std.rand.Rng = std.rand.seeded(seed ^ j.wrapping_mul(0x9E37_79B9_7F4A_7C15u64))
+    let out: Vec<u8> = enc.clone()
+    let len: u64 = out.len()
+    if len == 0u64 { return out }
+    match rng.below(3u64) {
+        0u64 => {
+            let keep: u64 = rng.below(len)
+            let cut: Vec<u8> = []
+            for i in 0..keep { cut.push(out[i]) }
+            cut
+        },
+        1u64 => {
+            let pos: u64 = rng.below(len)
+            out[pos] = out[pos] ^ (1u8 << rng.below(8u64).to_u8())
+            out
+        },
+        _ => {
+            out.push(rng.below(256u64).to_u8())
+            out
+        },
+    }
+}
+
+test "gate G32 mutated COG1 bytes never escape the decoder error set and re-encode stably" {
+    let rounds: u64 = 128u64
+    let per_round: u64 = 32u64
+    let seed: u64 = 0xC0A9_0032_0001u64
+    let accepted: u64 = 0u64
+    let refused: u64 = 0u64
+    for i in 0..rounds {
+        let base: Vec<u8> = coag.corpus.encode(g32_record(seed, i))
+        for j in 0..per_round {
+            let mutated: Vec<u8> = g32_mutate(base, seed, i * per_round + j)
+            let outcome: u8 = try {
+                let rec: coag.corpus.Record = coag.corpus.decode(mutated.view_of())?
+                let enc: Vec<u8> = coag.corpus.encode(rec)
+                let rec2: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
+                let enc2: Vec<u8> = coag.corpus.encode(rec2)
+                assert enc2 == enc
+                0u8
+            } catch {
+                e => if e is coag.corpus.Error.Corrupt { .. } { 1u8 } else { 2u8 },
+            }
+            assert outcome != 2u8
+            if outcome == 0u8 { accepted += 1u64 } else { refused += 1u64 }
+        }
+    }
+    assert accepted + refused == rounds * per_round
+    assert refused > 0u64
+    let _ = dbg("G32 mutations=${rounds * per_round} accepted=${accepted} refused=${refused} seed=${seed}")
+}
+
+test "gate G32 extended soak over 64 seeds at four workers has zero drifts and replays every witness" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let seeds: u64 = 64u64
+                    let execs_per: u64 = 512u64
+                    let total_execs: u64 = 0u64
+                    let total_witnesses: u64 = 0u64
+                    let total_replays: u64 = 0u64
+                    for s in 0..seeds {
+                        let opts: coag.campaign.Options = g31_opts("g32-soak", 0xC0A9_0032_4000u64 + s, 4u64, execs_per, "/g32-soak-${s}")
+                        let r: coag.campaign.Run = coag.campaign.run<G31Soak>(opts)?
+                        assert r.stats.drifts == 0u64
+                        assert r.stats.execs == execs_per
+                        assert r.stats.replayed == r.stats.failures
+                        total_execs += r.stats.execs
+                        total_witnesses += r.failures.len()
+                        for i in 0..r.failures.len() {
+                            let w: coag.campaign.Witness = r.failures[i]
+                            assert w.token.starts_with("bt1_")
+                            let rec: coag.campaign.Run = coag.campaign.replay<G31Soak>(opts, w.token.clone())
+                            assert rec.stats.drifts == 0u64
+                            match rec.proof {
+                                verify.Proof.Violated { id, .. } => assert id == w.id,
+                                _ => assert false,
+                            }
+                            total_replays += 1u64
+                        }
+                    }
+                    assert total_execs == seeds * execs_per
+                    assert total_witnesses > 0u64
+                    assert total_replays == total_witnesses
+                    let _ = dbg("G32 extended soak seeds=${seeds} execs=${total_execs} witnesses=${total_witnesses} replays=${total_replays} drifts=0")
+                }
+            }
+        }
+    }
+}
