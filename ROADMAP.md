@@ -41,6 +41,7 @@ rows:
   - id: R26 status: done gate: G26 deps: [R24, R25]  est_agent_days: 0.5  lane: cli
   - id: R27 status: todo gate: G27 deps: [R26]  est_agent_days: 1  lane: cli   # coag.cli rebuilt on aorte (issue #5, scoped with AORT-1)
   - id: R28 status: todo gate: G28 deps: [R27]  est_agent_days: 0.5  lane: cli  # thrombin for CLI error reporting
+  - id: R30 status: active gate: G30 deps: [R21, R2]  est_agent_days: 0.5  lane: report
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -528,3 +529,23 @@ the ones that actually run; `demo_campaign` keeps its G24 defaults.
 rendered output contains the premise line, a `FAIL` block with the readable witness `"10"`,
 its `FailureId` and `bt1_` token, and the replay confirmation; rendering is deterministic,
 colour strips back to plain, and `NO_COLOR` forces plain (`evidence/G26.md`).
+
+---
+
+## R30 — honest benchmarks vs `blood test --fuzz`
+
+**Depends:** R21, R2. **Est:** 0.5 agent-day. **Lane:** report (`cli/api/bench.blood`,
+`docs/BENCHMARKS.md`, `gates/g30.blood`, `evidence/G30.md`).
+
+Deliver a reproducible committed harness comparing `coag.campaign` against Blood's built-in VM
+fuzzer (`blood test --fuzz 2s`) on the same target expressed twice: a `coag.campaign.Target`
+(`coag.cli.api.BenchTarget`) and a `(seed, mut tape)` property test, both checking the JSON-number
+rule on a 1..=4 digit draw. Measure exec/s at 1 and 8 workers with corpus on and off, a tiny
+256-exec budget, fuzz `2s` / `256` / `50` candidate budgets, and startup overhead. Record hardware,
+exact commands and raw output. State plainly where coag loses (corpus-on cost, 8-worker scaling
+under contention, no automatic basic-block coverage) and that the comparison has a native-vs-VM
+confound.
+
+**Gate G30** — `blood test -k 'gate G30'`: the harness runs and prints the table (no timing
+thresholds asserted); the `G30:TABLE` block in `docs/BENCHMARKS.md` matches `evidence/G30.md`;
+`docs/BENCHMARKS.md` has a `Where coag loses` section.

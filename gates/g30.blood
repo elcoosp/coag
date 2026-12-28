@@ -1,0 +1,110 @@
+namespace coag.gates
+
+priv const G30_EXECS: u64 = 2_000u64
+priv const G30_TINY_EXECS: u64 = 256u64
+priv const G30_REPS: u64 = 5u64
+priv const G30_SEED: u64 = 0xC0A9_0030u64
+
+/// One benchmark cell: a label, the worker count, whether a corpus is on, and the exec budget.
+priv struct G30Case {
+    priv label: str,
+    priv workers: u64,
+    priv corpus_on: bool,
+    priv execs: u64,
+}
+
+/// The cells the harness measures: 1 and 8 workers with the corpus on and off, plus a tiny
+/// 256-exec budget at 1 worker where startup and per-run overhead dominate.
+priv fn g30_cases() -> Vec<G30Case> {
+    [
+        G30Case { label: "coag-1w-corpus", workers: 1u64, corpus_on: true, execs: G30_EXECS },
+        G30Case { label: "coag-8w-corpus", workers: 8u64, corpus_on: true, execs: G30_EXECS },
+        G30Case { label: "coag-1w-bare", workers: 1u64, corpus_on: false, execs: G30_EXECS },
+        G30Case { label: "coag-8w-bare", workers: 8u64, corpus_on: false, execs: G30_EXECS },
+        G30Case { label: "coag-1w-256", workers: 1u64, corpus_on: true, execs: G30_TINY_EXECS },
+    ]
+}
+
+priv fn g30_options(c: G30Case, rep: u64) -> coag.campaign.Options {
+    let cap: u64 = if c.corpus_on { 256u64 } else { 0u64 }
+    coag.campaign.Options {
+        name: "bench-json",
+        seed: G30_SEED,
+        workers: c.workers,
+        max_execs: c.execs,
+        max_secs: 0u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: "/g30-${c.label}-${rep}", max_entries: cap },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+}
+
+/// Runs one cell `G30_REPS` times and returns its best exec/s plus the elapsed ns of that best
+/// run. The best (rather than mean) rate is the least load-sensitive summary on a shared host.
+priv fn g30_best(c: G30Case) -> (u64, u64, u64, u64) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+    let best_rate: u64 = 0u64
+    let best_elapsed: u64 = 0u64
+    let best_execs: u64 = 0u64
+    let best_edges: u64 = 0u64
+    let rep: u64 = 0u64
+    while rep < G30_REPS {
+        let row: coag.cli.api.BenchRow = coag.cli.api.bench<coag.cli.api.BenchTarget>(coag.gates.g30_options(c, rep))?
+        if row.exec_per_s > best_rate {
+            best_rate = row.exec_per_s
+            best_elapsed = row.elapsed_ns
+            best_execs = row.execs
+            best_edges = row.edges
+        }
+        rep += 1u64
+    }
+    (best_rate, best_elapsed, best_execs, best_edges)
+}
+
+test "gate G30 benchmark harness runs and prints the comparison table" {
+    let lines: Vec<str> = []
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let cases: Vec<G30Case> = coag.gates.g30_cases()
+                    for i in 0..cases.len() {
+                        let c: G30Case = cases[i]
+                        let (rate, elapsed, execs, edges): (u64, u64, u64, u64) = coag.gates.g30_best(c)?
+                        let line: str = "G30 row ${c.label} workers=${c.workers} corpus=${c.corpus_on} execs=${execs} elapsed_ns=${elapsed} exec_per_s=${rate} edges=${edges}"
+                        let _ = dbg(line.clone())
+                        lines.push(line)
+                        assert execs == c.execs
+                        assert rate > 0u64
+                    }
+                }
+            }
+        }
+    }
+    let table: str = std.text.join(lines, "\n")
+    assert std.text.contains(table, "coag-1w-corpus")
+    assert std.text.contains(table, "coag-8w-corpus")
+    assert std.text.contains(table, "coag-1w-bare")
+    assert std.text.contains(table, "coag-8w-bare")
+    assert std.text.contains(table, "coag-1w-256")
+}
+
+priv fn g30_between(text: str, start: str, end: str) -> str {
+    let parts: Vec<str> = std.text.split(text, start)
+    if parts.len() < 2u64 { return "" }
+    let tail: Vec<str> = std.text.split(parts[1u64], end)
+    if tail.len() == 0u64 { return "" }
+    tail[0u64].clone()
+}
+
+test "gate G30 docs and evidence tables match" {
+    provide { std.sys.SystemFs } {
+        let doc: str = std.sys.Fs.read_text("docs/BENCHMARKS.md")?
+        let ev: str = std.sys.Fs.read_text("evidence/G30.md")?
+        let a: str = coag.gates.g30_between(doc, "<!-- G30:TABLE:START -->", "<!-- G30:TABLE:END -->")
+        let b: str = coag.gates.g30_between(ev, "<!-- G30:TABLE:START -->", "<!-- G30:TABLE:END -->")
+        let _ = dbg(a.clone())
+        assert std.text.contains(a, "blood test --fuzz 2s")
+        assert a == b
+        assert std.text.contains(doc, "Where coag loses")
+    }
+}
