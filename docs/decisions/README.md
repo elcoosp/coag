@@ -20,3 +20,4 @@ never by renaming a file.
 | [ADR-012](ADR-012-campaign-simhost-wiring.md) | `coag.campaign` per-trial `std.sim.SimHost` wiring | accepted | R14 (campaign) |
 | [ADR-013](ADR-013-race-campaign.md) | race campaigns: seeded exploration with oracle-confirmed, deduplicated witnesses | accepted | R15 (sched) |
 | [ADR-014](ADR-014-grammar-campaign-adapter.md) | grammar campaign adapter: a `Check` trait and a shrinking wrapper | accepted | R16 (gram) |
+| [ADR-015](ADR-015-security-hardening.md) | security hardening for untrusted inputs: grammar `Limit` variant and bounded parsers | accepted | R29 (security) |

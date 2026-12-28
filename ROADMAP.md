@@ -41,6 +41,7 @@ rows:
   - id: R26 status: done gate: G26 deps: [R24, R25]  est_agent_days: 0.5  lane: cli
   - id: R27 status: todo gate: G27 deps: [R26]  est_agent_days: 1  lane: cli   # coag.cli rebuilt on aorte (issue #5, scoped with AORT-1)
   - id: R28 status: todo gate: G28 deps: [R27]  est_agent_days: 0.5  lane: cli  # thrombin for CLI error reporting
+  - id: R29 status: active gate: G29 deps: [R1, R2, R6, R7, R10]  est_agent_days: 1  lane: security
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -528,3 +529,25 @@ the ones that actually run; `demo_campaign` keeps its G24 defaults.
 rendered output contains the premise line, a `FAIL` block with the readable witness `"10"`,
 its `FailureId` and `bt1_` token, and the replay confirmation; rendering is deterministic,
 colour strips back to plain, and `NO_COLOR` forces plain (`evidence/G26.md`).
+
+---
+
+## R29 — security: threat model, parser audit, adversarial corpus
+
+**Depends:** R1, R2, R6, R7, R10. **Est:** 1 agent-day. **Lane:** security (`docs/THREAT-MODEL.md`,
+`docs/SECURITY-AUDIT.md`, `gates/g29.blood`, `evidence/G29.md`).
+
+Deliver a threat model for everything coag accepts from outside its trust boundary, a per-parser
+audit of the COG1 corpus decoder and store frame scanner, the EBNF reader and derivation engine,
+the ledger/SARIF codec, the CLI argument surface, and hostile-target outputs; fix every reachable
+trap or unbounded-work path at its root; and add a deterministic adversarial-corpus regression gate
+(`gates/g29.blood`) covering truncated/oversized/overflowing/non-canonical COG1 inputs, valid-CRC
+garbage frames, out-of-range spans and edge slots, deep/cyclic/explosive grammars, JSON injection
+strings and hostile ledger lines, malformed `bt1_` tokens, and a target returning huge edge vectors
+and huge detail strings.
+
+**Gate G29** — `blood test -k 'gate G29'`: every adversarial input returns a named `Error` variant
+or a bounded `Option.None`/`Unknown` result, never a trap, OOB index, integer overflow, or
+unbounded allocation; the deterministic random-byte corpus loop never traps; JSON/SARIF output
+round-trips hostile strings; hostile ledger lines and `bt1_` tokens fail cleanly; and a hostile
+target's ledger/stats stay bounded (measured numbers in `evidence/G29.md`).
