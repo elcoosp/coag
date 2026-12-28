@@ -44,6 +44,7 @@ rows:
   - id: R31 status: done gate: G31 deps: [R1, R2, R22]  est_agent_days: 1  lane: soak  # invariants and soak
   - id: R29 status: done gate: G29 deps: [R1, R2, R6, R7, R10]  est_agent_days: 1  lane: security
   - id: R30 status: done gate: G30 deps: [R21, R2]  est_agent_days: 0.5  lane: report
+  - id: R32 status: done gate: G32 deps: [R29, R31]  est_agent_days: 0.5  lane: security  # post-0.0.26 hardening pass
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -584,3 +585,17 @@ confound.
 **Gate G30** — `blood test -k 'gate G30'`: the harness runs and prints the table (no timing
 thresholds asserted); the `G30:TABLE` block in `docs/BENCHMARKS.md` matches `evidence/G30.md`;
 `docs/BENCHMARKS.md` has a `Where coag loses` section.
+
+## R32 — post-0.0.26 hardening pass
+
+**Depends:** R29, R31. **Est:** 0.5 agent-day. **Lane:** security (`gates/g32.blood`,
+`evidence/G32.md`).
+
+Re-run the security and soak lanes on the 0.0.26 toolchain and add the two inputs the 0.0.26 upgrade
+made new: structural mutations of an encoded COG1 record (truncate, bit flip, trailing byte) and a
+wider soak (64 seeds at four workers). The mutated bytes must land in `Error.Corrupt` or decode and
+re-encode to themselves; the soak must keep zero drifts and replay every witness.
+
+**Gate G32** — `blood test -k 'gate G32'`: 4096 mutated encodings all accepted-and-stable or refused as
+`Error.Corrupt`; the 64-seed soak shows zero drifts and 100 % strict replays (numbers in
+`evidence/G32.md`).

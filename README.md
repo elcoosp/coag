@@ -11,7 +11,7 @@
     <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.26-B3122E?style=flat-square" alt="Blood toolchain 0.0.26"/></a>
     <a href="docs/STATUS.md"><img src="https://img.shields.io/badge/tests-164%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
     <a href="docs/CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
-    <a href="evidence/"><img src="https://img.shields.io/badge/gates-85%20passing-brightgreen?style=flat-square" alt="Gates passing"/></a>
+    <a href="evidence/"><img src="https://img.shields.io/badge/gates-87%20passing-brightgreen?style=flat-square" alt="Gates passing"/></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> •
