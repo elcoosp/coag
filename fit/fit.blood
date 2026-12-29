@@ -52,6 +52,12 @@ pub struct Fit {
     priv cursor: u64,
     priv hits: Vec<HitCount>,
     priv marks: Vec<Mark>,
+    priv ids_cache: Vec<coag.corpus.Id>,
+    priv scores_cache: Vec<f64>,
+    priv cache_valid: bool,
+    priv cache_len: u64,
+    priv cache_edges: f64,
+    priv cache_semantic: f64,
 }
 
 /// A fresh selector whose stream starts at `seed` (the campaign seed).
@@ -61,6 +67,12 @@ pub fn Fit.new(seed: u64) -> Fit {
         cursor: 0u64,
         hits: [],
         marks: [],
+        ids_cache: [],
+        scores_cache: [],
+        cache_valid: false,
+        cache_len: 0u64,
+        cache_edges: 0.0,
+        cache_semantic: 0.0,
     }
 }
 
@@ -204,20 +216,13 @@ pub fn coag.fit.record(mut f: Fit, pick: Pick, novelty: coag.cov.Novelty) {
     }
 }
 
-priv fn record_energy(s: Schedule, f: Fit, corp: view coag.corpus.Store, id: coag.corpus.Id) -> u32 {
-    let sc: f64 = match corp.get(id) {
-        .Some(rec) => record_score(s, rec),
-        .None => 0.0,
-    }
-    coag.fit.energy(s, f.hits_of(id), sc)
-}
-
-priv fn max_energy_index(s: Schedule, f: Fit, corp: view coag.corpus.Store, ids: [coag.corpus.Id]) -> u64 {
+priv fn max_energy_index(s: Schedule, f: Fit, ids: [coag.corpus.Id], scores: [f64]) -> u64 {
     let best_i: u64 = 0u64
     let best_e: u32 = 0u32
     let have: bool = false
     for i in 0..ids.len() {
-        let e: u32 = record_energy(s, f, corp, ids[i])
+        let sc: f64 = if i < scores.len() { scores[i] } else { 0.0 }
+        let e: u32 = coag.fit.energy(s, f.hits_of(ids[i]), sc)
         if !have || e > best_e {
             best_i = i
             best_e = e
@@ -288,10 +293,24 @@ priv fn rarest_index(f: Fit, corp: view coag.corpus.Store, ids: [coag.corpus.Id]
 
 /// Selects the next parent and its energy from the corpus under `s`.
 pub fn coag.fit.next(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> Pick {
-    let ids: Vec<coag.corpus.Id> = corp.ids()
-    let n: u64 = ids.len()
+    let n: u64 = coag.corpus.Store.len(corp)
     if n == 0u64 {
         return Pick { parent: .None, mutations: 1u32, energy: 1u32 }
+    }
+    if !f.cache_valid || f.cache_len != n || f.cache_edges != s.edges || f.cache_semantic != s.semantic {
+        f.ids_cache = corp.ids()
+        f.scores_cache = []
+        for i in 0..f.ids_cache.len() {
+            let sc: f64 = match corp.get(f.ids_cache[i]) {
+                .Some(rec) => record_score(s, rec),
+                .None => 0.0,
+            }
+            f.scores_cache.push(sc)
+        }
+        f.cache_valid = true
+        f.cache_len = n
+        f.cache_edges = s.edges
+        f.cache_semantic = s.semantic
     }
     let idx: u64 = if s.mode == .Explore {
         let at: u64 = f.cursor % n
@@ -299,15 +318,16 @@ pub fn coag.fit.next(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> P
         at
     } else if f.rng.unit() < s.explore_ratio {
         if s.mode == .Rare {
-            rarest_index(f, corp, ids.view_of())
+            rarest_index(f, corp, f.ids_cache.view_of())
         } else {
             f.rng.below(n)
         }
     } else {
-        max_energy_index(s, f, corp, ids.view_of())
+        max_energy_index(s, f, f.ids_cache.view_of(), f.scores_cache.view_of())
     }
-    let id: coag.corpus.Id = ids[idx]
-    let e: u32 = record_energy(s, f, corp, id)
+    let id: coag.corpus.Id = f.ids_cache[idx]
+    let sc: f64 = if idx < f.scores_cache.len() { f.scores_cache[idx] } else { 0.0 }
+    let e: u32 = coag.fit.energy(s, f.hits_of(id), sc)
     let mutations: u32 = if e == 0u32 { 1u32 } else { e }
     Pick { parent: .Some(id), mutations: mutations, energy: e }
 }
