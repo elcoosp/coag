@@ -1,6 +1,6 @@
 # Benchmarks — the campaign, a plain native driver, and `blood test --fuzz`
 
-Date: 2026-12-29 · Code commit: `48fa86b` (R42) · Toolchain: `blood 0.0.26 (#26b18274, store vintage #33f2e756)`
+Date: 2026-12-30 · Code commit: `eb3197b` (R43) · Toolchain: `blood 0.0.26 (#26b18274, store vintage #33f2e756)`
 
 Host: Mac mini, **Apple M4**, **10 logical CPUs** (`sysctl -n machdep.cpu.brand_string` / `hw.ncpu`), macOS arm64.
 The machine is shared. Every comparative number here is an **ABBA-interleaved** pair sequence
@@ -15,15 +15,16 @@ same 2,000 executions, both sides native-compiled in the same test binary:
 | side | median exec/s | min – max | spread |
 |---|---|---|---|
 | plain native driver (`coag.cli.api.bench_plain`: fresh tape per iteration, no corpus, no coverage merge, no fitness) | **10,180,292** | 5,752,631 – 10,621,856 | 1.84× |
-| coag campaign, 1 worker, corpus on (`coag.campaign.run<BenchTarget>`) | **1,016,324** | 928,163 – 1,026,869 | 1.11× |
-| ratio (driver ÷ campaign) | **10.0×** | | |
+| coag campaign, 1 worker, corpus on (`coag.campaign.run<BenchTarget>`) | **1,550,286** | 1,509,243 – 1,561,482 | 1.03× |
+| ratio (driver ÷ campaign) | **6.6×** | | |
 
 The plain-driver median is from `blood test -k 'gate G41 ABBA' --show-output` (gate G41, load
-**15.9 → 13.9**). The campaign median is the R42 ABBA (5 pairs, best-of-5 G40 cell per sample,
-load **35.9 → 35.0**; evidence/G42.md): the same base `639a841` measured **476,720** exec/s in
-that window and `48fa86b` measured **1,016,324** (2.13×). The ratio is the price of what coag
-adds, not a score for either side; the post-R42 1-worker corpus-on gate pass measured
-**1,030,971** exec/s at load ~35.
+**15.9 → 13.9**). The campaign median is the R43 ABBA (5 pairs, best-of-5 G40 cell per sample,
+load **33.3 → 36.9**; evidence/G43.md): the same base `81260ce` (the R42 headline commit)
+measured **1,018,567** exec/s in that window and `eb3197b` measured **1,550,286** (1.52×). R42
+had moved the base from 476,720 to 1,016,324 in its own loaded window (2.13×, evidence/G42.md).
+The ratio is the price of what coag adds, not a score for either side; the post-R43 1-worker
+corpus-on gate pass measured **1,543,458** exec/s at load ~37 (bare ratio 74%).
 
 `blood test --fuzz` runs the same property in the VM interpreter (it refuses native, `--engine vm`),
 so its exec/s is recorded below for reference only and is **not** the headline comparison.
@@ -83,13 +84,16 @@ from **0.77–1.00 ms** per round (open/write/close per record) to **0.35–0.38
 batch) — 2.2× on the put path. All numbers are snapshots under a shared, loaded host; the gate
 asserts only structural facts, no timing thresholds.
 
-Post-R37/R40/R42 note: the table above is the last quiet-window snapshot (post-R35 coag cells).
-R37's adaptive round ramp recovered 37 novel edges at ~0.49x of that rate, R40's cached
+Post-R37/R40/R42/R43 note: the table above is the last quiet-window snapshot (post-R35 coag
+cells). R37's adaptive round ramp recovered 37 novel edges at ~0.49x of that rate, R40's cached
 `coag.fit.next` brought the 1-worker corpus-on cell back to **607,679 exec/s** with the 37 edges
-kept (ABBA at load ~19, evidence/G40.md), and R42's coordinator fast paths (fold, planner
+kept (ABBA at load ~19, evidence/G40.md), R42's coordinator fast paths (fold, planner
 parent/energy caches, worker mutation buffers, O(1) store bytes, direct 1-worker dispatch)
-pushed it to **1,016,324 exec/s** median in the loaded ABBA (2.13× over the 476,720 base in the
-same window; evidence/G42.md).
+pushed it to **1,016,324 exec/s** median in its loaded ABBA (2.13× over the 476,720 base;
+evidence/G42.md), and R43's second pass (inline single-worker execute+fold, uniform-slot commit,
+indexed parent/hit tallies, direct mutation-buffer tape replay, lazy mark/run allocation)
+pushed it to **1,550,286 exec/s** median (1.52× over the 1,018,567 base in the same window;
+evidence/G43.md).
 
 The two `blood test --fuzz 2s` series on the rebooted host: **66,968** median
 (50,385 / 63,435 / 66,968 / 88,621 / 92,509 candidates, load 8.2–9.3) and **19,668** median
@@ -114,10 +118,10 @@ on measured **1.23×** (665,982 vs 540,339 exec/s at load 15–19), confirming t
 
 ## Where coag loses
 
-- **Corpus on costs ~1.4× throughput after R42.** The R42 gate pass measured **1,030,971** exec/s with
-  the corpus on vs **1,468,159** exec/s with it off (`max_entries: 0`, bare ratio 70%) at 1 worker
-  (evidence/G42.md); the R42 ABBA base was 476,720 exec/s. The remaining gap is the per-exec mutation
-  and edge merge in the coordinator.
+- **Corpus on costs ~1.35× throughput after R43.** The R43 gate pass measured **1,543,458** exec/s
+  with the corpus on vs **2,083,422** exec/s with it off (`max_entries: 0`, bare ratio 74%) at 1
+  worker (evidence/G43.md); the R43 ABBA base was 1,018,567 exec/s. The remaining gap is the
+  per-exec mutation and edge merge in the coordinator.
 - **Parallel scaling is above 1× once the corpus is on.** 8 workers gave 1.23× of 1 worker
   (549,746 → 674,081 exec/s) on a 10-CPU host at load ~7.5, up from 0.79× before R35
   (51,614 → 40,887 exec/s). With the corpus off the same 8 workers gave 1.31× (885,070 → 1,155,568,
@@ -160,7 +164,11 @@ in-memory candidate corpus; it is single-threaded and has no persistent record s
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version                       # must print 0.0.26
 
-# R42 coordinator-overhead gate (best of 7 interleaved 1-worker corpus-on cells, fresh store)
+# R43 coordinator-overhead gate (best of 7 interleaved 1-worker corpus-on cells, fresh store)
+blood --db /tmp/g43fresh load .
+blood --db /tmp/g43fresh test -k 'gate G43' --show-output
+
+# R42 coordinator-overhead gate
 blood --db /tmp/g42fresh load .
 blood --db /tmp/g42fresh test -k 'gate G42' --show-output
 
