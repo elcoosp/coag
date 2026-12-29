@@ -54,7 +54,9 @@
         "coag.corpus.Options",
         "coag.corpus.Store.open",
         "coag.corpus.Store.get",
-        "coag.corpus.Store.len"
+        "coag.corpus.Store.len",
+        "coag.corpus.Store.bytes",
+        "coag.corpus.encoded_len"
       ]
     },
     {
@@ -430,7 +432,9 @@
         "coag.cov.EdgeMap.discard",
         "coag.cov.EdgeMap.finish",
         "coag.cov.EdgeMap.novel_slots",
-        "coag.cov.EdgeMap.covered"
+        "coag.cov.EdgeMap.covered",
+        "coag.cov.EdgeMap.commit_bucket",
+        "coag.cov.EdgeMap.commit_marked"
       ]
     },
     {
@@ -550,7 +554,8 @@
       "justification": "Zero-allocation is currently a private wrapper test rather than a compiler @budget on the public body; the T0 target is the annotation plus IR gate.",
       "apis": [
         "coag.fit.mutate",
-        "coag.fit.width_mask"
+        "coag.fit.width_mask",
+        "coag.fit.mutate_draws"
       ]
     },
     {

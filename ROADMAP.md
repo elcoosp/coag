@@ -53,6 +53,7 @@ rows:
   - id: R38 status: done gate: G38 deps: [R2, R22]  est_agent_days: 0.5  lane: campaign  # width-preserving mutation and witness round trip
   - id: R39 status: done gate: G39 deps: [R0]  est_agent_days: 0.5  lane: docs  # proof-first doctrine
   - id: R40 status: done gate: G40 deps: [R2, R5, R35, R37]  est_agent_days: 0.5  lane: fit  # fit.next scan throughput recovery
+  - id: R42 status: done gate: G42 deps: [R2, R5, R35, R40]  est_agent_days: 0.5  lane: campaign  # coordinator per-exec overhead cut
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -751,3 +752,30 @@ corpus-on/bare >= 50% (measured 67%); G35's 100,000 floor and G37's thresholds a
 It skips only under the documented >= 120% host spread. Numbers, ABBA and load in
 `evidence/G40.md`.
 
+
+
+## R42 — close the campaign 20x per-exec overhead
+
+**Depends:** R2, R5, R35, R40. **Est:** 0.5 agent-day. **Lane:** campaign (`campaign/campaign.blood`,
+`cov/cov.blood`, `corpus/corpus.blood`, `fit/fit.blood`, `gates/g42.blood`, `evidence/G42.md`).
+
+The R41 headline put the 1-worker corpus-on campaign at ~500k exec/s against a 10.2M exec/s plain
+native driver — a 20.3x gap that is the campaign's own coordinator work. Explicit `std.time.Timer`
+marks (evidence/G42.md) put it in the fold (per-trial edge normalisation + `EdgeMap` merge), the
+planner (`fit.next` re-computing energy per pick and cloning parent draws per trial), and the worker
+(per-trial mutation buffers and eager `used_draws`). R42 moves the fold onto a reusable
+normalisation buffer and a direct bucket-class commit (`EdgeMap.commit_bucket` /
+`commit_marked`), deduplicates pick parents per round, reuses one mutation buffer per worker
+(`coag.fit.mutate_draws`), caches per-id hits/energies and the best-energy index in `Fit`, tracks
+store bytes in O(1) (`Store.bytes` / `encoded_len`), optimises `Store.minimise` without changing
+its greedy order/tie-break, bypasses the task pool at `workers == 1`, and keeps the result tape
+instead of eagerly copying draws. Every existing `pub` signature and semantics contract is
+unchanged; the tape remains the only nondeterminism and the 37-edge/25-entry corpus is preserved
+(ADR-017).
+
+**Gate G42** — `blood test -k 'gate G42'`: the 1-worker corpus-on `BenchTarget` cell reaches
+>= 1,000,000 exec/s (best of 7 interleaved reps, up from the G41 ~500k headline and G40's
+400,000 floor — thresholds of G35/G37/G40/G41 untouched), keeps >= 37 novel edges and a
+non-empty corpus, and the new `commit_bucket`, `encoded_len`, `Store.bytes` and `mutate_draws`
+contracts agree with their slow paths. It skips only under the documented >= 120% host spread.
+Numbers, ABBA pairs and load in `evidence/G42.md`.

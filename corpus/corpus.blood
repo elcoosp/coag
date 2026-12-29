@@ -70,6 +70,7 @@ pub struct Store {
     priv next_seg: u32,
     priv ids: Vec<Id>,
     priv records: Vec<Record>,
+    priv bytes_total: u64,
 }
 
 priv const COG1_HEADER: u64 = 16u64
@@ -396,6 +397,7 @@ pub fn coag.corpus.Store.open(options: Options) -> Store needs { std.sys.Fs } fa
     sort_u32s(mut segs)
     let ids: Vec<Id> = []
     let records: Vec<Record> = []
+    let bytes_total: u64 = 0u64
     let max_seg: u32 = 0u32
     let have_seg: bool = false
     for si in 0..segs.len() {
@@ -426,6 +428,7 @@ pub fn coag.corpus.Store.open(options: Options) -> Store needs { std.sys.Fs } fa
             if !has_id(ids.view_of(), id) {
                 ids.push(id)
                 records.push(rec)
+                bytes_total += flen
             }
             at = body_at + flen
         }
@@ -442,6 +445,7 @@ pub fn coag.corpus.Store.open(options: Options) -> Store needs { std.sys.Fs } fa
         next_seg: next_seg,
         ids: ids,
         records: records,
+        bytes_total: bytes_total,
     }
 }
 
@@ -468,6 +472,7 @@ pub fn coag.corpus.Store.put(mut s: Store, move r: Record) -> Id needs { std.sys
     append_bytes(path, std.bytes.Bytes.view_of(frame))?
     s.records.push(r)
     s.ids.push(id)
+    s.bytes_total += body.len()
     id
 }
 
@@ -513,6 +518,13 @@ pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std
         s.records.push(fresh[j].clone())
         s.ids.push(fresh_ids[j])
     }
+    let added_bytes: u64 = 0u64
+    let bi: u64 = 0u64
+    while bi < fresh.len() {
+        added_bytes += coag.corpus.encoded_len(fresh[bi])
+        bi += 1u64
+    }
+    s.bytes_total += added_bytes
     added
 }
 
@@ -529,6 +541,16 @@ pub fn coag.corpus.Store.get(s: Store, id: Id) -> Option<view Record> {
 /// Number of distinct records in the store.
 pub fn coag.corpus.Store.len(s: Store) -> u64 {
     s.ids.len()
+}
+
+/// Total COG1 body bytes of the distinct records in the store (the ledger's `corpus.bytes`).
+pub fn coag.corpus.Store.bytes(s: Store) -> u64 {
+    s.bytes_total
+}
+
+/// The encoded COG1 body length of `r`, without allocating the buffer.
+pub fn coag.corpus.encoded_len(r: view Record) -> u64 {
+    46u64 + r.draws.len() * 8u64 + r.spans.len() * 8u64 + r.tags.len() * 8u64 + r.edges.len() * 5u64
 }
 
 /// Every content id in the store, sorted ascending.
@@ -574,26 +596,49 @@ priv fn record_keys(r: Record, target: [u32], all_slots: bool) -> Vec<u64> {
 pub fn coag.corpus.Store.minimise(s: Store, target: Slots) -> Minimised {
     let total: u64 = s.ids.len()
     let all_slots: bool = target.slots.len() == 0u64
-    let universe: Vec<u64> = []
+    let rec_keys: Vec<Vec<u64>> = []
     for i in 0..total {
-        let keys: Vec<u64> = record_keys(s.records[i], target.slots.view_of(), all_slots)
-        for j in 0..keys.len() {
-            if !key_in(universe.view_of(), keys[j]) { universe.push(keys[j]) }
+        rec_keys.push(coag.corpus.record_keys(s.records[i], target.slots.view_of(), all_slots))
+    }
+    let universe_all: Vec<u64> = []
+    for i in 0..total {
+        for j in 0..rec_keys[i].len() {
+            universe_all.push(rec_keys[i][j])
         }
     }
-    let covered: Vec<u64> = []
+    std.slice.sort_u64(mut universe_all)
+    let universe: Vec<u64> = []
+    for i in 0..universe_all.len() {
+        if universe.len() == 0u64 || universe[universe.len() - 1u64] != universe_all[i] {
+            universe.push(universe_all[i])
+        }
+    }
+    let rec_idx: Vec<Vec<u64>> = []
+    for i in 0..total {
+        let idxs: Vec<u64> = []
+        for j in 0..rec_keys[i].len() {
+            let k: u64 = rec_keys[i][j]
+            let lo: u64 = 0u64
+            let hi: u64 = universe.len()
+            while lo < hi {
+                let mid: u64 = lo + (hi - lo) / 2u64
+                if universe[mid] < k { lo = mid + 1u64 } else { hi = mid }
+            }
+            idxs.push(lo)
+        }
+        rec_idx.push(idxs)
+    }
+    let covered_bits: Vec<u8> = Vec.filled(universe.len(), 0u8)
+    let covered_count: u64 = 0u64
     let kept: Vec<Id> = []
-    while covered.len() < universe.len() {
+    while covered_count < universe.len() {
         let best_i: u64 = 0u64
         let best_gain: u64 = 0u64
         let have_best: bool = false
         for i in 0..total {
-            let keys: Vec<u64> = record_keys(s.records[i], target.slots.view_of(), all_slots)
             let gain: u64 = 0u64
-            for j in 0..keys.len() {
-                if key_in(universe.view_of(), keys[j]) && !key_in(covered.view_of(), keys[j]) {
-                    gain += 1u64
-                }
+            for j in 0..rec_idx[i].len() {
+                if covered_bits[rec_idx[i][j]] == 0u8 { gain += 1u64 }
             }
             if gain > 0u64 {
                 if !have_best || gain > best_gain || (gain == best_gain && s.ids[i] < s.ids[best_i]) {
@@ -605,18 +650,21 @@ pub fn coag.corpus.Store.minimise(s: Store, target: Slots) -> Minimised {
         }
         if !have_best { break }
         kept.push(s.ids[best_i])
-        let keys: Vec<u64> = record_keys(s.records[best_i], target.slots.view_of(), all_slots)
-        for j in 0..keys.len() {
-            if key_in(universe.view_of(), keys[j]) && !key_in(covered.view_of(), keys[j]) {
-                covered.push(keys[j])
+        for j in 0..rec_idx[best_i].len() {
+            let ci: u64 = rec_idx[best_i][j]
+            if covered_bits[ci] == 0u8 {
+                covered_bits[ci] = 1u8
+                covered_count += 1u64
             }
         }
     }
     sort_ids(mut kept)
     let slot_list: Vec<u32> = []
-    for i in 0..covered.len() {
-        let slot: u32 = (covered[i] >> 8u64).to_u32()
-        if !slots_contains(slot_list.view_of(), slot) { slot_list.push(slot) }
+    for i in 0..universe.len() {
+        if covered_bits[i] != 0u8 {
+            let slot: u32 = (universe[i] >> 8u64).to_u32()
+            if !slots_contains(slot_list.view_of(), slot) { slot_list.push(slot) }
+        }
     }
     sort_u32s(mut slot_list)
     let headroom: f64 = if total == 0u64 { 0.0 } else { 1.0 - (kept.len().to_f64() / total.to_f64()) }

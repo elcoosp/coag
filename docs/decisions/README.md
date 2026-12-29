@@ -22,3 +22,4 @@ never by renaming a file.
 | [ADR-014](ADR-014-grammar-campaign-adapter.md) | grammar campaign adapter: a `Check` trait and a shrinking wrapper | accepted | R16 (gram) |
 | [ADR-015](ADR-015-security-hardening.md) | security hardening for untrusted inputs: grammar `Limit` variant and bounded parsers | accepted | R29 (security) |
 | [ADR-016](ADR-016-put-many.md) | batched corpus store append (`Store.put_many`) | accepted | R36 (corpus/report) |
+| [ADR-017](ADR-017-coordinator-overhead-fast-paths.md) | coordinator-overhead fast paths (`EdgeMap.commit_bucket`, `mutate_draws`, `Store.bytes`) | accepted | R42 (campaign) |
