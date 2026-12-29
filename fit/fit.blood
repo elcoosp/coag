@@ -297,7 +297,8 @@ pub fn coag.fit.next(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> P
     if n == 0u64 {
         return Pick { parent: .None, mutations: 1u32, energy: 1u32 }
     }
-    if !f.cache_valid || f.cache_len != n || f.cache_edges != s.edges || f.cache_semantic != s.semantic {
+    let stale_store: bool = f.cache_valid && f.ids_cache.len() > 0u64 && corp.get(f.ids_cache[0u64]) is .None
+    if !f.cache_valid || stale_store || f.cache_len != n || f.cache_edges != s.edges || f.cache_semantic != s.semantic {
         f.ids_cache = corp.ids()
         f.scores_cache = []
         for i in 0..f.ids_cache.len() {

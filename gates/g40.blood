@@ -78,3 +78,40 @@ test "gate G40 corpus-on 1-worker throughput recovers with the 37-edge count" {
         }
     }
 }
+
+/// Regression (blind review of R40): a cached Fit must never serve one store's ids to another
+/// store of the same length.
+test "gate G40 a cached Fit never serves one store's ids to another store" {
+    provide { std.sys.MemFs } {
+        let a: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: "/g40-stale-a", max_entries: 64u64 })?
+        let b: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: "/g40-stale-b", max_entries: 64u64 })?
+        let rec_a: coag.corpus.Record = coag.corpus.Record {
+            draws: [1u64], spans: [], tags: [1u64],
+            edges: [coag.corpus.EdgeBucket { slot: 0u32, bucket: 1u8 }],
+            failure: 0u64, energy: 1u32, exec_ns: 0u64,
+        }
+        let rec_b: coag.corpus.Record = coag.corpus.Record {
+            draws: [2u64], spans: [], tags: [2u64],
+            edges: [coag.corpus.EdgeBucket { slot: 0u32, bucket: 2u8 }],
+            failure: 0u64, energy: 2u32, exec_ns: 0u64,
+        }
+        let _ = a.put(rec_a)?
+        let _ = b.put(rec_b)?
+        assert coag.corpus.Store.len(a) == 1u64
+        assert coag.corpus.Store.len(b) == 1u64
+        let sched: coag.fit.Schedule = coag.fit.Schedule { mode: .Fast }
+        let fit = coag.fit.Fit.new(0xC0A9_0040u64)
+        let first = coag.fit.next(mut fit, sched, a)
+        assert first.parent is .Some
+        let stale: u64 = 0u64
+        for _ in 0..10u64 {
+            let pick = coag.fit.next(mut fit, sched, b)
+            match pick.parent {
+                .Some(id) => match b.get(id) { .Some(_) => {}, .None => { stale += 1u64 } },
+                .None => {},
+            }
+        }
+        assert stale == 0u64
+        let _ = dbg("G40 stale_picks=${stale} stores=2 len=1")
+    }
+}
