@@ -1,0 +1,78 @@
+namespace coag.gates
+
+// Gate G41 — the like-for-like native benchmark. The headline comparison must put the
+// native-compiled plain driver (`coag.cli.api.bench_plain`: the same property, fresh tape per
+// iteration, no corpus, no coverage merge, no fitness) next to the native-compiled campaign
+// (`coag.campaign.run<BenchTarget>`), not next to a VM-interpreted fuzzer. The comparison is
+// ABBA-interleaved so host load hits both sides alike.
+
+priv const G41_EXECS: u64 = 2_000u64
+priv const G41_SEED: u64 = 0xC0A9_0041u64
+priv const G41_PAIRS: u64 = 5u64
+priv const G41_UNSTABLE_PCT: u64 = 400u64
+
+priv fn g41_campaign_row(rep: u64) -> coag.cli.api.BenchRow needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+    let opts: coag.campaign.Options = coag.campaign.Options {
+        name: "bench-json",
+        seed: G41_SEED,
+        workers: 1u64,
+        max_execs: G41_EXECS,
+        max_secs: 0u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: "/g41-campaign-${rep}", max_entries: 256u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+    coag.cli.api.bench<coag.cli.api.BenchTarget>(opts)?
+}
+
+test "gate G41 the plain native driver runs the benchmark property at full count" {
+    provide { std.sys.Clock.Live } {
+        let row: coag.cli.api.BenchRow = coag.cli.api.bench_plain(G41_EXECS, G41_SEED)
+        assert row.execs == G41_EXECS
+        assert row.exec_per_s > 0u64
+        assert row.elapsed_ns > 0u64
+        let _ = dbg("G41 plain execs=${row.execs} elapsed_ns=${row.elapsed_ns} exec_per_s=${row.exec_per_s}")
+    }
+}
+
+test "gate G41 ABBA paired run native plain driver vs campaign one-worker corpus-on" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let plain: Vec<u64> = []
+                    let camp: Vec<u64> = []
+                    let rep: u64 = 0u64
+                    while rep < G41_PAIRS {
+                        let a1: u64 = coag.cli.api.bench_plain(G41_EXECS, G41_SEED).exec_per_s
+                        let b1: coag.cli.api.BenchRow = g41_campaign_row(rep * 2u64)?
+                        let b2: coag.cli.api.BenchRow = g41_campaign_row(rep * 2u64 + 1u64)?
+                        let a2: u64 = coag.cli.api.bench_plain(G41_EXECS, G41_SEED).exec_per_s
+                        plain.push(a1)
+                        plain.push(a2)
+                        camp.push(b1.exec_per_s)
+                        camp.push(b2.exec_per_s)
+                        assert b1.execs == G41_EXECS
+                        assert b2.execs == G41_EXECS
+                        rep += 1u64
+                    }
+                    assert plain.len() == G41_PAIRS * 2u64
+                    assert camp.len() == G41_PAIRS * 2u64
+                    std.slice.sort_u64(mut plain)
+                    std.slice.sort_u64(mut camp)
+                    let half: u64 = plain.len() / 2u64
+                    let plain_med: u64 = plain[half]
+                    let camp_med: u64 = camp[half]
+                    let plain_spread_pct: u64 = if plain[0u64] == 0u64 { 0u64 } else { plain[plain.len() - 1u64] * 100u64 / plain[0u64] }
+                    let camp_spread_pct: u64 = if camp[0u64] == 0u64 { 0u64 } else { camp[camp.len() - 1u64] * 100u64 / camp[0u64] }
+                    let ratio_pct: u64 = if camp_med == 0u64 { 0u64 } else { plain_med * 100u64 / camp_med }
+                    let _ = dbg("G41 abba pairs=${G41_PAIRS} plain_median=${plain_med} plain_min=${plain[0u64]} plain_max=${plain[plain.len() - 1u64]} campaign_median=${camp_med} campaign_min=${camp[0u64]} campaign_max=${camp[camp.len() - 1u64]} ratio_pct=${ratio_pct} plain_spread_pct=${plain_spread_pct} campaign_spread_pct=${camp_spread_pct}")
+                    if plain_spread_pct >= G41_UNSTABLE_PCT && camp_spread_pct >= G41_UNSTABLE_PCT {
+                        std.test.skip("g41-abba unmeasurable under host load: plain spread ${plain_spread_pct}%, campaign spread ${camp_spread_pct}%")
+                    }
+                    assert plain_med > camp_med
+                }
+            }
+        }
+    }
+}
