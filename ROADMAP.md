@@ -48,6 +48,7 @@ rows:
   - id: R33 status: done gate: G33 deps: [R3, R3b, R15] est_agent_days: 0.5 lane: sched
   - id: R34 status: done gate: G34 deps: [R27, R28]  est_agent_days: 0.5  lane: cli
   - id: R35 status: done gate: G35 deps: [R2, R30]  est_agent_days: 0.5  lane: campaign
+  - id: R36 status: done gate: G36 deps: [R0]  est_agent_days: 0.5  lane: docs  # proof-first doctrine
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -652,3 +653,21 @@ cells (best of 5, fresh stores, same seed) measure the 8-worker rate at least 1 
 (scale ≥ 100% vs the 0.79× baseline) and the 1-worker rate above 100,000 exec/s, with identical
 novel-edge count and corpus size at both worker counts; the gate skips under measured host
 instability the way G2 does (numbers in `evidence/G35.md`).
+
+## R36 — adopt the proof-first doctrine (SPEC, inv.json, PROOF_HOLES, gate G36)
+
+**Depends:** R0. **Est:** 0.5 agent-day. **Lane:** docs (`SPEC.md`, `inv.json`, `PROOF_HOLES.md`,
+`gates/g36.blood`, `evidence/G36.md`, `AGENTS.md`).
+
+Apply the proof-first doctrine (`~/.capy/drive/captain-bloody/specs/proof-first-doctrine.md`) to
+coag without changing runtime behaviour: freeze the semantics in `SPEC.md` (COG1 layout and codec,
+store invariants, campaign determinism, scheduling lane, fitness, grammar, report/ledger, CLI), stand
+up the invariant registry `inv.json` (Blood 0.0.26 has no TOML reader; `std.json` is the readable
+equivalent) mapping every public API to at least one invariant with tier, target, mechanism, artifact,
+gate, status and a required justification for T4 rows, enumerate every escape in `PROOF_HOLES.md`,
+and lock the doctrine into `AGENTS.md`.
+
+**Gate G36** — `blood test -k 'gate G36'`: the registry parses, covers every public `pub` declaration
+in the library sources, every T4 row carries a justification, no tier is above its target, every
+invariant's gate and artifact exist in the tree, and the registry agrees with `SPEC.md` (45
+invariants, 7 T0, 1 T2, 37 T4; counts and findings in `evidence/G36.md`).

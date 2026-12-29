@@ -90,7 +90,43 @@ blood check && blood lint  # finish gate, once at the end
 
 ---
 
-## 5. Row protocol
+## 5. Proof-first doctrine (permanent)
+
+**Every library is defined by the properties it can never break. Code is an implementation detail of
+those properties. A property is guaranteed at the lowest possible tier; tests are the
+explicitly-justified residue, and the residue shrinks monotonically.**
+
+Full text: `~/.capy/drive/captain-bloody/specs/proof-first-doctrine.md`.
+
+| Tier | Name | Mechanism (Blood) | When |
+|---|---|---|---|
+| **T0** | Construction / compiler theorem | linear/non-`Copy` types, newtypes, type-state, `needs`/`fails` effects, comptime assert/fold, smart constructors, `@budget`, structural gates | every build |
+| **T1** | Contracts | `ensures` / `requires`, debug-checked; trap-site audit | every `blood test` |
+| **T2** | Bounded / exhaustive | exhaustive FSM/small-domain BFS, SMT bitvector, `std.sim` schedule + crash-prefix enumeration, translation validation | per-commit shallow / nightly deep |
+| **T3** | Unbounded / kernel | `pkg/verify` proofs, algebraic lemmas (`pkg/verify` shared lemmas) | nightly + on change |
+| **T4** | Residue | fuzz targeted at an INV-id, conformance corpora, external oracles, physical timing | scheduled, shrinking |
+
+Rules:
+
+1. Every invariant has exactly one current tier and a target tier; the ratchet only lowers
+   (T4 → T0). A row may not sit above its target, and silent tier-raising fails gate G36.
+2. Every T4 row needs a non-empty `justification`: why it cannot be T0–T3. "We haven't tried" is not
+   a justification.
+3. Make it true by construction before proving it. Fuzz/sim are counterexample-search instruments
+   aimed at declared invariants, not a quality blanket; a violation pins a minimal repro in the
+   registry, is fixed, and the obligation is re-discharged.
+4. Spec-first: `SPEC.md` (frozen semantics) + `inv.json` (invariant registry, every public API ≥ 1
+   invariant) + `PROOF_HOLES.md` (every escape enumerated and justified) before any feature code.
+   The registry is the source of truth for `STATUS.md`; adding a feature requires adding its
+   invariants first, and no test ships without an INV-id.
+5. Gate G36 (`gates/g36.blood`, `blood test -k 'gate G36'`) enforces the registry: parses, covers
+   every public API, justifies T4, keeps tiers within targets, resolves every gate and artifact, and
+   agrees with `SPEC.md`.
+
+
+---
+
+## 6. Row protocol
 
 1. **Claim**: set your row to `active` in ROADMAP.md's machine-readable block (first commit).
 2. **Branch**: `r<n>-<slug>` from `main`. One row per branch. Do not rebase another lane's branch.
@@ -108,7 +144,7 @@ blood check && blood lint  # finish gate, once at the end
 
 ---
 
-## 6. Definition of done
+## 7. Definition of done
 
 - [ ] `blood test -k 'gate G<n>'` green, from a clean checkout and a fresh store.
 - [ ] `evidence/G<n>.md` written with real captured output.
@@ -120,7 +156,7 @@ blood check && blood lint  # finish gate, once at the end
 
 ---
 
-## 7. Forbidden
+## 8. Forbidden
 
 - Writing `.sh`, `.py`, or CI YAML to do what a Blood test can do.
 - Reading another lane's private types or reaching into its `priv` items.
@@ -132,7 +168,7 @@ blood check && blood lint  # finish gate, once at the end
 
 ---
 
-## 8. The two failures to avoid
+## 9. The two failures to avoid
 
 - **Duplicate**: building something the table in §1 already owns. The fix is always to delete your version.
 - **Unverified**: a claim about coverage, scaling or race-finding that has no ledger line behind it.

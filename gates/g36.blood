@@ -1,0 +1,274 @@
+namespace coag.gates
+
+// Gate G36 — proof-first doctrine adoption. The invariant registry inv.json must parse, cover every
+// public declaration in the library sources, justify every T4 row, never sit above its target tier,
+// and reference gates that exist in the tree. SPEC.md must name every invariant id and the frozen
+// tier distribution. The gate fails on zero work: an empty registry or an empty public API inventory
+// is a failure, not a vacuous pass.
+
+@derive(std.Json)
+priv struct G36Inv {
+    id: str,
+    statement: str,
+    tier: str,
+    target: str,
+    mechanism: str,
+    artifact: str,
+    gate: str,
+    status: str,
+    justification: str,
+    apis: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct G36Registry {
+    schema: u32,
+    spec: str,
+    invariants: Vec<G36Inv>,
+}
+
+priv fn g36_sources() -> Vec<str> {
+    let v: Vec<str> = []
+    v.push("coag.blood")
+    v.push("corpus/corpus.blood")
+    v.push("campaign/campaign.blood")
+    v.push("sched/sched.blood")
+    v.push("sched/campaign.blood")
+    v.push("cov/cov.blood")
+    v.push("cov/diff.blood")
+    v.push("fit/fit.blood")
+    v.push("gram/gram.blood")
+    v.push("gram/campaign.blood")
+    v.push("report/report.blood")
+    v.push("cli/api/commands.blood")
+    v.push("cli/api/report.blood")
+    v.push("cli/api/bench.blood")
+    v.push("cli/main.blood")
+    v
+}
+
+priv fn g36_module(path: str) -> str {
+    if path == "coag.blood" { return "coag" }
+    if path.starts_with("corpus/") { return "coag.corpus" }
+    if path.starts_with("campaign/") { return "coag.campaign" }
+    if path.starts_with("sched/") { return "coag.sched" }
+    if path.starts_with("cov/") { return "coag.cov" }
+    if path.starts_with("fit/") { return "coag.fit" }
+    if path.starts_with("gram/") { return "coag.gram" }
+    if path.starts_with("report/") { return "coag.report" }
+    if path.starts_with("cli/api/") { return "coag.cli.api" }
+    if path.starts_with("cli/") { return "coag.cli" }
+    ""
+}
+
+priv fn g36_name_of(line: str, skip: u64) -> Option<str> {
+    if skip >= line.len() { return Option.None }
+    let rest: str = line[skip .. line.len()]
+    let out: str = ""
+    for i in 0..rest.len() {
+        let b: u8 = std.text.byte(rest, i)
+        if b == '(' || b == ')' || b == '<' || b == '>' || b == '{' || b == '}' || b == ':' || b == ' ' || b == '\t' || b == ',' {
+            break
+        }
+        if b < 128u8 { out.push_byte(b) } else { break }
+    }
+    if out.len() == 0u64 { Option.None } else { Option.Some(out) }
+}
+
+priv fn g36_decl_name(line: str) -> Option<str> {
+    if line.starts_with("pub fn ") { return g36_name_of(line, 7u64) }
+    if line.starts_with("pub struct ") { return g36_name_of(line, 11u64) }
+    if line.starts_with("pub enum ") { return g36_name_of(line, 9u64) }
+    if line.starts_with("pub const ") { return g36_name_of(line, 10u64) }
+    if line.starts_with("pub trait ") { return g36_name_of(line, 10u64) }
+    Option.None
+}
+
+priv fn g36_has(xs: [str], needle: str) -> bool {
+    for i in 0..xs.len() {
+        if xs[i] == needle { return true }
+    }
+    false
+}
+
+priv fn g36_lower(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = std.text.byte(s, i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b - 'A' + 'a')
+        } else if b < 128u8 {
+            out.push_byte(b)
+        }
+    }
+    out
+}
+
+priv fn g36_qualify(module: str, name: str) -> str {
+    if name.starts_with("coag.") { return name.clone() }
+    "${module}.${name}"
+}
+
+priv fn g36_inventory() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    let sources: Vec<str> = g36_sources()
+    for si in 0..sources.len() {
+        let path: str = sources[si]
+        let module: str = g36_module(path)
+        if module.len() == 0u64 { fail std.Malformed { at: si } }
+        let text: str = std.sys.Fs.read_text(path)?
+        for line in text.lines() {
+            if line.starts_with("pub ") {
+                match g36_decl_name(line) {
+                    .Some(n) => {
+                        let full: str = g36_qualify(module, n)
+                        if !g36_has(out.view_of(), full) { out.push(full) }
+                    },
+                    .None => (),
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn g36_rank(t: str) -> Option<u64> {
+    if t == "T0" { Option.Some(0u64) }
+    else if t == "T1" { Option.Some(1u64) }
+    else if t == "T2" { Option.Some(2u64) }
+    else if t == "T3" { Option.Some(3u64) }
+    else if t == "T4" { Option.Some(4u64) }
+    else { Option.None }
+}
+
+priv fn g36_status_ok(s: str) -> bool {
+    s == "stated" || s == "modeled" || s == "enforced" || s == "proven"
+}
+
+priv fn g36_load() -> G36Registry needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text: str = std.sys.Fs.read_text("inv.json")?
+    std.json.decode<G36Registry>(text)?
+}
+
+priv fn g36_gate_needle(g: str) -> str {
+    "test \"gate ${g}"
+}
+
+test "gate G36 the invariant registry parses with non-empty rows, valid tiers, targets and justifications" {
+    provide { std.sys.SystemFs } {
+        let reg: G36Registry = g36_load()?
+        assert reg.schema == 1u32
+        assert reg.spec == "SPEC.md"
+        assert reg.invariants.len() > 0u64
+        let t0: u64 = 0u64
+        let t1: u64 = 0u64
+        let t2: u64 = 0u64
+        let t3: u64 = 0u64
+        let t4: u64 = 0u64
+        let t4_justified: u64 = 0u64
+        for i in 0..reg.invariants.len() {
+            let inv: G36Inv = reg.invariants[i]
+            assert inv.id.len() > 0u64
+            assert inv.statement.len() > 0u64
+            assert inv.mechanism.len() > 0u64
+            assert inv.artifact.len() > 0u64
+            assert inv.gate.len() > 0u64
+            assert g36_status_ok(inv.status)
+            assert inv.apis.len() > 0u64
+            let tr: u64 = match g36_rank(inv.tier) {
+                .Some(v) => v,
+                .None => { assert false; 0u64 },
+            }
+            let tg: u64 = match g36_rank(inv.target) {
+                .Some(v) => v,
+                .None => { assert false; 0u64 },
+            }
+            assert tr >= tg
+            if inv.tier == "T0" { t0 += 1u64 }
+            if inv.tier == "T1" { t1 += 1u64 }
+            if inv.tier == "T2" { t2 += 1u64 }
+            if inv.tier == "T3" { t3 += 1u64 }
+            if inv.tier == "T4" {
+                t4 += 1u64
+                assert std.text.trim(inv.justification).len() > 0u64
+                t4_justified += 1u64
+            }
+        }
+        assert t0 + t1 + t2 + t3 + t4 == reg.invariants.len()
+        assert t4 == t4_justified
+        assert reg.invariants.len() == 45u64
+    }
+}
+
+test "gate G36 every public API in the library sources is covered by at least one invariant" {
+    provide { std.sys.SystemFs } {
+        let reg: G36Registry = g36_load()?
+        assert reg.invariants.len() > 0u64
+        let inv_api: Vec<str> = []
+        for i in 0..reg.invariants.len() {
+            let apis: Vec<str> = reg.invariants[i].apis
+            for j in 0..apis.len() {
+                if !g36_has(inv_api.view_of(), apis[j].clone()) { inv_api.push(apis[j].clone()) }
+            }
+        }
+        assert inv_api.len() > 0u64
+        let inventory: Vec<str> = g36_inventory()?
+        assert inventory.len() > 0u64
+        let uncovered: Vec<str> = []
+        for k in 0..inventory.len() {
+            if !g36_has(inv_api.view_of(), inventory[k].clone()) { uncovered.push(inventory[k].clone()) }
+        }
+        for u in 0..uncovered.len() {
+            let _ = dbg("G36 uncovered public API: ${uncovered[u]}")
+        }
+        assert uncovered.len() == 0u64
+        let stale: Vec<str> = []
+        for m in 0..inv_api.len() {
+            if !g36_has(inventory.view_of(), inv_api[m].clone()) { stale.push(inv_api[m].clone()) }
+        }
+        for s in 0..stale.len() {
+            let _ = dbg("G36 registry names a non-public or missing API: ${stale[s]}")
+        }
+        assert stale.len() == 0u64
+    }
+}
+
+test "gate G36 every invariant's gate and artifact exist in the tree and the SPEC names every id" {
+    provide { std.sys.SystemFs } {
+        let reg: G36Registry = g36_load()?
+        let spec: str = std.sys.Fs.read_text("SPEC.md")?
+        assert spec.len() > 0u64
+        assert reg.invariants.len() > 0u64
+        for i in 0..reg.invariants.len() {
+            let inv: G36Inv = reg.invariants[i]
+            let gate_path: str = "gates/${g36_lower(inv.gate)}.blood"
+            let gate_text: str = std.sys.Fs.read_text(gate_path)?
+            assert std.text.contains(gate_text, g36_gate_needle(inv.gate))
+            let artifact: str = std.sys.Fs.read_text(inv.artifact)?
+            assert artifact.len() > 0u64
+            assert std.text.contains(spec, inv.id)
+        }
+        assert std.text.contains(spec, "Registry: 45 invariants (7 T0, 1 T2, 37 T4, 0 T1/T3)")
+    }
+}
+
+test "gate G36 invariant ids are unique and every family is present" {
+    provide { std.sys.SystemFs } {
+        let reg: G36Registry = g36_load()?
+        assert reg.invariants.len() > 0u64
+        let seen: Vec<str> = []
+        for i in 0..reg.invariants.len() {
+            let id: str = reg.invariants[i].id.clone()
+            assert !g36_has(seen.view_of(), id)
+            seen.push(id)
+        }
+        let families: Vec<str> = ["COR", "CAM", "SCH", "COV", "FIT", "GRM", "RPT", "CLI", "FAC"]
+        for f in 0..families.len() {
+            let prefix: str = "${families[f]}-"
+            let found: bool = for j in 0..seen.len() {
+                if seen[j].starts_with(prefix) { break true }
+            } else { false }
+            assert found
+        }
+    }
+}

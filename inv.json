@@ -1,0 +1,840 @@
+{
+  "schema": 1,
+  "spec": "SPEC.md",
+  "invariants": [
+    {
+      "id": "COR-01",
+      "statement": "COG1 encode/decode is a byte round trip for records within the COG1 field widths: decode(encode(r)) re-encodes to the same bytes, and the content id is BLAKE3 over the body bytes (after the 16-byte header).",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "deterministic generated-record round trip (256 records) plus COG1 golden vectors",
+      "artifact": "gates/g31.blood",
+      "gate": "G31",
+      "status": "enforced",
+      "justification": "The record length domain is unbounded (draws/spans/tags/edges vectors), so exhaustive enumeration is impossible; the current residue is the seeded record corpus, and T2 needs bounded-exhaustive small domains plus an SMT obligation over the width fields.",
+      "apis": [
+        "coag.corpus.Id",
+        "coag.corpus.Record",
+        "coag.corpus.EdgeBucket",
+        "coag.corpus.encode",
+        "coag.corpus.decode",
+        "coag.corpus.id_of",
+        "coag.corpus.record_id",
+        "coag.corpus.top_sig",
+        "coag.corpus.TopSig"
+      ]
+    },
+    {
+      "id": "COR-02",
+      "statement": "The COG1 decoder is total on arbitrary bytes: every input returns a Record or the named Error.Corrupt, never a trap, OOB read or silent truncation.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "fails { Error } signature plus hostile-header, random-byte and mutated-record corpora",
+      "artifact": "gates/g29.blood",
+      "gate": "G29",
+      "status": "enforced",
+      "justification": "Untrusted input is an unbounded byte language; the residue is deterministic hostile and random-byte corpora. T2 requires an exhaustive small-domain model of the fixed header plus bitvector SMT for the length fields.",
+      "apis": [
+        "coag.corpus.Error",
+        "coag.corpus.decode"
+      ]
+    },
+    {
+      "id": "COR-03",
+      "statement": "The corpus store is append-only and fail-closed: frames carry a CRC32C, Store.open rejects any corrupt frame with Error.Corrupt { at }, and a stored record is retrievable by its content id.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "MemFs store tests over hostile frames, CRCs and segment names, plus corrupted-frame scans",
+      "artifact": "gates/g1.blood",
+      "gate": "G1",
+      "status": "enforced",
+      "justification": "Crash-consistency and corruption recovery need a crash-prefix model over MemFs (T2) that is not built yet; today the residue is the hostile-frame test corpus.",
+      "apis": [
+        "coag.corpus.Store",
+        "coag.corpus.Options",
+        "coag.corpus.Store.open",
+        "coag.corpus.Store.get",
+        "coag.corpus.Store.len"
+      ]
+    },
+    {
+      "id": "COR-04",
+      "statement": "Store.put is content-addressed and idempotent: the same record body yields the same Id and no second write; a put past max_entries fails Error.Full, and no write is ever truncated.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "MemFs put/idempotence/cap tests and count-overflow rejection",
+      "artifact": "gates/g1.blood",
+      "gate": "G1",
+      "status": "enforced",
+      "justification": "The store is an external filesystem boundary whose failure modes (I/O errors, torn writes) sit outside a pure Blood model; the T2 step is a MemFs crash-prefix model, the current residue is targeted store tests.",
+      "apis": [
+        "coag.corpus.Store.put",
+        "coag.corpus.Error",
+        "coag.corpus.Options"
+      ]
+    },
+    {
+      "id": "COR-05",
+      "statement": "Store.ids returns a sorted total order by content id, and Store.minimise is a deterministic greedy set-cover over (slot, bucket) pairs, tie-broken by content id, identical for any insertion order.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "insertion-order permutation test and minimise coverage comparison",
+      "artifact": "gates/g1.blood",
+      "gate": "G1",
+      "status": "enforced",
+      "justification": "The set-cover input space is unbounded in store size; today the residue is permutation tests, and T2 is a bounded-exhaustive small-domain set-cover model.",
+      "apis": [
+        "coag.corpus.Store.ids",
+        "coag.corpus.Store.minimise",
+        "coag.corpus.Slots",
+        "coag.corpus.Minimised",
+        "coag.corpus.Overview"
+      ]
+    },
+    {
+      "id": "COR-06",
+      "statement": "Failure dedup keeps the ShortLex-smallest draws in each (failure key, top-8 edge signature) group; duplicates returns the whole group and kept returns the canonical member.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "dedup and ShortLex tie-break tests over a seeded store",
+      "artifact": "gates/g1.blood",
+      "gate": "G1",
+      "status": "enforced",
+      "justification": "The group universe is unbounded; the residue is seeded dedup tests and the T2 step is a bounded-exhaustive model over draw sequences of short length.",
+      "apis": [
+        "coag.corpus.Store.duplicates",
+        "coag.corpus.Store.kept",
+        "coag.corpus.TopSig"
+      ]
+    },
+    {
+      "id": "COR-07",
+      "statement": "encode_into writes a record into a caller buffer without a heap allocation and returns the exact byte count.",
+      "tier": "T4",
+      "target": "T0",
+      "mechanism": "@budget(max_heap_allocs: 0) wrapper around the encode path",
+      "artifact": "gates/g1.blood",
+      "gate": "G1",
+      "status": "enforced",
+      "justification": "The zero-allocation contract is checked through a private test wrapper, not by a compiler @budget on the public body; the T0 target is the direct @budget annotation.",
+      "apis": [
+        "coag.corpus.encode_into"
+      ]
+    },
+    {
+      "id": "COR-08",
+      "statement": "A regression line carries a bt1_ token produced only by std.tape.replay_token and is appended as one line.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "regress_line and append_regress tests in the corpus test batch",
+      "artifact": "gates/g1.blood",
+      "gate": "G1",
+      "status": "enforced",
+      "justification": "The property is only exercised in the corpus test batch, not a gate; the T2 step is pinning the token format to the upstream codec model.",
+      "apis": [
+        "coag.corpus.regress_line",
+        "coag.corpus.append_regress"
+      ]
+    },
+    {
+      "id": "CAM-01",
+      "statement": "Campaign targets dispatch statically through Target, and run/replay return pkg/verify Proof<Verdict> as the only verdict type; Coverage is built only through pass/hit/fail.",
+      "tier": "T0",
+      "target": "T0",
+      "mechanism": "static-dispatch trait, type-state Coverage constructors, verify.Proof as the closed verdict type",
+      "artifact": "gates/g0.blood",
+      "gate": "G0",
+      "status": "enforced",
+      "justification": "",
+      "apis": [
+        "coag.campaign.Target",
+        "coag.campaign.Run",
+        "coag.campaign.Verdict",
+        "coag.campaign.Failure",
+        "coag.campaign.Coverage",
+        "coag.campaign.Coverage.pass",
+        "coag.campaign.Coverage.hit",
+        "coag.campaign.Coverage.fail",
+        "coag.campaign.Ctx"
+      ]
+    },
+    {
+      "id": "CAM-02",
+      "statement": "Any recorded witness replays serially on a fresh strict tape and reproduces the same FailureId before it can be recorded or promoted.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "strict serial replay across workers 1/4/8 and soak replays over 32 seeds",
+      "artifact": "gates/g2.blood",
+      "gate": "G2",
+      "status": "enforced",
+      "justification": "Replay is a runtime path dominated by the target's own choice sequence; the residue is seeded replay corpora, and T2 needs the tape algebra modelled exhaustively.",
+      "apis": [
+        "coag.campaign.replay",
+        "coag.campaign.Witness",
+        "coag.campaign.failure_key",
+        "coag.campaign.Options"
+      ]
+    },
+    {
+      "id": "CAM-03",
+      "statement": "A campaign is a function of its seed: same seed and options produce the same failure set, witness tokens and ledger counts at any worker count (workers 1 and 8) when stop_on_failure is false.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "seed algebra (worker_seed/trial_seed), cross-worker comparison at 1 and 8 workers, 64-seed soak",
+      "artifact": "gates/g9.blood",
+      "gate": "G9",
+      "status": "enforced",
+      "justification": "The space of target interleavings is unbounded; the residue is seeded cross-worker comparisons, and T2 needs an exhaustive small-schedule model of the coordinator rounds.",
+      "apis": [
+        "coag.campaign.worker_seed",
+        "coag.campaign.trial_seed",
+        "coag.campaign.run",
+        "coag.campaign.Stats"
+      ]
+    },
+    {
+      "id": "CAM-04",
+      "statement": "The tape is the only nondeterminism: worker count changes only where an iteration executes, never the trial-seed sequence, corpus trajectory or novel-edge count, including corpus-on scaling at 8 workers.",
+      "tier": "T4",
+      "target": "T4",
+      "mechanism": "interleaved corpus-on 1-worker vs 8-worker benchmark with identical seed and coverage comparison",
+      "artifact": "gates/g35.blood",
+      "gate": "G35",
+      "status": "enforced",
+      "justification": "The throughput half is physical timing on the host and can never be proved from the model; host instabilities are explicitly skipped with a diagnostic. The worker-invariance half is the targeted gate residue.",
+      "apis": [
+        "coag.campaign.run",
+        "coag.campaign.Options",
+        "coag.campaign.Stats"
+      ]
+    },
+    {
+      "id": "CAM-05",
+      "statement": "A campaign respects its budget axes: max_secs bounds an open-ended campaign at the deadline, and a zero deadline completes the exec budget exactly.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "deadline and no-deadline campaign tests plus budget_check",
+      "artifact": "gates/g18.blood",
+      "gate": "G18",
+      "status": "enforced",
+      "justification": "Wall-clock deadlines are an external scheduler property; the residue is the two-point time test and the T2 step is a simulated-clock model.",
+      "apis": [
+        "coag.campaign.budget_check",
+        "coag.campaign.Options",
+        "coag.campaign.Stats"
+      ]
+    },
+    {
+      "id": "CAM-06",
+      "statement": "Unusual target behaviour (hostile edge lists, detail strings, simulated-host entry/exit misuse) yields a named Error variant or bounded result, never a trap or unbounded allocation.",
+      "tier": "T4",
+      "target": "T4",
+      "mechanism": "hostile-target campaign test with bounded ledger output",
+      "artifact": "gates/g29.blood",
+      "gate": "G29",
+      "status": "enforced",
+      "justification": "The target is untrusted code emitting an unbounded edge/detail space; residue over arbitrary hostile outputs is irreducible and lives in T4.",
+      "apis": [
+        "coag.campaign.Error",
+        "coag.campaign.sim_host_enter",
+        "coag.campaign.sim_host_leave"
+      ]
+    },
+    {
+      "id": "CAM-07",
+      "statement": "A long seeded soak keeps zero drifts and every recorded witness strict-replays to the same FailureId; narrow-width mutation witnesses never drift across seeds.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "32-seed and 64-seed soak campaigns with strict replay checks",
+      "artifact": "gates/g31.blood",
+      "gate": "G31",
+      "status": "enforced",
+      "justification": "The soak is seeded sampling over an unbounded target and draw space; T2 requires a bounded exhaustive model of the mutation widths and tape.",
+      "apis": [
+        "coag.campaign.replay",
+        "coag.campaign.Witness",
+        "coag.campaign.Run"
+      ]
+    },
+    {
+      "id": "SCH-01",
+      "statement": "A schedule plan is bounded: degenerate and max-u32 plans clamp to at most 4096 steps and 12,000 draws, zero tasks reach quiescence, and duplicate tasks at the same seed are deterministic.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "boundary matrix over plan fields (0, 1, many, max-u32) and duplicate-task determinism",
+      "artifact": "gates/g33.blood",
+      "gate": "G33",
+      "status": "enforced",
+      "justification": "The plan fields are u32 and the fiber body is arbitrary code; the residue is the boundary matrix, and T2 is an exhaustive model of the clamped planner state space.",
+      "apis": [
+        "coag.sched.Plan",
+        "coag.sched.Mode",
+        "coag.sched.Task",
+        "coag.sched.Task.id",
+        "coag.sched.Sched",
+        "coag.sched.Sched.yield_point",
+        "coag.sched.Sched.draw",
+        "coag.sched.Sched.fork",
+        "coag.sched.run",
+        "coag.sched.run_report"
+      ]
+    },
+    {
+      "id": "SCH-02",
+      "statement": "Schedule picks and data draws come off one tape: a witness is one bt1_ token, replay is strict (check_exact) and a mismatch is Error.Drift; histories cover completed and open calls.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "seeded KV lost-update witness, strict replay, frame shrinking and malformed-tape tests",
+      "artifact": "gates/g3.blood",
+      "gate": "G3",
+      "status": "enforced",
+      "justification": "The tape stream is unbounded; the residue is the seeded KV witness and malformed-tape corpus, with T2 needing an exhaustive small-step scheduler model.",
+      "apis": [
+        "coag.sched.replay",
+        "coag.sched.Replayed",
+        "coag.sched.Report",
+        "coag.sched.Error",
+        "coag.sched.Sched.begin",
+        "coag.sched.Sched.end",
+        "coag.sched.Sched.history",
+        "coag.sched.Sched.calls",
+        "coag.sched.HistCall"
+      ]
+    },
+    {
+      "id": "SCH-03",
+      "statement": "DPOR explores strictly fewer complete interleavings than PCT at equal bug-finding, reports bounded complete/truncated/pruned/races/runs/steps counters, and uses a fresh data tape per execution.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "DPOR vs PCT counter comparison and hostile schedule rejection tests",
+      "artifact": "gates/g3b.blood",
+      "gate": "G3b",
+      "status": "enforced",
+      "justification": "The interleaving space is unbounded; the residue is the comparison and boundary tests, and T2 requires exhaustive small-interleaving enumeration with partial-order reduction.",
+      "apis": [
+        "coag.sched.explore",
+        "coag.sched.explore_seeded",
+        "coag.sched.Dpor",
+        "coag.sched.Mode"
+      ]
+    },
+    {
+      "id": "SCH-04",
+      "statement": "A seeded race campaign deduplicates oracle-confirmed witnesses, reports bounded exploration counters, and reproduces the same witness token and FailureId.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "seeded KV race campaign, dedup and replay tests, budget bounds",
+      "artifact": "gates/g15.blood",
+      "gate": "G15",
+      "status": "enforced",
+      "justification": "Target histories are unbounded; the residue is seeded race campaigns and the T2 step is an exhaustive bounded race-history model.",
+      "apis": [
+        "coag.sched.RaceOptions",
+        "coag.sched.RaceWitness",
+        "coag.sched.RaceReport",
+        "coag.sched.RaceReplay",
+        "coag.sched.race_replay",
+        "coag.sched.race_campaign"
+      ]
+    },
+    {
+      "id": "SCH-05",
+      "statement": "The owned primitives Cell, Chan and Lock bracket every access with a yield point and produce histories the linearizability oracle can decide; no access occurs outside Sched.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "call histories built through Sched.begin/end checked with Spec.linearizable, plus primitive tests",
+      "artifact": "gates/g3.blood",
+      "gate": "G3",
+      "status": "enforced",
+      "justification": "The primitive protocols need a shared linearizability lemma (T3) and an exhaustive FSM model (T2); today the residue is the oracle-checked histories.",
+      "apis": [
+        "coag.sched.Cell",
+        "coag.sched.Cell.new",
+        "coag.sched.Cell.get",
+        "coag.sched.Cell.set",
+        "coag.sched.Chan",
+        "coag.sched.Chan.new",
+        "coag.sched.Chan.send",
+        "coag.sched.Chan.recv",
+        "coag.sched.Lock",
+        "coag.sched.Lock.new",
+        "coag.sched.Lock.lock",
+        "coag.sched.Lock.unlock"
+      ]
+    },
+    {
+      "id": "SCH-06",
+      "statement": "The scheduling module constant is non-empty and Mode has exactly the Pct and Dpor variants used by Plan.",
+      "tier": "T0",
+      "target": "T0",
+      "mechanism": "compile-time constant and closed enum definition",
+      "artifact": "gates/g0.blood",
+      "gate": "G0",
+      "status": "enforced",
+      "justification": "",
+      "apis": [
+        "coag.sched.MODULE",
+        "coag.sched.Mode"
+      ]
+    },
+    {
+      "id": "COV-01",
+      "statement": "The edge map ABI constants are the upstream VM values: EDGE_SLOTS = SAT_SLOTS = 65536.",
+      "tier": "T0",
+      "target": "T0",
+      "mechanism": "compile-time constants pinned by the ABI gate",
+      "artifact": "gates/g0.blood",
+      "gate": "G0",
+      "status": "enforced",
+      "justification": "",
+      "apis": [
+        "coag.cov.EDGE_SLOTS",
+        "coag.cov.SAT_SLOTS"
+      ]
+    },
+    {
+      "id": "COV-02",
+      "statement": "bucket and slot match compiler/eval/coverage.blood byte for byte on the golden vectors, with the nine bucket classes 0,1,2,3,4-7,8-15,16-31,32-127,128+.",
+      "tier": "T4",
+      "target": "T4",
+      "mechanism": "golden vector parity against the upstream coverage owner (16 bucket + 11 slot vectors)",
+      "artifact": "gates/g4.blood",
+      "gate": "G4",
+      "status": "enforced",
+      "justification": "The spec is the upstream VM interpreter, an external owner; conformance to its finite golden set is the irreducible residue (T4) unless the upstream expression is imported as a shared lemma.",
+      "apis": [
+        "coag.cov.bucket",
+        "coag.cov.slot"
+      ]
+    },
+    {
+      "id": "COV-03",
+      "statement": "An EdgeMap lifecycle is deterministic and bounded: begin/finish yields the sorted novelty set, discard clears without allocation growth, out-of-map slots are ignored, and the map is 2 x 64 KiB reused.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "golden Novelty run, out-of-map slot rejection and allocation-budget wrappers",
+      "artifact": "gates/g4.blood",
+      "gate": "G4",
+      "status": "enforced",
+      "justification": "The map has 65536 slots, too large for exhaustive state enumeration today; the residue is golden runs and the T2 step is a small-domain model plus symbolic edge-set invariants.",
+      "apis": [
+        "coag.cov.Novelty",
+        "coag.cov.Novelty.count",
+        "coag.cov.EdgeMap",
+        "coag.cov.EdgeMap.new",
+        "coag.cov.EdgeMap.begin",
+        "coag.cov.EdgeMap.touch",
+        "coag.cov.EdgeMap.touch_edge",
+        "coag.cov.EdgeMap.add",
+        "coag.cov.EdgeMap.discard",
+        "coag.cov.EdgeMap.finish",
+        "coag.cov.EdgeMap.novel_slots",
+        "coag.cov.EdgeMap.covered"
+      ]
+    },
+    {
+      "id": "COV-04",
+      "statement": "VmProbe mirrors the interpreter EdgeCoverage semantics on the recorded corpus; the native path is declared absent (native_available() == false) and NativeProbe contributes no novelty.",
+      "tier": "T4",
+      "target": "T4",
+      "mechanism": "golden VmProbe Novelty plus availability assertion",
+      "artifact": "gates/g4.blood",
+      "gate": "G4",
+      "status": "enforced",
+      "justification": "The reference is the upstream VM interpreter and the native path is deferred upstream; the golden corpus against that external oracle is the justified residue.",
+      "apis": [
+        "coag.cov.Probe",
+        "coag.cov.VmProbe",
+        "coag.cov.VmProbe.new",
+        "coag.cov.VmProbe.record",
+        "coag.cov.VmProbe.reset",
+        "coag.cov.VmProbe.touched_count",
+        "coag.cov.native_available",
+        "coag.cov.NativeProbe",
+        "coag.cov.NativeProbe.new"
+      ]
+    },
+    {
+      "id": "COV-05",
+      "statement": "The differential engine tuple names vm/draws and vm/seed as live and native/wasm as deferred; a planted engine divergence is detected as Violated with DiffDiverge, and the ledger entry round-trips as schema v1.",
+      "tier": "T4",
+      "target": "T4",
+      "mechanism": "fixture corpus replay across available engines, planted divergence detection and JSON round trip",
+      "artifact": "gates/g8.blood",
+      "gate": "G8",
+      "status": "enforced",
+      "justification": "Engine availability depends on the external runtime (WASM linker, native pass proposal), so this is environment-bound residue; the diff verdict is the gate's deterministic sample.",
+      "apis": [
+        "coag.cov.ENGINE_VM_DRAWS",
+        "coag.cov.ENGINE_VM_SEED",
+        "coag.cov.ENGINE_NATIVE",
+        "coag.cov.ENGINE_WASM",
+        "coag.cov.DIFF_SCHEMA_VERSION",
+        "coag.cov.Error",
+        "coag.cov.EngineTuple",
+        "coag.cov.EngineTuple.available",
+        "coag.cov.EngineTuple.deferred",
+        "coag.cov.EngineTuple.contains",
+        "coag.cov.EngineTuple.text",
+        "coag.cov.EngineMode",
+        "coag.cov.engine_mode",
+        "coag.cov.wasm_available",
+        "coag.cov.Outcome",
+        "coag.cov.Outcome.pass",
+        "coag.cov.Outcome.reject",
+        "coag.cov.Outcome.fail",
+        "coag.cov.Outcome.bytes",
+        "coag.cov.DiffTarget",
+        "coag.cov.Case",
+        "coag.cov.Corpus",
+        "coag.cov.parse_corpus",
+        "coag.cov.CaseResult",
+        "coag.cov.DiffVerdict",
+        "coag.cov.DiffRun",
+        "coag.cov.replay_corpus",
+        "coag.cov.LedgerFailure",
+        "coag.cov.LedgerEntry",
+        "coag.cov.ledger_entry"
+      ]
+    },
+    {
+      "id": "FIT-01",
+      "statement": "Fitness selection is reproducible from the seed alone: next/record keep the score, energy and hit counters deterministic and cooperative with the corpus snapshot.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "seeded selection sequence replay, score oracle comparison and fit state tests",
+      "artifact": "gates/g5.blood",
+      "gate": "G5",
+      "status": "enforced",
+      "justification": "Selection draws over an unbounded corpus; the residue is seeded sequences and the T2 step is an exhaustive small-corpus selection model.",
+      "apis": [
+        "coag.fit.Mode",
+        "coag.fit.Schedule",
+        "coag.fit.Pick",
+        "coag.fit.Mutation",
+        "coag.fit.Fit",
+        "coag.fit.Fit.new",
+        "coag.fit.Fit.hits_of",
+        "coag.fit.Fit.watermark",
+        "coag.fit.semantic_delta",
+        "coag.fit.score",
+        "coag.fit.energy",
+        "coag.fit.next",
+        "coag.fit.record"
+      ]
+    },
+    {
+      "id": "FIT-02",
+      "statement": "The energy formula matches its reference oracle and every declared formula mutant is caught by verify.breaks (bounded exhaustive over the mutant set).",
+      "tier": "T2",
+      "target": "T2",
+      "mechanism": "verify.breaks mutation gate over the three seeded formula mutants plus the sound control",
+      "artifact": "gates/g5.blood",
+      "gate": "G5",
+      "status": "enforced",
+      "justification": "",
+      "apis": [
+        "coag.fit.energy"
+      ]
+    },
+    {
+      "id": "FIT-03",
+      "statement": "score is allocation-free (0 heap allocations) and mutate stays width-masked to the tape's used width across every mutation operator.",
+      "tier": "T4",
+      "target": "T0",
+      "mechanism": "@budget(max_heap_allocs: 0) wrapper on score and width-masked mutation tests",
+      "artifact": "gates/g5.blood",
+      "gate": "G5",
+      "status": "enforced",
+      "justification": "Zero-allocation is currently a private wrapper test rather than a compiler @budget on the public body; the T0 target is the annotation plus IR gate.",
+      "apis": [
+        "coag.fit.mutate",
+        "coag.fit.width_mask"
+      ]
+    },
+    {
+      "id": "FIT-04",
+      "statement": "On the reference targets, .Fast covers strictly more bucket classes than .Explore over three seeds with equal budget.",
+      "tier": "T4",
+      "target": "T4",
+      "mechanism": "measured comparison across three seeds in the ledger",
+      "artifact": "gates/g5.blood",
+      "gate": "G5",
+      "status": "enforced",
+      "justification": "The claim is an empirical comparison over a fixture target and seeds (a measured property, not a universal theorem), so it belongs in the residue.",
+      "apis": [
+        "coag.fit.Schedule",
+        "coag.fit.Mode"
+      ]
+    },
+    {
+      "id": "GRM-01",
+      "statement": "Grammar resource caps are compile-time constants: TERMINAL_RUN_CAP, MAX_REPEAT, MAX_DERIVE_DEPTH, MAX_DERIVE_NODES, MAX_DERIVED_BYTES and SHRINK_STEPS.",
+      "tier": "T0",
+      "target": "T0",
+      "mechanism": "compile-time constants checked by G0/G29",
+      "artifact": "gates/g0.blood",
+      "gate": "G0",
+      "status": "enforced",
+      "justification": "",
+      "apis": [
+        "coag.gram.MODULE",
+        "coag.gram.TERMINAL_RUN_CAP",
+        "coag.gram.MAX_REPEAT",
+        "coag.gram.MAX_DERIVE_DEPTH",
+        "coag.gram.MAX_DERIVE_NODES",
+        "coag.gram.MAX_DERIVED_BYTES",
+        "coag.gram.SHRINK_STEPS"
+      ]
+    },
+    {
+      "id": "GRM-02",
+      "statement": "Derivation work is bounded for any grammar: recursive and nested-repetition grammars stop with a named Error.Limit rather than looping or allocating without bound.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "hostile deep/oversized/recursive grammar tests against the depth/node/byte caps",
+      "artifact": "gates/g29.blood",
+      "gate": "G29",
+      "status": "enforced",
+      "justification": "Grammars are an unbounded input language; the residue is hostile grammar shapes and the T2 step is a bounded model of the derivation resource counters.",
+      "apis": [
+        "coag.gram.Error",
+        "coag.gram.Grammar.parse"
+      ]
+    },
+    {
+      "id": "GRM-03",
+      "statement": "dir/dir_str consume only the tape, are deterministic, and every derived string is in the grammar's language; an unsupported construct is rejected with Error.Syntax.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "generated JSON-subset acceptance tests plus deterministic replay from recorded draws",
+      "artifact": "gates/g6.blood",
+      "gate": "G6",
+      "status": "enforced",
+      "justification": "The language is unbounded; the residue is generated derivations and the T2 step is an exhaustive small-grammar model.",
+      "apis": [
+        "coag.gram.Grammar",
+        "coag.gram.Grammar.parse",
+        "coag.gram.dir",
+        "coag.gram.dir_str",
+        "coag.gram.Error"
+      ]
+    },
+    {
+      "id": "GRM-04",
+      "statement": "A grammar campaign finds, shrinks and replays a planted parser bug, and one-span deletion shrinks a derivation in one probe.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "grammar campaign end-to-end test with witness shrink and strict replay",
+      "artifact": "gates/g16.blood",
+      "gate": "G16",
+      "status": "enforced",
+      "justification": "The target parser is arbitrary; the residue is the planted-bug campaign and the T2 step is an exhaustive small-grammar campaign model.",
+      "apis": [
+        "coag.gram.Check",
+        "coag.gram.Target",
+        "coag.gram.Sighting",
+        "coag.gram.Report",
+        "coag.gram.derive",
+        "coag.gram.feed",
+        "coag.gram.run"
+      ]
+    },
+    {
+      "id": "RPT-01",
+      "statement": "The ledger schema and frame layout constants are frozen: SCHEMA_VERSION = 1, FRAME_WIDTH = 78, FRAME_ROWS = 16, module constant non-empty.",
+      "tier": "T0",
+      "target": "T0",
+      "mechanism": "compile-time constants pinned by G17/G0",
+      "artifact": "gates/g17.blood",
+      "gate": "G17",
+      "status": "enforced",
+      "justification": "",
+      "apis": [
+        "coag.report.MODULE",
+        "coag.report.SCHEMA_VERSION",
+        "coag.report.FRAME_WIDTH",
+        "coag.report.FRAME_ROWS"
+      ]
+    },
+    {
+      "id": "RPT-02",
+      "statement": "A ledger Entry round-trips through std.json, and append writes exactly one JSON line per call with hostile strings escaped.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "Entry JSON round trip, append line-count test and hostile-string escaping",
+      "artifact": "gates/g7.blood",
+      "gate": "G7",
+      "status": "enforced",
+      "justification": "The Entry string fields are unbounded; the residue is round-trip and hostile-string tests, and T2 is a bounded-exhaustive codec model over the field schema.",
+      "apis": [
+        "coag.report.Entry",
+        "coag.report.CorpusStat",
+        "coag.report.FitnessStat",
+        "coag.report.Failure",
+        "coag.report.append"
+      ]
+    },
+    {
+      "id": "RPT-03",
+      "statement": "SARIF output is schema 2.1.0 with one rule per present FailureKind and each witness token in its result properties; hostile strings stay escaped.",
+      "tier": "T4",
+      "target": "T4",
+      "mechanism": "SARIF structure assertions and JSON decode of hostile witness strings",
+      "artifact": "gates/g7.blood",
+      "gate": "G7",
+      "status": "enforced",
+      "justification": "SARIF is an external standard with an external validator; conformance residue belongs in T4 until an official corpus is wired into the gate.",
+      "apis": [
+        "coag.report.sarif"
+      ]
+    },
+    {
+      "id": "RPT-04",
+      "statement": "The ratchet compares (edges, edge_buckets, milestones) lexicographically on the last non-empty line (or the given line index): equal coverage is Pass (exit 0), a drop is Regress { field, baseline, current } (exit 1), and hostile ledger lines fail cleanly.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "equal/drop ratchet tests, explicit-line ratchet, hostile ledger line failures and exit-code mapping",
+      "artifact": "gates/g7.blood",
+      "gate": "G7",
+      "status": "enforced",
+      "justification": "Ledger files are external text of unbounded size; the residue is the seeded equal/drop/hostile corpus, and T2 is an exhaustive model over the three compared scalars.",
+      "apis": [
+        "coag.report.Verdict",
+        "coag.report.Verdict.exit_code",
+        "coag.report.compare",
+        "coag.report.ratchet",
+        "coag.report.ratchet_at",
+        "coag.report.Error"
+      ]
+    },
+    {
+      "id": "RPT-05",
+      "statement": "render emits a deterministic 16-row frame matching the golden snapshot, and Frame.text truncates multibyte strings without trapping.",
+      "tier": "T4",
+      "target": "T4",
+      "mechanism": "golden frame snapshot comparison and multibyte truncation test",
+      "artifact": "gates/g7.blood",
+      "gate": "G7",
+      "status": "enforced",
+      "justification": "Frame text is a golden conformance snapshot owned by the plain-text report contract; the golden corpus is the legitimate T4 residue.",
+      "apis": [
+        "coag.report.Frame",
+        "coag.report.Frame.text",
+        "coag.report.render"
+      ]
+    },
+    {
+      "id": "CLI-01",
+      "statement": "The command tree is a closed typed enum tree: Command has Run/Demo/Replay/Corpus/Ratchet and CorpusCommand has Cmin, with the documented defaults, parsed through aorte.",
+      "tier": "T0",
+      "target": "T0",
+      "mechanism": "@derive(cli.Command) type-state tree plus G27's aorte parse of every subcommand",
+      "artifact": "gates/g27.blood",
+      "gate": "G27",
+      "status": "enforced",
+      "justification": "",
+      "apis": [
+        "coag.cli.api.Command",
+        "coag.cli.api.CorpusCommand",
+        "coag.cli.api.Style"
+      ]
+    },
+    {
+      "id": "CLI-02",
+      "statement": "CLI errors render as bounded thrombin diagnostics with COAG-CLI-001..003 codes, severity critical = exit 2, hostile detail text stays printable, and colour is forced plain by NO_COLOR.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "hostile detail and ANSI/control-character render tests, NO_COLOR tests, error variant round trip",
+      "artifact": "gates/g28.blood",
+      "gate": "G28",
+      "status": "enforced",
+      "justification": "Detail strings are unbounded hostile input; the residue is the hostile-detail corpus and the T2 step is an exhaustive model over the error variants and styles.",
+      "apis": [
+        "coag.cli.api.Error",
+        "coag.cli.api.ErrorReport",
+        "coag.cli.api.render_error",
+        "coag.cli.api.wants_color",
+        "coag.cli.api.style_for",
+        "coag.cli.api.strip_ansi"
+      ]
+    },
+    {
+      "id": "CLI-03",
+      "statement": "Each subcommand produces its documented output and exit code: run writes a ledger line, replay reproduces a FailureId, corpus cmin reduces entries, ratchet exits 1 on a drop, demo finds/shrinks/replays, and text renderers strip colour cleanly.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "end-to-end subcommand tests over MemFs and ledger fixtures",
+      "artifact": "gates/g10.blood",
+      "gate": "G10",
+      "status": "enforced",
+      "justification": "Subcommand flows cross filesystem and campaign boundaries; the residue is end-to-end fixtures, and the T2 step is a bounded command-flow model.",
+      "apis": [
+        "coag.cli.api.Response",
+        "coag.cli.api.CminReport",
+        "coag.cli.api.run_example",
+        "coag.cli.api.DemoResult",
+        "coag.cli.api.demo",
+        "coag.cli.api.replay_token",
+        "coag.cli.api.corpus_cmin",
+        "coag.cli.api.ratchet",
+        "coag.cli.api.run_text",
+        "coag.cli.api.replay_text",
+        "coag.cli.api.cmin_text",
+        "coag.cli.api.ratchet_text",
+        "coag.cli.api.render_run",
+        "coag.cli.api.render_replay",
+        "coag.cli.api.render_demo",
+        "coag.cli.api.render_cmin",
+        "coag.cli.api.render_ratchet"
+      ]
+    },
+    {
+      "id": "CLI-04",
+      "statement": "The aorte argv entry point rejects hostile argv with a usage exit code and never traps; help, version and the hidden directives stay byte-identical, and main/ext expose the CLI metadata.",
+      "tier": "T4",
+      "target": "T4",
+      "mechanism": "25 hostile vectors + 256 deterministic argv fuzz vectors and help/version baseline comparison",
+      "artifact": "gates/g34.blood",
+      "gate": "G34",
+      "status": "enforced",
+      "justification": "argv is arbitrary external input parsed by the upstream aorte owner; hostile-input residue is irreducible and stays T4.",
+      "apis": [
+        "coag.cli.main",
+        "coag.cli.ext"
+      ]
+    },
+    {
+      "id": "CLI-05",
+      "statement": "The benchmark harness runs and prints its table: BenchRow encodes to JSON, bench measures a target, BenchTarget validates the JSON-number rule, and the docs table matches the evidence block.",
+      "tier": "T4",
+      "target": "T4",
+      "mechanism": "benchmark harness run with table/evidence equality check",
+      "artifact": "gates/g30.blood",
+      "gate": "G30",
+      "status": "enforced",
+      "justification": "The harness measures wall-clock throughput on the host, a physical-timing property explicitly excluded from proof tiers; the table equality is a golden residue.",
+      "apis": [
+        "coag.cli.api.BenchRow",
+        "coag.cli.api.bench_row",
+        "coag.cli.api.bench",
+        "coag.cli.api.bench_json_ok",
+        "coag.cli.api.BenchTarget"
+      ]
+    },
+    {
+      "id": "FAC-01",
+      "statement": "The facade exposes the package version constant coag.VERSION and holds no logic of its own.",
+      "tier": "T0",
+      "target": "T0",
+      "mechanism": "compile-time constant checked by G0",
+      "artifact": "gates/g0.blood",
+      "gate": "G0",
+      "status": "enforced",
+      "justification": "",
+      "apis": [
+        "coag.VERSION"
+      ]
+    }
+  ]
+}
