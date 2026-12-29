@@ -217,6 +217,7 @@ priv fn bump_hit(mut f: Fit, id: coag.corpus.Id) {
                             f.energy_hits[j] = f.hits_cache[j].saturating_sub(1u64)
                         }
                     }
+                    if f.best_idx == j { f.best_valid = false }
                     break
                 }
             }

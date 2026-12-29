@@ -1,0 +1,30 @@
+namespace coag.gates
+
+priv fn g42_is_id(o: Option<coag.corpus.Id>, id: coag.corpus.Id) -> bool {
+    match o { .Some(v) => v == id, .None => false }
+}
+
+test "gate G42 a second hit invalidates the cached best-energy parent" {
+    provide { std.sys.MemFs } {
+        let s: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: "/rv-fit", max_entries: 8u64 })?
+        let ea: Vec<coag.corpus.EdgeBucket> = []
+        for i in 0..20u64 { ea.push(coag.corpus.EdgeBucket { slot: i.to_u32(), bucket: 1u8 }) }
+        let eb: Vec<coag.corpus.EdgeBucket> = []
+        for i in 0..8u64 { eb.push(coag.corpus.EdgeBucket { slot: (100u64 + i).to_u32(), bucket: 1u8 }) }
+        let ra: coag.corpus.Record = coag.corpus.Record { draws: [1u64], spans: [], tags: [], edges: ea, failure: 0u64, energy: 5u32, exec_ns: 0u64 }
+        let rb: coag.corpus.Record = coag.corpus.Record { draws: [2u64], spans: [], tags: [], edges: eb, failure: 0u64, energy: 5u32, exec_ns: 0u64 }
+        let ida: coag.corpus.Id = s.put(ra)?
+        let idb: coag.corpus.Id = s.put(rb)?
+        let fit: coag.fit.Fit = coag.fit.Fit.new(99u64)
+        let sched: coag.fit.Schedule = coag.fit.Schedule { mode: .Fast, explore_ratio: 0.0 }
+        let p0: coag.fit.Pick = coag.fit.next(mut fit, sched, s)
+        let _ = dbg("p0 energy=${p0.energy} isA=${coag.gates.g42_is_id(p0.parent, ida)}")
+        coag.fit.record(mut fit, p0, coag.cov.Novelty { edges: 0u64, histogram: [0u64; 9], milestones: [] })
+        let p1: coag.fit.Pick = coag.fit.next(mut fit, sched, s)
+        let _ = dbg("p1 energy=${p1.energy} isA=${coag.gates.g42_is_id(p1.parent, ida)}")
+        coag.fit.record(mut fit, p1, coag.cov.Novelty { edges: 0u64, histogram: [0u64; 9], milestones: [] })
+        let p2: coag.fit.Pick = coag.fit.next(mut fit, sched, s)
+        let _ = dbg("p2 energy=${p2.energy} isA=${coag.gates.g42_is_id(p2.parent, ida)} isB=${coag.gates.g42_is_id(p2.parent, idb)}")
+        assert coag.gates.g42_is_id(p2.parent, idb)
+    }
+}
