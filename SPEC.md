@@ -1,6 +1,6 @@
 # coag — SPEC (frozen semantics)
 
-Status: **frozen** (R36, 2026-12-29) · toolchain: Blood **v0.0.26** · version: **0.2.0**
+Status: **frozen** (R39, 2026-12-29) · toolchain: Blood **v0.0.26** · version: **0.2.0**
 
 This is the normative specification of `coag`. It states the properties the library may never break,
 independent of how the implementation achieves them. The invariant registry `inv.json` maps every
@@ -267,7 +267,7 @@ kinds `1` and `3` remain reserved wire values.
 equivalent; see `PROOF_HOLES.md`). Registry: 45 invariants (7 T0, 1 T2, 37 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
-Gate G36 enforces: the registry parses; every public `pub` declaration in the library sources is
+Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
 covered by ≥1 invariant; T4 rows have a non-empty justification; no row's tier is above its target;
 every row's gate exists in `gates/` as `gate G<n>`; every id appears in this SPEC and the counts
 match.

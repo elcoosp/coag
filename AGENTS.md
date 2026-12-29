@@ -109,7 +109,7 @@ Full text: `~/.capy/drive/captain-bloody/specs/proof-first-doctrine.md`.
 Rules:
 
 1. Every invariant has exactly one current tier and a target tier; the ratchet only lowers
-   (T4 → T0). A row may not sit above its target, and silent tier-raising fails gate G36.
+   (T4 → T0). A row may not sit above its target, and silent tier-raising fails gate G39.
 2. Every T4 row needs a non-empty `justification`: why it cannot be T0–T3. "We haven't tried" is not
    a justification.
 3. Make it true by construction before proving it. Fuzz/sim are counterexample-search instruments
@@ -119,7 +119,7 @@ Rules:
    invariant) + `PROOF_HOLES.md` (every escape enumerated and justified) before any feature code.
    The registry is the source of truth for `STATUS.md`; adding a feature requires adding its
    invariants first, and no test ships without an INV-id.
-5. Gate G36 (`gates/g36.blood`, `blood test -k 'gate G36'`) enforces the registry: parses, covers
+5. Gate G39 (`gates/g39.blood`, `blood test -k 'gate G39'`) enforces the registry: parses, covers
    every public API, justifies T4, keeps tiers within targets, resolves every gate and artifact, and
    agrees with `SPEC.md`.
 
