@@ -1,13 +1,14 @@
 # Benchmarks — coag vs `blood test --fuzz`
 
-Date: 2026-12-29 · Code commit: `b63b002` · Toolchain: `blood 0.0.26 (#26b18274, store vintage #33f2e756)`
+Date: 2026-12-29 · Code commit: `87eae26` (post-R35 coag cells; `--fuzz` cells from `b63b002`) · Toolchain: `blood 0.0.26 (#26b18274, store vintage #33f2e756)`
 
 Host: Mac mini, **Apple M4**, **10 logical CPUs** (`sysctl -n machdep.cpu.brand_string` / `hw.ncpu`), macOS arm64.
-The machine had just rebooted: 1-minute load average **7.1–8.1** during the coag cells and the first five
-`--fuzz 2s` runs (median **66,968** candidates, 33,484 exec/s), then **8.3–15.2** during the second five
-(reported in the table: median **19,668** candidates, 9,834 exec/s) as other threads resumed (see
-[evidence/G30.md](../evidence/G30.md)). Treat these as a snapshot, not a stable rank: the spread between
-the two five-run series is 3.4×.
+The coag rows are the post-R35 re-measurement ([evidence/G35.md](../evidence/G35.md)) at 1-minute load
+average **7.3–7.8** (15-minute 12.5–13.6). The `--fuzz` rows are the earlier 10:51 reboot-window series:
+load **7.1–8.1** for the first five runs (median **66,968** candidates, 33,484 exec/s) and **8.3–15.2**
+for the second five (reported in the table: median **19,668** candidates, 9,834 exec/s) as other threads
+resumed (see [evidence/G30.md](../evidence/G30.md)). Treat these as snapshots, not a stable rank: the
+spread between the two five-run fuzz series is 3.4×.
 
 ## What is compared
 
@@ -34,11 +35,11 @@ the coag harness runs as native-compiled test code. That flatters coag.
 <!-- G30:TABLE:START -->
 | row | workers | corpus | execs | elapsed | exec/s |
 |---|---|---|---|---|---|
-| coag-1w-corpus | 1 | on | 2000 | 38.7 ms | 51,614 |
-| coag-8w-corpus | 8 | on | 2000 | 48.9 ms | 40,887 |
-| coag-1w-bare | 1 | off | 2000 | 2.29 ms | 873,219 |
-| coag-8w-bare | 8 | off | 2000 | 2.00 ms | 1,002,464 |
-| coag-1w-256 | 1 | on | 256 | 1.82 ms | 140,733 |
+| coag-1w-corpus | 1 | on | 2000 | 3.64 ms | 549,746 |
+| coag-8w-corpus | 8 | on | 2000 | 2.97 ms | 674,081 |
+| coag-1w-bare | 1 | off | 2000 | 2.26 ms | 885,070 |
+| coag-8w-bare | 8 | off | 2000 | 1.73 ms | 1,155,568 |
+| coag-1w-256 | 1 | on | 256 | 0.71 ms | 360,098 |
 | blood test --fuzz 2s (median of 5) | 1 | built-in | 19,668 / 2 s | 2.30–2.41 s wall | 9,834 |
 | blood test --fuzz 256 | 1 | built-in | 256 | 0.12 s wall | 2,133 |
 | blood test --fuzz 50 | 1 | built-in | 50 | 0.11 s wall | 455 |
@@ -54,22 +55,25 @@ start plus the 2 s search window; `--list` shows the startup baseline was 0.08 s
 
 ## Where coag loses
 
-- **Corpus on costs 17× throughput.** 51,614 exec/s with the corpus on vs 873,219 exec/s with it off
-  (`max_entries: 0`), at 1 worker. The persistent-record path (COG1 encode + BLAKE3 id + store put) is
-  still the dominant cost of a small target, though half of the 42× of the loaded 0.0.25 run.
-- **Parallel scaling is weak once the corpus is on.** 8 workers gave 0.79× of 1 worker
-  (51,614 → 40,887 exec/s) on a 10-CPU host at load ~8. With the corpus off the same 8 workers gave
-  1.15× (873,219 → 1,002,464 exec/s). The single-writer corpus and host contention eat the worker gain;
-  the G2 CPU-only scaling gate's 3.5× is not reproduced here.
+- **Corpus on still costs ~1.6× throughput.** 549,746 exec/s with the corpus on vs 885,070 exec/s with
+  it off (`max_entries: 0`), at 1 worker — down from 17× before R35, which amortised the populated-corpus
+  round batch (evidence/G35.md). The persistent-record path (COG1 encode + BLAKE3 id + store put) is no
+  longer the dominant cost of a small target; the remaining gap is the per-exec mutation and edge merge.
+- **Parallel scaling is above 1× once the corpus is on.** 8 workers gave 1.23× of 1 worker
+  (549,746 → 674,081 exec/s) on a 10-CPU host at load ~7.5, up from 0.79× before R35
+  (51,614 → 40,887 exec/s). With the corpus off the same 8 workers gave 1.31× (885,070 → 1,155,568,
+  was 1.15×). The coordinator still plans serially, so the G2 CPU-only scaling gate's 3.5× is not
+  reproduced here.
 - **No automatic basic-block coverage.** `blood test --fuzz` gets 28 real VM edges for free; coag reports
   37 edges, but they are slots the target itself declared (`BenchTarget` builds them from the drawn
   length and digits). A target that does not instrument its own branches gives coag's fitness nothing to
   steer on. Until the native coverage pass lands, coag's guidance is only as good as the target's
   hand-written edge list.
 - **Native vs VM is a confound that flatters coag.** The coag side is native-compiled and the fuzz side
-  is interpreted; at load ~8 the single-worker corpus-on coag rate (51,614 exec/s) is 5.2× the fuzz
-  median (9,834 exec/s), but that comparison is not like-for-like. Without the corpus, coag's native loop
-  reaches 873,219 exec/s — that is the driver plus a compiled target, not the campaign's stored state.
+  is interpreted; the single-worker corpus-on coag rate (549,746 exec/s, post-R35) and the fuzz median
+  (9,834 exec/s, earlier window) are not like-for-like even before the native-vs-VM gap. Without the
+  corpus, coag's native loop reaches 885,070 exec/s — that is the driver plus a compiled target, not the
+  campaign's stored state.
 - **No standalone CLI entry point for the benchmark.** The fuzz numbers are whole-process wall clock
   (`blood test --fuzz`); the coag cells are in-process `run` timings inside a compiled test. The
   256-exec "tiny budget" did *not* show a coag loss here (1.82 ms in-process); it is simply not
@@ -79,8 +83,8 @@ start plus the 2 s search window; `--list` shows the startup baseline was 0.08 s
 
 | feature | cost in this benchmark |
 |---|---|
-| persistent corpus (COG1 records, content ids, store puts) | 17× slower than corpus off at 1 worker |
-| parallel workers | 0.79× at 8 workers with corpus on; 1.15× with corpus off |
+| persistent corpus (COG1 records, content ids, store puts) | ~1.6× slower than corpus off at 1 worker (was 17×) |
+| parallel workers | 1.23× at 8 workers with corpus on; 1.31× with corpus off (was 0.79× corpus on) |
 | target-declared coverage edges + fitness/energy schedules | 37 edges reported; automatic coverage absent |
 | strict serial replay of failures, ledger/ratchet reporting | not exercised (property never fails) |
 
@@ -106,9 +110,10 @@ blood --db /tmp/g30fresh test -k 'bench fuzz' --fuzz 50
 blood --db /tmp/g30fresh test -k 'bench fuzz' --list
 ```
 
-The numbers above are the 2026-12-29 reboot-window run recorded in [evidence/G30.md](../evidence/G30.md);
-the gate asserts only that the harness runs, prints the five coag rows, and that this page's table block
-equals the one in the evidence file.
+The coag rows above are the post-R35 run recorded in [evidence/G30.md](../evidence/G30.md) and
+[evidence/G35.md](../evidence/G35.md); the `--fuzz` rows are the earlier 2026-12-29 reboot-window run in
+the same evidence file. The gate asserts only that the harness runs, prints the five coag rows, and that
+this page's table block equals the one in the evidence file.
 
 ## Quiet-window re-run attempts
 
@@ -116,3 +121,5 @@ equals the one in the evidence file.
   load average was 32.01 (15-minute 18.48) when the slot opened, so no cell was re-measured then.
 - 2026-12-29 10:51 Europe/Paris (right after the host reboot, load 7.1–8.1): **measured**, see the table.
   The window was short: load crossed 8 partway through the fuzz series and reached 15.2 by the last run.
+- 2026-12-29 11:17 Europe/Paris (post-R35): **measured** the coag rows at 1-minute load **7.8**
+  (15-minute 13.6); the before/after breakdown is in [evidence/G35.md](../evidence/G35.md).
