@@ -6,6 +6,10 @@ Pins **Blood 0.0.26** (`toolchain: "0.0.26"` in `workspace.blood`) and follows i
 
 ### Changed
 
+- `coag.cli` parses argv through `aorte v0.1.2` (`github:elcoosp/aorte@v0.1.2`, pinned by tag in
+  `cli/package.blood`) instead of `std.cli` directly; the five commands, flags, defaults, help
+  pages, plain output and exit codes are unchanged. Hidden `--aorte-explain`/`--aorte-diagram`
+  directives and the `__complete` protocol are additive. Caps are unchanged.
 - The pure command tree (`Command`, `CorpusCommand`) moves to `coag.cli.api` (`cli/api/commands.blood`),
   so `coag.cli` stays the only package carrying `.Process` and `.Stdio`; `dispatch` and `main` stay there.
 - Every package now declares the packages it references: `verify` in `coag.cov`, `coag.cli` and

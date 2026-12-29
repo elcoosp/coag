@@ -39,7 +39,7 @@ rows:
   - id: R24 status: done gate: G24 deps: [R2]  est_agent_days: 0.5  lane: docs
   - id: R25 status: done gate: G25 deps: [R10]  est_agent_days: 0.5  lane: cli
   - id: R26 status: done gate: G26 deps: [R24, R25]  est_agent_days: 0.5  lane: cli
-  - id: R27 status: active gate: G27 deps: [R26]  est_agent_days: 1  lane: cli   # coag.cli rebuilt on aorte (issue #5, scoped with AORT-1)
+  - id: R27 status: gated gate: G27 deps: [R26]  est_agent_days: 1  lane: cli   # coag.cli rebuilt on aorte (issue #5, scoped with AORT-1)
   - id: R28 status: todo gate: G28 deps: [R27]  est_agent_days: 0.5  lane: cli  # thrombin for CLI error reporting
   - id: R31 status: done gate: G31 deps: [R1, R2, R22]  est_agent_days: 1  lane: soak  # invariants and soak
   - id: R29 status: done gate: G29 deps: [R1, R2, R6, R7, R10]  est_agent_days: 1  lane: security
