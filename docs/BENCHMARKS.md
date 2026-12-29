@@ -53,6 +53,20 @@ at `search_seconds: 2` with `edges=28`, `corpus=1`. The table carries the second
 one with per-run wall times; the first is 3.4× higher on the same host. The wall times include process
 start plus the 2 s search window; `--list` shows the startup baseline was 0.08 s on a warm cache.
 
+## ABBA comparison — coag vs `blood test --fuzz` (load-tolerant, comparative only)
+
+Measured by the Perf Demon thread on 2026-12-29: five ABBA blocks (10 samples per side),
+A = `blood test --fuzz 2s --engine vm` (exec/s = cases / 2), B = the coag G30 `coag-1w-corpus`
+cell, worktree at `272e05d`, 1-minute load **14.21 → 12.30**.
+
+- fuzz: 31,073 / 26,061 / 30,913 / 31,620 / 37,464 / 28,383 / 38,630 / 30,922 / 36,754 / 33,571 → median **31,347** exec/s
+- coag: 533,114 / 502,580 / 521,121 / 515,502 / 518,090 / 537,724 / 537,032 / 528,477 / 531,555 / 535,887 → median **530,016** exec/s
+- ratio: **16.58×** median-of-pairs (16.91× median over median)
+
+Comparative only: the coag side is native-compiled while the fuzz side runs in the VM interpreter,
+so this is not a like-for-like VM number. In the same session the 8/1 worker scaling with the corpus
+on measured **1.23×** (665,982 vs 540,339 exec/s at load 15–19), confirming the post-R35 figure.
+
 ## Where coag loses
 
 - **Corpus on still costs ~1.6× throughput.** 549,746 exec/s with the corpus on vs 885,070 exec/s with
