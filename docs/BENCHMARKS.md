@@ -107,3 +107,9 @@ blood --db /tmp/g30fresh test -k 'bench fuzz' --list
 The numbers above are the 2026-12-28 run recorded in [evidence/G30.md](../evidence/G30.md); the gate
 asserts only that the harness runs, prints the five coag rows, and that this page's table block equals
 the one in the evidence file.
+
+## Quiet-window re-run attempts
+
+- 2026-12-29 03:17 Europe/Paris (agreed quiet window 03:00–03:40, slot 03:16): **blocked** — the 1-minute
+  load average was 32.01 (15-minute 18.48) when the slot opened, so no cell was re-measured. The table
+  above therefore remains the 2026-12-28 run at load ~24 on Blood 0.0.25.
