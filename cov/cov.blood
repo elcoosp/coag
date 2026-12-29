@@ -154,16 +154,17 @@ priv fn bucket_class_count(cls: u8) -> u8 {
 @inline
 priv fn commit_one(mut m: EdgeMap, at: u32, cls: u8) -> bool {
     if cls == 0u8 { return false }
+    let c: u8 = if cls > 8u8 { 8u8 } else { cls }
     let i = at.to_u64()
     if i >= EDGE_SLOTS { return false }
-    let raw: u8 = bucket_class_count(cls)
+    let raw: u8 = bucket_class_count(c)
     if raw == 0u8 { return false }
     let was: u8 = m.bits[i]
     if raw <= was { return false }
     let was_cls: u8 = bucket(was)
     if was == 0u8 { m.covered += 1u64 }
     m.bits[i] = raw
-    cls > was_cls
+    c > was_cls
 }
 
 /// Commits one normalised candidate edge (one slot, its bucket class `cls` in `1..=8`) directly
