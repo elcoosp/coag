@@ -46,6 +46,7 @@ rows:
   - id: R30 status: done gate: G30 deps: [R21, R2]  est_agent_days: 0.5  lane: report
   - id: R32 status: done gate: G32 deps: [R29, R31]  est_agent_days: 0.5  lane: security  # post-0.0.26 hardening pass
   - id: R33 status: done gate: G33 deps: [R3, R3b, R15] est_agent_days: 0.5 lane: sched
+  - id: R34 status: done gate: G34 deps: [R27, R28]  est_agent_days: 0.5  lane: cli
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -617,3 +618,17 @@ candidates, and records `minimised` only when a candidate actually shrank.
 ≤ 12,000), short/malformed tapes return `Error.Drift`/`Error.Malformed`, hostile race seeds and
 budgets stay within the measured caps, and an odd-frame shrunk witness strict-replays to the same
 `FailureId` (numbers in `evidence/G33.md`).
+
+## R34 — adversarial pass over aorte argv and thrombin error rendering
+
+**Depends:** R27, R28. **Est:** 0.5 agent-day. **Lane:** cli (`gates/g34.blood`, `evidence/G34.md`).
+
+The CLI gained two new surfaces on 0.0.26 — the aorte argv parser and the thrombin diagnostic
+renderer. Feed both hostile input: empty tokens, `--`, `--seed=-1` and u64 overflow, repeated flags,
+unknown flags, a ledger path with newlines and quotes, a 256-case deterministic argv fuzz, and error
+detail carrying ANSI escapes, control characters and a 4 KiB string. Every input must end in a parser
+verdict or a bounded diagnostic, never a trap.
+
+**Gate G34** — `blood test -k 'gate G34'`: 25 hostile vectors + 256 fuzz vectors all end in a parse
+or a usage verdict (exit 2, or 0 for help/version); the renderer keeps a 4 KiB `why` bounded and the
+diagnostic carries its `COAG-CLI` code (numbers in `evidence/G34.md`).
