@@ -1,0 +1,64 @@
+namespace coag.gates
+
+// Gate G28 — coag.cli reports every command failure through thrombin's typed diagnostics,
+// preserving the 0/1/2 exit-code contract and honouring --color / NO_COLOR.
+
+priv fn g28_ext() -> aorte.Ext {
+    aorte.Ext.new("coag")
+        .about("Persistent coverage-guided campaign engine for Blood")
+        .version("0.1.0")
+        .with_explain()
+}
+
+test "gate G28: thrombin derives codes, help and critical exit code for the CLI error enum" {
+    let campaign: coag.cli.api.Error = coag.cli.api.Error.Campaign { why: "campaign run failed" }
+    assert campaign.code() == "COAG-CLI-001"
+    assert campaign.severity() == thrombin.Severity.Critical
+    assert campaign.help().contains("ledger path")
+    let corpus: coag.cli.api.Error = coag.cli.api.Error.Corpus { why: "corpus open failed: /x" }
+    assert corpus.code() == "COAG-CLI-002"
+    assert corpus.severity() == thrombin.Severity.Critical
+    let ratchet: coag.cli.api.Error = coag.cli.api.Error.Ratchet { why: "ratchet read or decode failed" }
+    assert ratchet.code() == "COAG-CLI-003"
+    assert ratchet.severity() == thrombin.Severity.Critical
+    assert thrombin.Report.exit_code(thrombin.Report.from_meta<coag.cli.api.Error>(ratchet)) == 2u8
+}
+
+test "gate G28: render_error renders the thrombin graphical diagnostic in plain and colour" {
+    let e: coag.cli.api.Error = coag.cli.api.Error.Corpus { why: "corpus open failed: /x" }
+    let plain: coag.cli.api.ErrorReport = coag.cli.api.render_error(e, coag.cli.api.Style.Plain)
+    assert plain.code == 2u8
+    assert plain.text == "critical[COAG-CLI-002]: corpus open failed: /x\n  help: check --dir points at a readable COG1 corpus store"
+    assert !plain.text.contains("\x1b")
+    let colour: coag.cli.api.ErrorReport = coag.cli.api.render_error(e, coag.cli.api.Style.Color)
+    assert colour.code == 2u8
+    assert colour.text.contains("\x1b[1;31mcritical\x1b[0m")
+    assert coag.cli.api.strip_ansi(colour.text) == plain.text
+}
+
+test "gate G28: every CLI error variant round-trips through a thrombin Report" {
+    let errors: Vec<coag.cli.api.Error> = [
+        coag.cli.api.Error.Campaign { why: "campaign run failed" },
+        coag.cli.api.Error.Corpus { why: "corpus open failed" },
+        coag.cli.api.Error.Ratchet { why: "ratchet read or decode failed" },
+    ]
+    for i in 0..errors.len() {
+        let r: thrombin.Report = thrombin.Report.from<coag.cli.api.Error>(errors[i])
+        assert thrombin.Report.exit_code(r) == 2u8
+        assert thrombin.Report.render(r, thrombin.Handler.Graphical).starts_with("critical[COAG-CLI-")
+    }
+}
+
+test "gate G28: --color is threaded to error rendering and NO_COLOR forces plain" {
+    let plain_cmd = aorte.parse<coag.cli.api.Command>(g28_ext(), ["ratchet", "--baseline", "a", "--current", "b"])?
+    assert !coag.cli.api.wants_color(plain_cmd)
+    let color_cmd = aorte.parse<coag.cli.api.Command>(g28_ext(), ["ratchet", "--baseline", "a", "--current", "b", "--color"])?
+    assert coag.cli.api.wants_color(color_cmd)
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.unset("NO_COLOR")
+        assert coag.cli.api.style_for(coag.cli.api.wants_color(color_cmd)) is coag.cli.api.Style.Color
+        std.sys.Env.Test.set("NO_COLOR", "1")
+        assert coag.cli.api.style_for(coag.cli.api.wants_color(color_cmd)) is coag.cli.api.Style.Plain
+        std.sys.Env.Test.unset("NO_COLOR")
+    }
+}

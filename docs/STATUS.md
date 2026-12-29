@@ -4,8 +4,8 @@ Updated: 2026-12-29 · release: **v0.1.0** · toolchain: **Blood 0.0.26**
 
 | | |
 | --- | --- |
-| Library + CLI | `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`, `coag.cli` — 80 `.blood` files |
-| Gates | 96 gate tests (`blood test -k 'gate G'`) + 5 meta-gates (`meta M1`..`M5`); every gate has its raw output under [evidence/](evidence/) |
+| Library + CLI | `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`, `coag.cli` — 81 `.blood` files |
+| Gates | 100 gate tests (`blood test -k 'gate G'`) + 5 meta-gates (`meta M1`..`M5`); every gate has its raw output under [evidence/](evidence/) |
 | Static checks | `blood check` ok, `blood lint` 0 findings |
 | External consumer | green — `.github/workflows/external-consumer.yml` builds a throwaway package from the GitHub dependency; last completed run: success |
 | Consumption | `docs/consuming.md` — caps and grants per package, pin `github:elcoosp/coag@v0.1.0` |
@@ -13,11 +13,11 @@ Updated: 2026-12-29 · release: **v0.1.0** · toolchain: **Blood 0.0.26**
 
 ## Open rows
 
-- **R28** — thrombin for CLI error reporting. `todo`, after R27.
+None.
 
-R27 is done: `coag.cli` parses argv through aorte v0.1.2 ([evidence/G27.md](../evidence/G27.md)).
-
-Everything else on [ROADMAP.md](ROADMAP.md) is `done`.
+R28 is done: `coag.cli` renders its typed `coag.cli.api.Error` variants through thrombin `v0.2.0`
+([evidence/G28.md](../evidence/G28.md)); R27 is done: argv parsing through aorte v0.1.2
+([evidence/G27.md](../evidence/G27.md)). Everything on [ROADMAP.md](ROADMAP.md) is `done`.
 
 ## Known limits
 

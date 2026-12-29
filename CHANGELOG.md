@@ -6,6 +6,12 @@ Pins **Blood 0.0.26** (`toolchain: "0.0.26"` in `workspace.blood`) and follows i
 
 ### Changed
 
+- `coag.cli` reports command failures through thrombin `v0.2.0` (`github:elcoosp/thrombin@v0.2.0`,
+  pinned by tag in `cli/api/package.blood`): `coag.cli.api.Error` derives `thrombin.Error` with codes
+  `COAG-CLI-001..003` and severity `critical`, and `main` prints thrombin's `Graphical` diagnostic
+  (honouring `--color` / `NO_COLOR`) instead of the hand-rolled `coag: ...` line. Exit codes stay 0
+  (ok), 1 (ratchet regression) and 2 (bad args / command failure). Caps unchanged; thrombin declares
+  `caps: []`.
 - `coag.cli` parses argv through `aorte v0.1.2` (`github:elcoosp/aorte@v0.1.2`, pinned by tag in
   `cli/package.blood`) instead of `std.cli` directly; the five commands, flags, defaults, help
   pages, plain output and exit codes are unchanged. Hidden `--aorte-explain`/`--aorte-diagram`

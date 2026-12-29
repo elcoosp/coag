@@ -87,6 +87,7 @@ Verified against `dev` source on 2026-12-25. **coag never re-creates the right c
 | Mutation gate | `pkg/verify/break_gate.blood` (`verify.breaks`, `assert_all_break`) | meta-gate on coag itself |
 | Hashing / codecs | `std/hash.blood` (`std.hash.blake3`, `blake3_keyed`), `@derive(bind.Pack)` | content ids, record codec |
 | CLI argv, help, completions | `aorte` (`github:elcoosp/aorte`, tag `v0.1.2`) | `aorte.run_args` over the `@derive(cli.Command)` tree in `coag.cli.api`; `--aorte-explain` / `--aorte-diagram` directives and the `__complete` reply protocol |
+| CLI error diagnostics | `thrombin` (`github:elcoosp/thrombin`, tag `v0.2.0`, `caps: []`) | `@derive(thrombin.Error)` on `coag.cli.api.Error`, rendered through `thrombin.Handler.Graphical` (codes `COAG-CLI-001..003`, severity `critical` = exit 2) with `--color` / `NO_COLOR` |
 
 **If a need is not in this table and not plainly upstream-owned, check `blood show <path>` before writing a
 line of helper.** The rule is upstream `AGENTS.md`'s "extend the owner, never mirror locally", applied to a
@@ -161,7 +162,8 @@ Rules:
   `coag.sched`). `coag.report` reads plain data, never the store. `coag.cli.api` wraps the campaign
   packages for the CLI; `coag.cli` is the entry package that parses argv through aorte (`v0.1.2`,
   GitHub tag, declared in `cli/package.blood` together with a direct `config` edge so aorte's
-  config capability stays inside the existing `coag.cli` ceiling).
+  config capability stays inside the existing `coag.cli` ceiling), and renders command failures
+  through thrombin (`v0.2.0`, `caps: []`, declared in `cli/api/package.blood`).
 - No cycles. `coag.cov` and `coag.sched` never import `coag.campaign`.
 - Tests are `*_tests.blood` in a `"tests"` batch, upstream convention.
 - `caps: []` for every library package, including `coag.cli.api`. Only the CLI entry package
