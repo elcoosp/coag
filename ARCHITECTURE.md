@@ -22,6 +22,7 @@ trap catching, the `pkg/tui` binding, `@derive(std.SoA)`/SIMD tables) is marked 
 | ADR-009 | engine tuple in differential ledger lines (`vm/draws`, `vm/seed` live; `native`, `wasm` deferred); same-tape verdict comparison | §5.2, §6.4 |
 | ADR-010 | `Mode.Dpor` is the offline `coag.sched.explore` path over owned primitives | §6.3 |
 | ADR-011 | deterministic rounds driven by the coordinator; `trial_seed(seed, 0, i)`; `Options.fitness`, `Options.ledger`; `Run.ledger` | §4, §6.2 |
+| ADR-016 | batched corpus append `Store.put_many`; campaign flushes a round's novel records once | §5.1, §6.1 |
 
 ---
 
@@ -290,6 +291,7 @@ pub struct coag.corpus.TopSig { pub slots: Vec<u32> }        // sorted unique lo
 
 pub fn coag.corpus.Store.open(Options) -> Store needs { std.sys.Fs } fails { Error }
 pub fn Store.put(mut s: Store, move Record) -> Id needs { std.sys.Fs } fails { Error }
+pub fn Store.put_many(mut s: Store, [Record]) -> u64 needs { std.sys.Fs } fails { Error }  // one buffered append
 pub fn Store.get(s: Store, Id) -> Option<view Record>
 pub fn Store.len(s: Store) -> u64
 pub fn Store.ids(s: Store) -> Vec<Id>                        // sorted, total order
@@ -317,6 +319,8 @@ Invariants:
 - Dedup key for failures is `(record failure key, top-8 edge signature)`; the kept record is the
   ShortLex smallest draws (`std.tape.shortlex_lt`), never the first seen.
 - `put` is idempotent: same body → same id, no second write; past `max_entries` it fails `Error.Full`.
+  `put_many` appends all novel records of a batch with one segment write and fails `Error.Full` before
+  writing anything when the batch would pass `max_entries`; the on-disk frames are identical to `put` (ADR-016).
 - Budget: `encode_into` on a caller-supplied buffer and the store/decode hot paths carry
   `@budget(max_heap_allocs: 0)` test wrappers (meta-gate M3).
 

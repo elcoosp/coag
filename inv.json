@@ -59,7 +59,7 @@
     },
     {
       "id": "COR-04",
-      "statement": "Store.put is content-addressed and idempotent: the same record body yields the same Id and no second write; a put past max_entries fails Error.Full, and no write is ever truncated.",
+      "statement": "Store.put and Store.put_many are content-addressed and idempotent: the same record body yields the same Id and no second write; a put past max_entries fails Error.Full, a put_many batch that would pass max_entries fails Error.Full before writing, and no write is ever truncated.",
       "tier": "T4",
       "target": "T2",
       "mechanism": "MemFs put/idempotence/cap tests and count-overflow rejection",
@@ -70,7 +70,8 @@
       "apis": [
         "coag.corpus.Store.put",
         "coag.corpus.Error",
-        "coag.corpus.Options"
+        "coag.corpus.Options",
+        "coag.corpus.Store.put_many"
       ]
     },
     {

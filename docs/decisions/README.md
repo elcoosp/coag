@@ -21,3 +21,4 @@ never by renaming a file.
 | [ADR-013](ADR-013-race-campaign.md) | race campaigns: seeded exploration with oracle-confirmed, deduplicated witnesses | accepted | R15 (sched) |
 | [ADR-014](ADR-014-grammar-campaign-adapter.md) | grammar campaign adapter: a `Check` trait and a shrinking wrapper | accepted | R16 (gram) |
 | [ADR-015](ADR-015-security-hardening.md) | security hardening for untrusted inputs: grammar `Limit` variant and bounded parsers | accepted | R29 (security) |
+| [ADR-016](ADR-016-put-many.md) | batched corpus store append (`Store.put_many`) | accepted | R36 (corpus/report) |

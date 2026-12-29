@@ -431,6 +431,46 @@ priv fn zero_stats() -> Stats {
     }
 }
 
+priv fn make_record(
+    move draws: Vec<u64>,
+    move tags: Vec<u64>,
+    move edges: Vec<coag.corpus.EdgeBucket>,
+    failure: u64,
+    energy: u32,
+) -> coag.corpus.Record {
+    coag.corpus.Record {
+        draws: draws,
+        spans: [],
+        tags: tags,
+        edges: edges,
+        failure: failure,
+        energy: energy,
+        exec_ns: 0u64,
+    }
+}
+
+priv fn put_batch(mut store: coag.corpus.Store, records: [coag.corpus.Record]) -> u64 needs { std.sys.Fs } {
+    if records.len() == 0u64 { return 0u64 }
+    let res: std.Result<u64, coag.corpus.Error> = try coag.corpus.Store.put_many(mut store, records)
+    match res {
+        .Ok(n) => n,
+        .Err(_) => {
+            let added: u64 = 0u64
+            let i: u64 = 0u64
+            while i < records.len() {
+                let before: u64 = coag.corpus.Store.len(store)
+                let put: std.Result<coag.corpus.Id, coag.corpus.Error> = try store.put(coag.campaign.copy_record(records[i]))
+                match put {
+                    .Ok(_) => if coag.corpus.Store.len(store) > before { added += 1u64 },
+                    .Err(_) => (),
+                }
+                i += 1u64
+            }
+            added
+        }
+    }
+}
+
 priv fn put_record(
     mut store: coag.corpus.Store,
     move draws: Vec<u64>,
@@ -440,15 +480,7 @@ priv fn put_record(
     energy: u32,
 ) -> PutResult needs { std.sys.Fs } {
     let before: u64 = coag.corpus.Store.len(store)
-    let rec: coag.corpus.Record = coag.corpus.Record {
-        draws: draws,
-        spans: [],
-        tags: tags,
-        edges: edges,
-        failure: failure,
-        energy: energy,
-        exec_ns: 0u64,
-    }
+    let rec: coag.corpus.Record = coag.campaign.make_record(move draws, move tags, move edges, failure, energy)
     let put: std.Result<coag.corpus.Id, coag.corpus.Error> = try store.put(rec)
     match put {
         .Ok(id) => PutResult { id: Option.Some(id), grew: coag.corpus.Store.len(store) > before },
@@ -694,6 +726,7 @@ pub fn coag.campaign.run<T: Target>(
         })
         let cur_pick: u64 = 0u64
         let have_pick: bool = false
+        let pending: Vec<coag.corpus.Record> = []
         let agg: coag.cov.Novelty = coag.cov.Novelty { edges: 0u64, histogram: [0u64; 9], milestones: [] }
         for si in 0..slices.len() {
             let slice: TrialSlice = slices[si]
@@ -725,6 +758,10 @@ pub fn coag.campaign.run<T: Target>(
                 milestones_total += nov.milestones.len()
                 let failed: bool = match res.failure { .Some(_) => true, .None => false }
                 if failed {
+                    if pending.len() > 0u64 {
+                        stats.recorded += coag.campaign.put_batch(mut store, pending.view_of())
+                        pending.clear()
+                    }
                     let fail: Failure = match res.failure { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
                     stats.failures += 1u64
                     stats.replayed += 1u64
@@ -781,17 +818,19 @@ pub fn coag.campaign.run<T: Target>(
                         })
                     }
                 } else if !res.rejected && nov.edges > 0u64 {
-                    let put: PutResult = put_record(
-                        mut store,
+                    pending.push(coag.campaign.make_record(
                         move std.slice.to_vec(res.draws),
                         move nov.milestones.clone(),
                         move sorted_buckets(res.edges.view_of()),
                         0u64,
                         coag.campaign.spec_energy(round_picks.view_of(), res.pick_index),
-                    )
-                    if put.grew { stats.recorded += 1u64 }
+                    ))
                 }
             }
+        }
+        if pending.len() > 0u64 {
+            stats.recorded += coag.campaign.put_batch(mut store, pending.view_of())
+            pending.clear()
         }
         if have_pick {
             coag.fit.record(mut fit, round_picks[cur_pick], agg)

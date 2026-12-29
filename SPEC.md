@@ -92,6 +92,9 @@ kinds `1` and `3` remain reserved wire values.
   frame fails closed with `Error.Corrupt { at }`; the store never truncates silently.
 - Content-addressed: `put` derives the record id from the body; the same body returns the same `Id`
   and writes no second copy (idempotent). A `put` past `max_entries` fails `Error.Full`.
+- `put_many` appends every novel record of a batch with one segment write (the same framed COG1
+  bytes), skips duplicates, and fails `Error.Full` before writing when the batch would pass
+  `max_entries`.
 - `Store.get(id)` returns the record view, `Store.len()` the record count, `Store.ids()` all ids in a
   **sorted total order by content id** (every scan/tie-break sorts by content id).
 - The store is single-writer (the campaign coordinator). Reads are mmap-free slices.

@@ -1,0 +1,137 @@
+namespace coag.gates
+
+// Gate G36 — real-disk corpus persistence. G30/G35 measured the corpus store on
+// `std.sys.MemFs`, which is RAM, so public "persistent corpus" numbers were not disk numbers.
+// This gate runs the same `BenchTarget` (2000 execs, 1 and 8 workers, best of 5) on both
+// `std.sys.MemFs` (RAM reference) and `std.sys.SystemFs` (real appends to `/tmp/.../seg-NNNN.cog`),
+// cleans its scratch directory before asserting, and checks the docs/evidence block matches.
+
+priv const G36_EXECS: u64 = 2_000u64
+priv const G36_REPS: u64 = 5u64
+priv const G36_SEED: u64 = 0xC0A9_0036u64
+priv const G36_SCRATCH: str = "/tmp/coag-g36-disk"
+priv const G36_RAM: str = "/coag-g36-ram"
+
+@derive(Copy)
+priv struct G36Best {
+    priv rate: u64,
+    priv elapsed_ns: u64,
+    priv execs: u64,
+    priv edges: u64,
+    priv entries: u64,
+    priv seg_bytes: u64,
+}
+
+priv fn g36_rm_tree(dir: str) needs { std.sys.Fs } {
+    let res: std.Result<(), std.sys.IoError> = try std.sys.Fs.remove_tree(dir)
+    match res {
+        .Ok(_) => (),
+        .Err(_) => (),
+    }
+}
+
+/// Total size of `seg-NNNN.cog` files in `dir`, proving the corpus was really written out.
+priv fn g36_seg_bytes(dir: str) -> u64 needs { std.sys.Fs } {
+    let listed: std.Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try std.sys.Fs.list(dir)
+    let entries: Vec<std.sys.DirEntry> = match listed {
+        .Ok(v) => v,
+        .Err(_) => return 0u64,
+    }
+    let total: u64 = 0u64
+    for i in 0..entries.len() {
+        let name: str = entries[i].name.clone()
+        if name.starts_with("seg-") && name.ends_with(".cog") {
+            let st: std.Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat("${dir}/${name}")
+            match st {
+                .Ok(s) => total += s.len,
+                .Err(_) => (),
+            }
+        }
+    }
+    total
+}
+
+priv fn g36_best(workers: u64, root: str, mut failed: bool) -> G36Best needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    let best: G36Best = G36Best { rate: 0u64, elapsed_ns: 0u64, execs: 0u64, edges: 0u64, entries: 0u64, seg_bytes: 0u64 }
+    let rep: u64 = 0u64
+    while rep < G36_REPS {
+        let dir: str = "${root}/w${workers}-r${rep}"
+        let opts: coag.campaign.Options = coag.campaign.Options {
+            name: "bench-json",
+            seed: G36_SEED,
+            workers: workers,
+            max_execs: G36_EXECS,
+            max_secs: 0u64,
+            stop_on_failure: false,
+            corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 256u64 },
+            exec_timeout_ns: 60_000_000_000u64,
+        }
+        let res: std.Result<coag.cli.api.BenchRow, coag.cli.api.Error> = try coag.cli.api.bench<coag.cli.api.BenchTarget>(opts)
+        match res {
+            .Ok(row) => {
+                let bytes: u64 = coag.gates.g36_seg_bytes(dir)
+                if row.exec_per_s > best.rate {
+                    best.rate = row.exec_per_s
+                    best.elapsed_ns = row.elapsed_ns
+                    best.execs = row.execs
+                    best.edges = row.edges
+                    best.entries = row.corpus_entries
+                    best.seg_bytes = bytes
+                }
+            }
+            .Err(_) => {
+                failed = true
+                return best
+            }
+        }
+        rep += 1u64
+    }
+    best
+}
+
+priv fn g36_between(text: str, start: str, end: str) -> str {
+    let parts: Vec<str> = std.text.split(text, start)
+    if parts.len() < 2u64 { return "" }
+    let tail: Vec<str> = std.text.split(parts[1u64], end)
+    if tail.len() == 0u64 { return "" }
+    tail[0u64].clone()
+}
+
+test "gate G36 real-disk corpus benchmark runs on SystemFs and matches docs" {
+    provide { std.sys.SystemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let failed: bool = false
+                    let r1: G36Best = G36Best { rate: 0u64, elapsed_ns: 0u64, execs: 0u64, edges: 0u64, entries: 0u64, seg_bytes: 0u64 }
+                    let r8: G36Best = G36Best { rate: 0u64, elapsed_ns: 0u64, execs: 0u64, edges: 0u64, entries: 0u64, seg_bytes: 0u64 }
+                    provide { std.sys.MemFs } {
+                        r1 = coag.gates.g36_best(1u64, G36_RAM, mut failed)
+                        r8 = coag.gates.g36_best(8u64, G36_RAM, mut failed)
+                    }
+                    coag.gates.g36_rm_tree(G36_SCRATCH)
+                    let d1: G36Best = coag.gates.g36_best(1u64, G36_SCRATCH, mut failed)
+                    let d8: G36Best = coag.gates.g36_best(8u64, G36_SCRATCH, mut failed)
+                    coag.gates.g36_rm_tree(G36_SCRATCH)
+                    let _ = dbg("G36 row coag-1w-corpus-ram fs=MemFs workers=1 corpus=true execs=${r1.execs} elapsed_ns=${r1.elapsed_ns} exec_per_s=${r1.rate} edges=${r1.edges} entries=${r1.entries} seg_bytes=${r1.seg_bytes}")
+                    let _ = dbg("G36 row coag-8w-corpus-ram fs=MemFs workers=8 corpus=true execs=${r8.execs} elapsed_ns=${r8.elapsed_ns} exec_per_s=${r8.rate} edges=${r8.edges} entries=${r8.entries} seg_bytes=${r8.seg_bytes}")
+                    let _ = dbg("G36 row coag-1w-corpus-disk fs=SystemFs workers=1 corpus=true execs=${d1.execs} elapsed_ns=${d1.elapsed_ns} exec_per_s=${d1.rate} edges=${d1.edges} entries=${d1.entries} seg_bytes=${d1.seg_bytes}")
+                    let _ = dbg("G36 row coag-8w-corpus-disk fs=SystemFs workers=8 corpus=true execs=${d8.execs} elapsed_ns=${d8.elapsed_ns} exec_per_s=${d8.rate} edges=${d8.edges} entries=${d8.entries} seg_bytes=${d8.seg_bytes}")
+                    let doc: str = std.sys.Fs.read_text("docs/BENCHMARKS.md")?
+                    let ev: str = std.sys.Fs.read_text("evidence/G36.md")?
+                    let a: str = coag.gates.g36_between(doc, "<!-- G36:TABLE:START -->", "<!-- G36:TABLE:END -->")
+                    let b: str = coag.gates.g36_between(ev, "<!-- G36:TABLE:START -->", "<!-- G36:TABLE:END -->")
+                    assert !failed
+                    assert r1.execs == G36_EXECS && r8.execs == G36_EXECS
+                    assert d1.execs == G36_EXECS && d8.execs == G36_EXECS
+                    assert r1.rate > 0u64 && r8.rate > 0u64
+                    assert d1.rate > 0u64 && d8.rate > 0u64
+                    assert r1.seg_bytes > 0u64 && r8.seg_bytes > 0u64
+                    assert d1.seg_bytes > 0u64 && d8.seg_bytes > 0u64
+                    assert std.text.contains(a, "SystemFs (disk)")
+                    assert a == b
+                }
+            }
+        }
+    }
+}

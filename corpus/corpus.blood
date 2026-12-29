@@ -471,6 +471,51 @@ pub fn coag.corpus.Store.put(mut s: Store, move r: Record) -> Id needs { std.sys
     id
 }
 
+/// Stores every novel record of `rs` with one append to the active segment, returning the count of
+/// newly stored records. Duplicate bodies are skipped, and a batch that would exceed `max_entries`
+/// fails `Error.Full` before anything is written.
+pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std.sys.Fs } fails { Error } {
+    let frames: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    let fresh: Vec<Record> = []
+    let fresh_ids: Vec<Id> = []
+    let pending_ids: Vec<Id> = []
+    let i: u64 = 0u64
+    while i < rs.len() {
+        let r: Record = rs[i]
+        if r.draws.len() > std.u32.MAX.to_u64()
+            || r.spans.len() > 65535u64
+            || r.tags.len() > 65535u64
+            || r.edges.len() > 65535u64
+        {
+            fail Error.Corrupt { at: 0u64, why: "record exceeds COG1 field width" }
+        }
+        let body: Vec<u8> = coag.corpus.encode(r)
+        let id: Id = coag.corpus.id_of(body.view_of())
+        if !has_id(s.ids.view_of(), id) && !has_id(pending_ids.view_of(), id) {
+            if s.ids.len() + fresh.len() >= s.max_entries {
+                fail Error.Full
+            }
+            let crc: u32 = std.hash.crc32c(body.view_of())
+            frames.push_u32_le(body.len().to_u32())
+            frames.push_u32_le(crc)
+            frames.push_bytes(body.view_of())
+            pending_ids.push(id)
+            fresh_ids.push(id)
+            fresh.push(r.clone())
+        }
+        i += 1u64
+    }
+    if fresh.len() == 0u64 { return 0u64 }
+    let path: str = "${s.dir}/${seg_file_name(s.next_seg)}"
+    append_bytes(path, std.bytes.Bytes.view_of(frames))?
+    let added: u64 = fresh.len()
+    for j in 0..fresh.len() {
+        s.records.push(fresh[j].clone())
+        s.ids.push(fresh_ids[j])
+    }
+    added
+}
+
 /// Looks up a record by content id.
 pub fn coag.corpus.Store.get(s: Store, id: Id) -> Option<view Record> {
     for i in 0..s.ids.len() {

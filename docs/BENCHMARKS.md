@@ -17,7 +17,7 @@ non-zero from the tape, then check the reference JSON-number rule (`coag.example
 The property always holds, so neither harness stops early on a failure.
 
 - **coag side** — `coag.cli.api.BenchTarget` (`cli/api/bench.blood`), run through `coag.cli.api.bench` /
-  `coag.campaign.run`. Measured in the native-compiled `gate G30` test with `std.sys.MemFs`; best of 5
+  `coag.campaign.run`. Measured in the native-compiled `gate G30` test with `std.sys.MemFs` (the real-disk `std.sys.SystemFs` re-run is the G36 block below); best of 5
   runs per cell (the least load-sensitive summary on a shared host), 2000 execs per cell except the
   256-exec cell. `corpus=on` uses `max_entries: 256`; `corpus=off` uses `max_entries: 0` (every put is
   rejected as full, the only supported way to run without storing records).
@@ -45,6 +45,26 @@ the coag harness runs as native-compiled test code. That flatters coag.
 | blood test --fuzz 50 | 1 | built-in | 50 | 0.11 s wall | 455 |
 | blood test --list (startup baseline) | – | – | 0 | 0.08 s wall | – |
 <!-- G30:TABLE:END -->
+
+<!-- G36:TABLE:START -->
+| row | fs | workers | corpus | execs | elapsed | exec/s |
+|---|---|---|---|---|---|---|
+| coag-1w-corpus-ram | MemFs (RAM) | 1 | on | 2000 | 8.49 ms | 235,602 |
+| coag-1w-corpus-disk | SystemFs (disk) | 1 | on | 2000 | 8.77 ms | 228,130 |
+| coag-8w-corpus-ram | MemFs (RAM) | 8 | on | 2000 | 8.07 ms | 247,899 |
+| coag-8w-corpus-disk | SystemFs (disk) | 8 | on | 2000 | 8.31 ms | 240,624 |
+<!-- G36:TABLE:END -->
+
+**Real-disk corpus row (R36).** The G30 cells above run on `std.sys.MemFs` (RAM). The G36 block
+re-runs the same `BenchTarget` cells on `std.sys.SystemFs` against a fresh `/tmp` scratch store
+(every novel record really appends to `seg-NNNN.cog`; scratch is removed by the gate), measured
+2026-12-29 at 1-minute load **23.86** alongside its MemFs reference. After R36's batched append
+(`Store.put_many`, ADR-016) disk costs 3.3% (1 worker) / 3.0% (8 workers) more elapsed time than
+RAM; before the change it was 7.6% slower at 1 worker (220,004 vs 236,702 exec/s, load 22.63).
+The append-path microbenchmark (`blood profile` workload: 30 puts per fresh store, 40 rounds) went
+from **0.77–1.00 ms** per round (open/write/close per record) to **0.35–0.38 ms** (one append per
+batch) — 2.2× on the put path. All numbers are snapshots under a shared, loaded host; the gate
+asserts only structural facts, no timing thresholds.
 
 The two `blood test --fuzz 2s` series on the rebooted host: **66,968** median
 (50,385 / 63,435 / 66,968 / 88,621 / 92,509 candidates, load 8.2–9.3) and **19,668** median
@@ -83,6 +103,10 @@ on measured **1.23×** (665,982 vs 540,339 exec/s at load 15–19), confirming t
   length and digits). A target that does not instrument its own branches gives coag's fitness nothing to
   steer on. Until the native coverage pass lands, coag's guidance is only as good as the target's
   hand-written edge list.
+- **Real-disk rows cost a few percent more than RAM.** On `SystemFs` the corpus-on cells run at
+  228,130 / 240,624 exec/s (1 / 8 workers) vs 235,602 / 247,899 on MemFs at load 23.86
+  (evidence/G36.md); the remaining gap is one segment append per round plus the store directory
+  scan. Earlier per-record open/write/close cost ~8% at 1 worker.
 - **Native vs VM is a confound that flatters coag.** The coag side is native-compiled and the fuzz side
   is interpreted; the single-worker corpus-on coag rate (549,746 exec/s, post-R35) and the fuzz median
   (9,834 exec/s, earlier window) are not like-for-like even before the native-vs-VM gap. Without the
@@ -97,7 +121,7 @@ on measured **1.23×** (665,982 vs 540,339 exec/s at load 15–19), confirming t
 
 | feature | cost in this benchmark |
 |---|---|
-| persistent corpus (COG1 records, content ids, store puts) | ~1.6× slower than corpus off at 1 worker (was 17×) |
+| persistent corpus (COG1 records, content ids, store puts) | ~1.6× slower than corpus off at 1 worker (was 17×); on real disk +3.3% over RAM after R36 batching |
 | parallel workers | 1.23× at 8 workers with corpus on; 1.31× with corpus off (was 0.79× corpus on) |
 | target-declared coverage edges + fitness/energy schedules | 37 edges reported; automatic coverage absent |
 | strict serial replay of failures, ledger/ratchet reporting | not exercised (property never fails) |
@@ -114,6 +138,10 @@ blood --version                       # must print 0.0.26
 # coag side (prints the measured rows, best of 5 per cell; no timing thresholds asserted)
 blood --db /tmp/g30fresh load .
 blood --db /tmp/g30fresh test -k 'gate G30' --show-output
+
+# real-disk (SystemFs) + RAM reference rows, cleans /tmp/coag-g36-disk
+blood --db /tmp/g36fresh load .
+blood --db /tmp/g36fresh test -k 'gate G36' --show-output
 
 # fuzz side (same target, judged by the VM fuzzer for 2 s)
 blood --db /tmp/g30fresh test -k 'bench fuzz' --fuzz 2s

@@ -48,6 +48,7 @@ rows:
   - id: R33 status: done gate: G33 deps: [R3, R3b, R15] est_agent_days: 0.5 lane: sched
   - id: R34 status: done gate: G34 deps: [R27, R28]  est_agent_days: 0.5  lane: cli
   - id: R35 status: done gate: G35 deps: [R2, R30]  est_agent_days: 0.5  lane: campaign
+  - id: R36 status: done gate: G36 deps: [R1, R2, R30]  est_agent_days: 0.5  lane: report  # real-disk persistence benchmark
   - id: R37 status: done gate: G37 deps: [R2, R35]  est_agent_days: 0.5  lane: campaign  # adaptive round batching
   - id: R39 status: done gate: G39 deps: [R0]  est_agent_days: 0.5  lane: docs  # proof-first doctrine
 ```
@@ -654,6 +655,25 @@ cells (best of 5, fresh stores, same seed) measure the 8-worker rate at least 1 
 (scale ≥ 100% vs the 0.79× baseline) and the 1-worker rate above 100,000 exec/s, with identical
 novel-edge count and corpus size at both worker counts; the gate skips under measured host
 instability the way G2 does (numbers in `evidence/G35.md`).
+
+## R36 — real-disk persistence benchmark and append hotspot
+
+**Depends:** R1, R2, R30. **Est:** 0.5 agent-day. **Lane:** report/corpus
+(`corpus/corpus.blood`, `campaign/campaign.blood`, `gates/g36.blood`, `evidence/G36.md`,
+`docs/BENCHMARKS.md`).
+
+G30/G35 measured the "persistent corpus" on `std.sys.MemFs` (RAM), so the public numbers were not
+disk numbers. Add a gate that runs the same `BenchTarget` (2000 execs, 1 and 8 workers, best of 5)
+on `std.sys.SystemFs` against a `/tmp` scratch corpus whose novel records really append to
+`seg-NNNN.cog`, clean the scratch, and put the SystemFs (disk) row next to the MemFs (RAM) row in
+the benchmark page. `blood profile` blamed the per-record open/write/close in `Store.put` /
+`append_bytes`; add `Store.put_many` (ADR-016) so a round's novel records share one append, with
+the same frames and fail-closed CRC scan, and flush from the campaign coordinator.
+
+**Gate G36** — `blood test -k 'gate G36'`: the SystemFs and MemFs cells both complete 2000 execs
+per rep at 1 and 8 workers, real `seg-NNNN.cog` bytes are on disk, the scratch is removed, and the
+G36 table block in `docs/BENCHMARKS.md` equals the one in `evidence/G36.md` (numbers in
+`evidence/G36.md`).
 
 ## R37 — adaptive round batching
 
