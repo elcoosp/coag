@@ -52,6 +52,7 @@ rows:
   - id: R37 status: done gate: G37 deps: [R2, R35]  est_agent_days: 0.5  lane: campaign  # adaptive round batching
   - id: R38 status: done gate: G38 deps: [R2, R22]  est_agent_days: 0.5  lane: campaign  # width-preserving mutation and witness round trip
   - id: R39 status: done gate: G39 deps: [R0]  est_agent_days: 0.5  lane: docs  # proof-first doctrine
+  - id: R40 status: done gate: G40 deps: [R2, R5, R35, R37]  est_agent_days: 0.5  lane: fit  # fit.next scan throughput recovery
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -729,3 +730,24 @@ and lock the doctrine into `AGENTS.md`.
 in the library sources, every T4 row carries a justification, no tier is above its target, every
 invariant's gate and artifact exist in the tree, and the registry agrees with `SPEC.md` (45
 invariants, 7 T0, 1 T2, 37 T4; counts and findings in `evidence/G39.md`).
+
+## R40 — recover the `coag.fit.next` scan throughput cost
+
+**Depends:** R2, R5, R35, R37. **Est:** 0.5 agent-day. **Lane:** fit (`fit/fit.blood`,
+`gates/g40.blood`, `evidence/G40.md`).
+
+R37's 8/128/1024 ramp recovered the 37 novel edges but cost the 1-worker corpus-on rate
+(530k -> 261k exec/s): every `coag.fit.next` call re-sorted the store ids and, on each exploit
+pick, `max_energy_index` walked all ids through `Store.get` + `Fit.hits_of`, an `O(n²)` scan
+against the now-larger early store (20-25 entries). Cache the sorted ids and per-record scores in
+`Fit` for the unchanged `Store.len` and schedule weights: selection order, tie breaks and every
+`pub` signature are unchanged, the tape remains the only nondeterminism, and the cache rebuilds
+once per round (append-only store) instead of once per pick.
+
+**Gate G40** — `blood test -k 'gate G40'`: the G30 harness's 1-worker corpus-on and corpus-off
+cells (best of 5, interleaved) complete 2000 execs, keep at least 37 novel edges, and reach the
+1-worker corpus-on rate >= 400,000 exec/s (measured 599,101-607,679 exec/s, up from ~261k) with
+corpus-on/bare >= 50% (measured 67%); G35's 100,000 floor and G37's thresholds are unchanged.
+It skips only under the documented >= 120% host spread. Numbers, ABBA and load in
+`evidence/G40.md`.
+

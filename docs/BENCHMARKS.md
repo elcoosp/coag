@@ -89,10 +89,11 @@ on measured **1.23×** (665,982 vs 540,339 exec/s at load 15–19), confirming t
 
 ## Where coag loses
 
-- **Corpus on still costs ~1.6× throughput.** 549,746 exec/s with the corpus on vs 885,070 exec/s with
-  it off (`max_entries: 0`), at 1 worker — down from 17× before R35, which amortised the populated-corpus
-  round batch (evidence/G35.md). The persistent-record path (COG1 encode + BLAKE3 id + store put) is no
-  longer the dominant cost of a small target; the remaining gap is the per-exec mutation and edge merge.
+- **Corpus on costs ~1.4× throughput after R40.** 607,679 exec/s with the corpus on vs 838,354 exec/s with
+  it off (`max_entries: 0`), at 1 worker (best of 6 interleaved, load ~19; evidence/G40.md) — down from
+  ~1.6× after R35 and 17× before R35. R37's adaptive ramp had grown that cost to ~3.2× (264,013 exec/s)
+  because `coag.fit.next` re-sorted and re-scanned the store per pick; the R40 cached scan restores the
+  R35 rate while keeping the 37-edge recovery. The remaining gap is the per-exec mutation and edge merge.
 - **Parallel scaling is above 1× once the corpus is on.** 8 workers gave 1.23× of 1 worker
   (549,746 → 674,081 exec/s) on a 10-CPU host at load ~7.5, up from 0.79× before R35
   (51,614 → 40,887 exec/s). With the corpus off the same 8 workers gave 1.31× (885,070 → 1,155,568,
