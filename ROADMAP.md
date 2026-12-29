@@ -47,6 +47,7 @@ rows:
   - id: R32 status: done gate: G32 deps: [R29, R31]  est_agent_days: 0.5  lane: security  # post-0.0.26 hardening pass
   - id: R33 status: done gate: G33 deps: [R3, R3b, R15] est_agent_days: 0.5 lane: sched
   - id: R34 status: done gate: G34 deps: [R27, R28]  est_agent_days: 0.5  lane: cli
+  - id: R35 status: done gate: G35 deps: [R2, R30]  est_agent_days: 0.5  lane: campaign
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -632,3 +633,22 @@ verdict or a bounded diagnostic, never a trap.
 **Gate G34** — `blood test -k 'gate G34'`: 25 hostile vectors + 256 fuzz vectors all end in a parse
 or a usage verdict (exit 2, or 0 for help/version); the renderer keeps a 4 KiB `why` bounded and the
 diagnostic carries its `COAG-CLI` code (numbers in `evidence/G34.md`).
+
+## R35 — campaign corpus-on scaling (8 workers)
+
+**Depends:** R2, R30. **Est:** 0.5 agent-day. **Lane:** campaign (`campaign/campaign.blood`,
+`gates/g35.blood`, `evidence/G35.md`).
+
+The 2026-12-29 G30 benchmark measured 0.79× throughput at 8 workers with the corpus on
+(40,887 vs 51,614 exec/s) despite 1.15× corpus-off scaling. Profiling the coordinator loop
+showed the serialised cost: a populated corpus capped a round at 16 picks, so a 2000-exec run
+paid 112 worker barriers and 1775 `coag.fit.next` calls (~32 ms of the 39 ms 1-worker run).
+Plan the same 1024-pick batch the empty-store path already used, so the round count drops to 2
+and fit planning stops being the bottleneck; no threshold is lowered and the tape stays the only
+nondeterminism.
+
+**Gate G35** — `blood test -k 'gate G35'`: the G30 harness's corpus-on 1-worker and 8-worker
+cells (best of 5, fresh stores, same seed) measure the 8-worker rate at least 1 worker's
+(scale ≥ 100% vs the 0.79× baseline) and the 1-worker rate above 100,000 exec/s, with identical
+novel-edge count and corpus size at both worker counts; the gate skips under measured host
+instability the way G2 does (numbers in `evidence/G35.md`).

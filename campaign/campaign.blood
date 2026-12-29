@@ -152,13 +152,14 @@ pub fn coag.campaign.failure_key(id: verify.FailureId) -> u64 {
 }
 
 priv const ROUND_FIRST_PICKS: u64 = 8u64
-priv const ROUND_EMPTY_PICKS: u64 = 1024u64
-priv const ROUND_FIT_PICKS: u64 = 16u64
+/// A populated corpus used to cap a round at 16 picks; every round pays one worker barrier and
+/// one run of `coag.fit.next`'s serial store scan, so 112 short rounds dominated the coordinator
+/// (evidence/G35.md). Plan the same batch the empty-store path already uses.
+priv const ROUND_PICKS: u64 = 1024u64
 
 priv fn round_picks(store: view coag.corpus.Store, round: u64) -> u64 {
-    if coag.corpus.Store.len(store) > 0u64 { ROUND_FIT_PICKS }
-    else if round == 0u64 { ROUND_FIRST_PICKS }
-    else { ROUND_EMPTY_PICKS }
+    if round == 0u64 && coag.corpus.Store.len(store) == 0u64 { ROUND_FIRST_PICKS }
+    else { ROUND_PICKS }
 }
 priv const MUT_SEED_SALT: u64 = 0x9E37_79B9_7F4A_7C15u64
 
