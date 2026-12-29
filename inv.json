@@ -807,7 +807,7 @@
     },
     {
       "id": "CLI-05",
-      "statement": "The benchmark harness runs and prints its table: BenchRow encodes to JSON, bench measures a target, BenchTarget validates the JSON-number rule, and the docs table matches the evidence block.",
+      "statement": "The benchmark harness runs and prints its table: BenchRow encodes to JSON, bench measures a target, BenchTarget validates the JSON-number rule, and the docs table matches the evidence block. The plain native driver runs the same property for the like-for-like G41 comparison.",
       "tier": "T4",
       "target": "T4",
       "mechanism": "benchmark harness run with table/evidence equality check",
@@ -820,7 +820,8 @@
         "coag.cli.api.bench_row",
         "coag.cli.api.bench",
         "coag.cli.api.bench_json_ok",
-        "coag.cli.api.BenchTarget"
+        "coag.cli.api.BenchTarget",
+        "coag.cli.api.bench_plain"
       ]
     },
     {
