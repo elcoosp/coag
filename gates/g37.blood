@@ -1,0 +1,170 @@
+namespace coag.gates
+
+// Gate G37 — adaptive round batching. R35's constant 1024-pick batch amortised the per-round
+// worker barrier and serial fit scan but delayed corpus feedback (G30 2000-exec novel edges
+// 37 -> 33, evidence/G35.md). The campaign now ramps on the round number and store length: an
+// 8-pick seed on an empty store, a 128-pick warm-up round, then the steady-state 1024-pick
+// batch. This gate measures the G30 harness cells interleaved
+// (best of 5), asserts the pre-R35 novel-edge count is recovered without dropping below the G35
+// throughput floor, and asserts the ramp keeps 1/4/8-worker campaigns identical.
+
+priv const G37_EXECS: u64 = 2_000u64
+priv const G37_EARLY_EXECS: u64 = 256u64
+priv const G37_REPS: u64 = 5u64
+priv const G37_SEED: u64 = 0xC0A9_0030u64
+priv const G37_MIN_EDGES: u64 = 37u64
+priv const G37_MIN_EARLY_EDGES: u64 = 32u64
+priv const G37_MIN_ONE_WORKER: u64 = 100_000u64
+priv const G37_MIN_SCALE_PCT: u64 = 100u64
+priv const G37_UNSTABLE_PCT: u64 = 120u64
+priv const G37_DET_EXECS: u64 = 512u64
+priv const G37_DET_SEED: u64 = 0xC0A9_0037u64
+
+priv fn g37_row(workers: u64, rep: u64, execs: u64, seed: u64) -> coag.cli.api.BenchRow needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+    let opts: coag.campaign.Options = coag.campaign.Options {
+        name: "bench-json",
+        seed: seed,
+        workers: workers,
+        max_execs: execs,
+        max_secs: 0u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: "/g37-${workers}-${rep}-${execs}", max_entries: 256u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+    coag.cli.api.bench<coag.cli.api.BenchTarget>(opts)?
+}
+
+test "gate G37 adaptive ramp recovers early novel edges and keeps steady-state throughput" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let early: coag.cli.api.BenchRow = coag.gates.g37_row(1u64, 9u64, G37_EARLY_EXECS, G37_SEED)?
+                    let _ = dbg("G37 early workers=1 corpus=true execs=${early.execs} edges=${early.edges} entries=${early.corpus_entries}")
+                    assert early.execs == G37_EARLY_EXECS
+                    assert early.edges >= G37_MIN_EARLY_EDGES
+                    let r1: u64 = 0u64
+                    let e1: u64 = 0u64
+                    let ed1: u64 = 0u64
+                    let ce1: u64 = 0u64
+                    let x1: u64 = 0u64
+                    let r8: u64 = 0u64
+                    let e8: u64 = 0u64
+                    let ed8: u64 = 0u64
+                    let ce8: u64 = 0u64
+                    let x8: u64 = 0u64
+                    let worst1: u64 = 0u64
+                    let best1: u64 = 0u64
+                    let rep: u64 = 0u64
+                    while rep < G37_REPS {
+                        let a: coag.cli.api.BenchRow = coag.gates.g37_row(1u64, rep, G37_EXECS, G37_SEED)?
+                        let b: coag.cli.api.BenchRow = coag.gates.g37_row(8u64, rep, G37_EXECS, G37_SEED)?
+                        if worst1 == 0u64 || a.exec_per_s < worst1 { worst1 = a.exec_per_s }
+                        if a.exec_per_s > best1 { best1 = a.exec_per_s }
+                        if a.exec_per_s > r1 {
+                            r1 = a.exec_per_s
+                            e1 = a.elapsed_ns
+                            ed1 = a.edges
+                            ce1 = a.corpus_entries
+                            x1 = a.execs
+                        }
+                        if b.exec_per_s > r8 {
+                            r8 = b.exec_per_s
+                            e8 = b.elapsed_ns
+                            ed8 = b.edges
+                            ce8 = b.corpus_entries
+                            x8 = b.execs
+                        }
+                        rep += 1u64
+                    }
+                    let scale_pct: u64 = r8 * 100u64 / r1
+                    let spread_pct: u64 = if worst1 == 0u64 { 100u64 } else { best1 * 100u64 / worst1 }
+                    let width: u64 = std.tasks.Tasks.width()
+                    let _ = dbg("G37 row workers=1 corpus=true execs=${x1} elapsed_ns=${e1} exec_per_s=${r1} edges=${ed1} entries=${ce1}")
+                    let _ = dbg("G37 row workers=8 corpus=true execs=${x8} elapsed_ns=${e8} exec_per_s=${r8} edges=${ed8} entries=${ce8}")
+                    let _ = dbg("G37 scale_pct=${scale_pct} spread_pct=${spread_pct} width=${width}")
+                    assert x1 == G37_EXECS
+                    assert x8 == G37_EXECS
+                    assert ed1 == ed8
+                    assert ce1 == ce8
+                    assert ed1 >= G37_MIN_EDGES
+                    assert r1 >= G37_MIN_ONE_WORKER
+                    if scale_pct < G37_MIN_SCALE_PCT {
+                        if width < 8u64 {
+                            std.test.skip("g37-scale unmeasurable: host exposes ${width} runnable workers, the 8-worker ratio needs >= 8 (threshold ${G37_MIN_SCALE_PCT}% unchanged)")
+                        }
+                        if spread_pct >= G37_UNSTABLE_PCT {
+                            std.test.skip("g37-scale unmeasurable under host load: 1-worker rates varied ${spread_pct}% across ${G37_REPS} reps (fastest ${best1} exec/s, slowest ${worst1} exec/s); 8/1 ratio ${scale_pct}% vs ${G37_MIN_SCALE_PCT}% required")
+                        }
+                    }
+                    assert scale_pct >= G37_MIN_SCALE_PCT
+                }
+            }
+        }
+    }
+}
+
+@derive(Copy)
+priv struct G37Target {}
+impl coag.campaign.Target for G37Target {
+    fn name() -> str { "gate-g37" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 7u64)
+        let b: u64 = tape.uint_span(0u64, 7u64)
+        if a == b {
+            let id: verify.FailureId = verify.FailureId.in_suite("coag.gates", "gate_g37_hit", verify.FailureKind.Custom("hit"))
+            return coag.campaign.Coverage.fail(id, "g37 equal draws")
+        }
+        let slot: u32 = (a * 8u64 + b).to_u32()
+        let edges: Vec<coag.corpus.EdgeBucket> = [coag.corpus.EdgeBucket { slot: slot, bucket: 1u8 }]
+        coag.campaign.Coverage.hit(move edges)
+    }
+}
+
+priv fn g37_det_run(workers: u64, dir: str) -> coag.campaign.Run needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.campaign.Error } {
+    let opts: coag.campaign.Options = coag.campaign.Options {
+        name: "gate-g37",
+        seed: G37_DET_SEED,
+        workers: workers,
+        max_execs: G37_DET_EXECS,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 128u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+        fitness: coag.fit.Schedule { mode: .Fast },
+    }
+    coag.campaign.run<G37Target>(opts)?
+}
+
+priv fn g37_same(a: [coag.campaign.Witness], b: [coag.campaign.Witness]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].id != b[i].id || a[i].token != b[i].token { return false }
+    }
+    true
+}
+
+test "gate G37 adaptive ramp is worker-invariant across 1 4 8 workers" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let r1: coag.campaign.Run = coag.gates.g37_det_run(1u64, "/g37-w1")?
+                    let r4: coag.campaign.Run = coag.gates.g37_det_run(4u64, "/g37-w4")?
+                    let r8: coag.campaign.Run = coag.gates.g37_det_run(8u64, "/g37-w8")?
+                    let _ = dbg("G37 det execs=${r1.stats.execs}/${r4.stats.execs}/${r8.stats.execs} failures=${r1.failures.len()} edges=${r1.ledger.edges} entries=${r1.ledger.corpus.entries}")
+                    assert r1.stats.execs == G37_DET_EXECS && r4.stats.execs == G37_DET_EXECS && r8.stats.execs == G37_DET_EXECS
+                    assert r1.failures.len() > 0u64
+                    assert r1.failures.len() == r4.failures.len() && r4.failures.len() == r8.failures.len()
+                    assert coag.gates.g37_same(r1.failures.view_of(), r4.failures.view_of())
+                    assert coag.gates.g37_same(r1.failures.view_of(), r8.failures.view_of())
+                    assert r1.ledger.edges > 0u64
+                    assert r1.ledger.edges == r4.ledger.edges && r4.ledger.edges == r8.ledger.edges
+                    assert r1.ledger.corpus.entries >= 16u64
+                    assert r1.ledger.corpus.entries == r4.ledger.corpus.entries && r4.ledger.corpus.entries == r8.ledger.corpus.entries
+                    assert r1.stats.recorded == r4.stats.recorded && r4.stats.recorded == r8.stats.recorded
+                    assert r1.stats.drifts == 0u64 && r4.stats.drifts == 0u64 && r8.stats.drifts == 0u64
+                }
+            }
+        }
+    }
+}

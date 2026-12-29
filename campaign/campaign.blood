@@ -151,14 +151,21 @@ pub fn coag.campaign.failure_key(id: verify.FailureId) -> u64 {
     if h == 0u64 { 1u64 } else { h }
 }
 
+/// Adaptive round ramp. Every round pays one worker barrier and one serial `coag.fit.next`
+/// store scan, so tiny rounds dominated the coordinator (evidence/G35.md), while a constant
+/// 1024-pick batch delayed corpus feedback and cost early discovery (37 -> 33 novel edges,
+/// evidence/G37.md). An empty store seeds with an 8-pick round, a 128-pick warm-up round feeds
+/// those novel records back as parents, and later rounds plan the steady-state 1024-pick batch
+/// that amortises the barrier. The batch depends only on the deterministic round number and
+/// store length, both worker-invariant, so the tape remains the only nondeterminism.
 priv const ROUND_FIRST_PICKS: u64 = 8u64
-/// A populated corpus used to cap a round at 16 picks; every round pays one worker barrier and
-/// one run of `coag.fit.next`'s serial store scan, so 112 short rounds dominated the coordinator
-/// (evidence/G35.md). Plan the same batch the empty-store path already uses.
+priv const ROUND_WARM_PICKS: u64 = 128u64
 priv const ROUND_PICKS: u64 = 1024u64
 
 priv fn round_picks(store: view coag.corpus.Store, round: u64) -> u64 {
-    if round == 0u64 && coag.corpus.Store.len(store) == 0u64 { ROUND_FIRST_PICKS }
+    let n: u64 = coag.corpus.Store.len(store)
+    if round == 0u64 && n == 0u64 { ROUND_FIRST_PICKS }
+    else if round == 1u64 { ROUND_WARM_PICKS }
     else { ROUND_PICKS }
 }
 priv const MUT_SEED_SALT: u64 = 0x9E37_79B9_7F4A_7C15u64

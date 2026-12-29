@@ -48,6 +48,7 @@ rows:
   - id: R33 status: done gate: G33 deps: [R3, R3b, R15] est_agent_days: 0.5 lane: sched
   - id: R34 status: done gate: G34 deps: [R27, R28]  est_agent_days: 0.5  lane: cli
   - id: R35 status: done gate: G35 deps: [R2, R30]  est_agent_days: 0.5  lane: campaign
+  - id: R37 status: done gate: G37 deps: [R2, R35]  est_agent_days: 0.5  lane: campaign  # adaptive round batching
   - id: R39 status: done gate: G39 deps: [R0]  est_agent_days: 0.5  lane: docs  # proof-first doctrine
 ```
 
@@ -653,6 +654,25 @@ cells (best of 5, fresh stores, same seed) measure the 8-worker rate at least 1 
 (scale ≥ 100% vs the 0.79× baseline) and the 1-worker rate above 100,000 exec/s, with identical
 novel-edge count and corpus size at both worker counts; the gate skips under measured host
 instability the way G2 does (numbers in `evidence/G35.md`).
+
+## R37 — adaptive round batching
+
+**Depends:** R2, R35. **Est:** 0.5 agent-day. **Lane:** campaign (`campaign/campaign.blood`,
+`gates/g37.blood`, `evidence/G37.md`).
+
+R35's constant 1024-pick batch amortised the per-round worker barrier and serial fit scan but
+delayed corpus feedback: the G30 2000-exec corpus-on run dropped from 37 to 33 novel edges. Replace
+the constant with a deterministic ramp on round and store length: an 8-pick seed round on an empty
+store, a 128-pick warm-up round that feeds those novel records back as parents, then the
+steady-state 1024-pick batch. The batch is a pure function of the deterministic round number and
+`coag.corpus.Store.len`, both worker-invariant, so the tape remains the only nondeterminism.
+
+**Gate G37** — `blood test -k 'gate G37'`: the G30 harness's corpus-on cells (best of 5,
+interleaved 1 and 8 workers) recover at least 37 novel edges (the pre-R35 count; measured 37, with
+the 256-exec early cell at R35's 32) while keeping the 1-worker rate above the G35 floor (100,000
+exec/s) and 8-worker scaling at least 1 worker, and a 512-exec campaign with failures yields
+identical witness tokens, novel-edge count and corpus size across 1, 4 and 8 workers (numbers and
+load in `evidence/G37.md`).
 
 ## R39 — adopt the proof-first doctrine (SPEC, inv.json, PROOF_HOLES, gate G39)
 
