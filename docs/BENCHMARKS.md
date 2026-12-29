@@ -66,6 +66,12 @@ from **0.77–1.00 ms** per round (open/write/close per record) to **0.35–0.38
 batch) — 2.2× on the put path. All numbers are snapshots under a shared, loaded host; the gate
 asserts only structural facts, no timing thresholds.
 
+Post-R37/R40 note: the table above is the last quiet-window snapshot (post-R35 coag cells).
+R37's adaptive round ramp recovered 37 novel edges at ~0.49x of that rate, and R40's cached
+`coag.fit.next` brought the 1-worker corpus-on cell back to **607,679 exec/s** with the 37 edges
+kept (ABBA at load ~19, evidence/G40.md); a 2000-exec run on the loaded host at 32.8 measured
+548,872 exec/s for the same cell.
+
 The two `blood test --fuzz 2s` series on the rebooted host: **66,968** median
 (50,385 / 63,435 / 66,968 / 88,621 / 92,509 candidates, load 8.2–9.3) and **19,668** median
 (20,696 / 19,269 / 19,668 / 21,675 / 19,085 candidates, load 8.3–15.2, wall 2.30–2.41 s). Each stopped
