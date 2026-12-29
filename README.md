@@ -88,6 +88,7 @@ blood test -k 'quickstart' --show-output     # the campaign + scheduler example
 - **Hybrid fitness with power schedules.** Energy comes from edge-bucket novelty plus reachability watermark deltas; `.Fast` covered 109 bucket classes against 106 for round-robin `.Explore` ([evidence/G5.md](evidence/G5.md)).
 - **Grammar campaigns.** EBNF derivations are drawn from the tape (one span per repetition, so deleting a repetition is one shrink probe); a seeded parser bug shrank from 715 bytes to 2 ([evidence/G16.md](evidence/G16.md)).
 - **Simulated host per trial.** An optional `Target.sim_host()` hook routes the trial tape through `std.sim.SimHost`, so clock, fs faults, net and random vary with the seed and replay exactly ([evidence/G14.md](evidence/G14.md)).
+- **Benchmarks, measured like-for-like.** On an M4, a plain native driver of the same property (draw a 1..4 digit number, check the JSON-number rule, 2,000 execs) runs **10,180,292 exec/s** (median) against **500,777 exec/s** for the full campaign at 1 worker with the persistent corpus on — **20.3×**, ABBA-interleaved 5 pairs, 1-minute load 15.9 → 13.9 ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)).
 - **Ledger, SARIF and a CI ratchet.** Every campaign emits a `schema_version: 1` JSONL row; `ratchet` exits non-zero on any bucket-class, edge-count or milestone drop ([evidence/G7.md](evidence/G7.md)).
 
 ## How it works
@@ -239,6 +240,7 @@ must reproduce the same `FailureId`.
 ## Learn more
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — thesis, wire formats, module contracts, deferred work.
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md) — the like-for-like benchmark (plain native driver, campaign, the VM fuzzer), with the load and the variance.
 - [ROADMAP.md](ROADMAP.md) — every row, its gate and its measured threshold.
 - [evidence/](evidence/) — the raw output and numbers behind each gate.
 - [docs/decisions/](docs/decisions/) — ADRs, with an index in [docs/decisions/README.md](docs/decisions/README.md).

@@ -1,14 +1,30 @@
-# Benchmarks — coag vs `blood test --fuzz`
+# Benchmarks — the campaign, a plain native driver, and `blood test --fuzz`
 
-Date: 2026-12-29 · Code commit: `87eae26` (post-R35 coag cells; `--fuzz` cells from `b63b002`) · Toolchain: `blood 0.0.26 (#26b18274, store vintage #33f2e756)`
+Date: 2026-12-29 · Code commit: `d3a94d4` · Toolchain: `blood 0.0.26 (#26b18274, store vintage #33f2e756)`
 
 Host: Mac mini, **Apple M4**, **10 logical CPUs** (`sysctl -n machdep.cpu.brand_string` / `hw.ncpu`), macOS arm64.
-The coag rows are the post-R35 re-measurement ([evidence/G35.md](../evidence/G35.md)) at 1-minute load
-average **7.3–7.8** (15-minute 12.5–13.6). The `--fuzz` rows are the earlier 10:51 reboot-window series:
-load **7.1–8.1** for the first five runs (median **66,968** candidates, 33,484 exec/s) and **8.3–15.2**
-for the second five (reported in the table: median **19,668** candidates, 9,834 exec/s) as other threads
-resumed (see [evidence/G30.md](../evidence/G30.md)). Treat these as snapshots, not a stable rank: the
-spread between the two five-run fuzz series is 3.4×.
+The machine is shared. Every comparative number here is an **ABBA-interleaved** pair sequence
+(A, B, B, A × 5 pairs = 10 samples per side), with the 1-minute load recorded, so host drift hits both
+sides alike. Absolute cells are labelled with the load they were captured at.
+
+## Headline — like-for-like, both native
+
+Same machine, same property (draw a 1..4 digit number from the tape, check the JSON-number rule),
+same 2,000 executions, both sides native-compiled in the same test binary:
+
+| side | median exec/s | min – max | spread |
+|---|---|---|---|
+| plain native driver (`coag.cli.api.bench_plain`: fresh tape per iteration, no corpus, no coverage merge, no fitness) | **10,180,292** | 5,752,631 – 10,621,856 | 1.84× |
+| coag campaign, 1 worker, corpus on (`coag.campaign.run<BenchTarget>`) | **500,777** | 459,814 – 528,041 | 1.15× |
+| ratio (driver ÷ campaign) | **20.3×** | | |
+
+Measured by `blood test -k 'gate G41 ABBA' --show-output` (gate G41): load 1-minute **15.9 → 13.9**
+at the two checkpoints, 5 ABBA pairs, 2,000 execs per sample, MemFs corpus. A plain driver has no
+corpus, no coverage merge and no fitness, so the ratio is the price of what coag adds, not a score
+for either side.
+
+`blood test --fuzz` runs the same property in the VM interpreter (it refuses native, `--engine vm`),
+so its exec/s is recorded below for reference only and is **not** the headline comparison.
 
 ## What is compared
 
@@ -26,9 +42,8 @@ The property always holds, so neither harness stops early on a failure.
   count (`search_seconds: 2`), `edges=28` is the VM's real basic-block coverage, `corpus=1`.
 
 Both today collect edge coverage through the VM edge-map design (`coag.cov.native_available()` is `false`;
-the native coverage pass is a proposal, `docs/upstream/0001-native-edge-map.md`). **One real confound:**
-`blood test --fuzz` executes the property in the VM interpreter (it refuses native, `--engine vm`), while
-the coag harness runs as native-compiled test code. That flatters coag.
+the native coverage pass is a proposal, `docs/upstream/0001-native-edge-map.md`). The `--fuzz` side is
+interpreted, so it is not comparable with either native side in the headline.
 
 ## Results
 
