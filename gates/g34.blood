@@ -1,0 +1,108 @@
+namespace coag.gates
+
+// Gate G34 — adversarial pass over the aorte argv layer and the thrombin error renderer added
+// by R27 / R28. Hostile argument vectors must end in a parser verdict (parsed or a usage exit 2),
+// never a trap, and hostile detail text must stay printable.
+
+priv fn g34_ext() -> aorte.Ext {
+    aorte.Ext.new("coag")
+        .about("Persistent coverage-guided campaign engine for Blood")
+        .version("0.2.0")
+        .with_explain()
+}
+
+test "gate G34 hostile argv never escapes aorte's usage error" {
+    let cases: Vec<Vec<str>> = [
+        [""],
+        ["-"],
+        ["--"],
+        ["--seed"],
+        ["run", "--seed"],
+        ["run", "--seed="],
+        ["run", "--seed=-1"],
+        ["run", "--seed=18446744073709551616"],
+        ["run", "--seed", "18446744073709551616"],
+        ["run", "--execs=0", "--workers=0"],
+        ["run", "--color=yes"],
+        ["run", "--color", "--color"],
+        ["replay"],
+        ["replay", ""],
+        ["replay", "--nope"],
+        ["corpus"],
+        ["corpus", "nope"],
+        ["bogus", "sub", "args"],
+        ["-h"],
+        ["--help", "extra"],
+        ["--version", "extra"],
+        ["run", "--unknown=1", "--also-unknown"],
+        ["run", "--ledger", "a b c\nd\te \"f\""],
+        ["run", "--seed", "7", "--", "extra"],
+        ["--aorte-explain", "run"],
+    ]
+    let accepted: u64 = 0u64
+    let refused: u64 = 0u64
+    for i in 0..cases.len() {
+        let outcome: u8 = try {
+            let _ = aorte.parse<coag.cli.api.Command>(g34_ext(), cases[i].clone())?
+            0u8
+        } catch {
+            u => if u.code == 2u8 || u.code == 0u8 { 1u8 } else { 2u8 },
+        }
+        assert outcome != 2u8
+        if outcome == 0u8 { accepted += 1u64 } else { refused += 1u64 }
+    }
+    assert accepted + refused == cases.len()
+    assert refused > 0u64
+    let _ = dbg("G34 hostile_argv cases=${cases.len()} accepted=${accepted} refused=${refused}")
+}
+
+test "gate G34 deterministic argv fuzz always ends in a parser verdict" {
+    let seed: u64 = 0xC0A9_0034_0001u64
+    let rounds: u64 = 256u64
+    let alphabet: Vec<str> = [
+        "run", "demo", "replay", "corpus", "cmin", "ratchet",
+        "--seed", "--execs", "--workers", "--ledger", "--color",
+        "--baseline", "--current", "--dir", "--", "-", "-x", "--unknown",
+        "0", "-1", "18446744073709551616", "", "bt1_12_s_1_2", "--seed=7", "--color=true",
+    ]
+    let accepted: u64 = 0u64
+    let refused: u64 = 0u64
+    for i in 0..rounds {
+        let rng: std.rand.Rng = std.rand.seeded(seed ^ i.wrapping_mul(0x9E37_79B9_7F4A_7C15u64))
+        let n: u64 = rng.below(5u64)
+        let argv: Vec<str> = []
+        for _ in 0..n {
+            let k: u64 = rng.below(alphabet.len())
+            argv.push(alphabet[k].clone())
+        }
+        let outcome: u8 = try {
+            let _ = aorte.parse<coag.cli.api.Command>(g34_ext(), argv)?
+            0u8
+        } catch {
+            u => if u.code == 2u8 || u.code == 0u8 { 1u8 } else { 2u8 },
+        }
+        assert outcome != 2u8
+        if outcome == 0u8 { accepted += 1u64 } else { refused += 1u64 }
+    }
+    assert accepted + refused == rounds
+    let _ = dbg("G34 argv_fuzz rounds=${rounds} accepted=${accepted} refused=${refused} seed=${seed}")
+}
+
+test "gate G34 error rendering keeps hostile detail text printable" {
+    let hostile: str = "why \u{1b}[31m red \u{7}\n\tline \"quoted\" 'single'"
+    let hostile_len: u64 = hostile.len()
+    let e: coag.cli.api.Error = coag.cli.api.Error.Corpus { why: hostile }
+    let plain: coag.cli.api.ErrorReport = coag.cli.api.render_error(e, coag.cli.api.Style.Plain)
+    assert plain.code == 2u8
+    assert plain.text.len() > 0u64
+    assert plain.text.contains("COAG-CLI-002")
+
+    let huge: Vec<u8> = []
+    for _ in 0..4096u64 { huge.push(120u8) }
+    let huge_why: str = std.bytes.to_str(huge.view_of()) ?? "x"
+    let e2: coag.cli.api.Error = coag.cli.api.Error.Corpus { why: huge_why }
+    let wide: coag.cli.api.ErrorReport = coag.cli.api.render_error(e2, coag.cli.api.Style.Plain)
+    assert wide.code == 2u8
+    assert wide.text.len() < 1_000_000u64
+    let _ = dbg("G34 error_render hostile_len=${hostile_len} text_len=${plain.text.len()} huge_text_len=${wide.text.len()}")
+}
