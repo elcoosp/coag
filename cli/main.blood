@@ -72,10 +72,10 @@ priv fn run_command(cmd: coag.cli.api.Command) -> u8 needs { std.tasks.Tasks, st
 
 /// The `coag` binary entry: parse argv through aorte, dispatch, print the outcome, return its
 /// exit code.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     provide { std.tasks.Tasks = std.tasks.PoolTasks } {
         let args: Vec<str> = std.os.args()
-        if aorte.complete_directive<coag.cli.api.Command>(coag.cli.ext(), args.clone().clone()) is .Some(u) {
+        if aorte.complete_directive<coag.cli.api.Command>(coag.cli.ext(), args.clone()) is .Some(u) {
             return cli.report(u)
         }
         aorte.run_args<coag.cli.api.Command>(coag.cli.ext(), args, { cmd => coag.cli.run_command(cmd) })
