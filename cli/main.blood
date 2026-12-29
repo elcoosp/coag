@@ -4,6 +4,15 @@ priv const DEFAULT_CORPUS_DIR: str = ".coag/corpus"
 priv const DEMO_CORPUS_DIR: str = ".coag/demo-corpus"
 priv const DEMO_LEDGER: str = ".coag/demo-ledger.jsonl"
 
+/// The aorte command metadata for the coag CLI: the name, description and version the derive
+/// declares on `coag.cli.api.Command`, plus aorte's hidden provenance directives.
+pub fn ext() -> aorte.Ext {
+    aorte.Ext.new("coag")
+        .about("Persistent coverage-guided campaign engine for Blood")
+        .version("0.1.0")
+        .with_explain()
+}
+
 priv fn dispatch(cmd: coag.cli.api.Command) -> coag.cli.api.Response needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
     match cmd {
         .Run { seed, execs, workers, ledger, color } => {
@@ -44,27 +53,31 @@ priv fn dispatch(cmd: coag.cli.api.Command) -> coag.cli.api.Response needs { std
     }
 }
 
-/// The `coag` binary entry: parse argv, dispatch, print the outcome, return its exit code.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
-    let parsed: std.Result<coag.cli.api.Command, cli.Usage> = try cli.parse_self<coag.cli.api.Command>()
-    let cmd: coag.cli.api.Command = match parsed {
-        .Ok(c) => c,
-        .Err(u) => return cli.report(u),
+priv fn run_command(cmd: coag.cli.api.Command) -> u8 needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let res: std.Result<coag.cli.api.Response, coag.cli.api.Error> = try coag.cli.dispatch(cmd)
+    match res {
+        .Ok(r) => {
+            let written: std.Result<(), std.sys.IoError> = try std.sys.Stdio.write_out(r.out)
+            match written {
+                .Ok(_) => r.code,
+                .Err(_) => 1u8,
+            }
+        },
+        .Err(e) => {
+            std.sys.Stdio.eprintln("coag: ${std.text.show(e)}")
+            2u8
+        },
     }
+}
+
+/// The `coag` binary entry: parse argv through aorte, dispatch, print the outcome, return its
+/// exit code.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     provide { std.tasks.Tasks = std.tasks.PoolTasks } {
-        let res: std.Result<coag.cli.api.Response, coag.cli.api.Error> = try coag.cli.dispatch(cmd)
-        match res {
-            .Ok(r) => {
-                let written: std.Result<(), std.sys.IoError> = try std.sys.Stdio.write_out(r.out)
-                match written {
-                    .Ok(_) => r.code,
-                    .Err(_) => 1u8,
-                }
-            },
-            .Err(e) => {
-                std.sys.Stdio.eprintln("coag: ${std.text.show(e)}")
-                2u8
-            },
+        let args: Vec<str> = std.os.args()
+        if aorte.complete_directive<coag.cli.api.Command>(coag.cli.ext(), args.clone().clone()) is .Some(u) {
+            return cli.report(u)
         }
+        aorte.run_args<coag.cli.api.Command>(coag.cli.ext(), args, { cmd => coag.cli.run_command(cmd) })
     }
 }

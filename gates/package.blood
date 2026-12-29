@@ -1,14 +1,16 @@
 Package {
     name: "coag.gates"
     version: "0.1.0"
-    caps: [.Clock, .Env, .Fs, .Scheduler]
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
+        Dep { name: "aorte", source: .Git { url: "https://github.com/elcoosp/aorte", tag: "v0.1.2", path: "aorte" }, caps: [.Env, .Fs, .Stdio] }
         Dep { name: "coag" }
         Dep { name: "coag.campaign", caps: [.Fs, .Clock, .Env, .Scheduler] }
-        Dep { name: "coag.cli.api", caps: [.Clock, .Env, .Fs, .Scheduler] }
+        Dep { name: "coag.cli.api", caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio] }
         Dep { name: "coag.corpus", caps: [.Fs] }
-        Dep { name: "coag.examples", caps: [.Clock, .Env, .Fs, .Scheduler] }
+        Dep { name: "coag.examples", caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio] }
         Dep { name: "coag.cov" }
         Dep { name: "coag.fit", caps: [.Fs] }
         Dep { name: "coag.gram", caps: [.Fs, .Clock, .Env, .Scheduler] }

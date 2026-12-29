@@ -1,0 +1,138 @@
+namespace coag.gates
+
+// Gate G27 — coag.cli parses argv through aorte v0.1.2 over the same derive tree, flags,
+// defaults, help pages, exit codes and hidden directives.
+
+priv fn g27_ext() -> aorte.Ext {
+    aorte.Ext.new("coag")
+        .about("Persistent coverage-guided campaign engine for Blood")
+        .version("0.1.0")
+        .with_explain()
+}
+
+priv fn g27_usage(args: Vec<str>) -> Option<cli.Usage> {
+    try {
+        let _ = aorte.parse<coag.cli.api.Command>(g27_ext(), args)?
+        Option<cli.Usage>.None
+    } catch {
+        u => Option.Some { value: u },
+    }
+}
+
+test "gate G27: aorte parses every subcommand with today's flags and defaults" {
+    let run = aorte.parse<coag.cli.api.Command>(g27_ext(), ["run"])?
+    assert run is .Run { seed: s0, execs: e0, workers: w0, ledger: l0, color: c0 } && s0 == 0u64 && e0 == 1024u64 && w0 == 1u64 && l0 == "coag-ledger.jsonl" && !c0
+    let run2 = aorte.parse<coag.cli.api.Command>(g27_ext(), ["run", "--seed", "7", "--execs", "64", "--workers", "2", "--ledger", "l.jsonl", "--color"])?
+    assert run2 is .Run { seed: s, execs: e, workers: w, ledger: l, color: c } && s == 7u64 && e == 64u64 && w == 2u64 && l == "l.jsonl" && c
+    let demo = aorte.parse<coag.cli.api.Command>(g27_ext(), ["demo"])?
+    assert demo is .Demo { seed: ds, execs: de, workers: dw, color: dc } && ds == 3232301092u64 && de == 256u64 && dw == 2u64 && !dc
+    let replay = aorte.parse<coag.cli.api.Command>(g27_ext(), ["replay", "bt1_12_s_1_2"])?
+    assert replay is .Replay { token } && token == "bt1_12_s_1_2"
+    let cmin = aorte.parse<coag.cli.api.Command>(g27_ext(), ["corpus", "cmin"])?
+    assert cmin is .Corpus(i0) && i0 is .Cmin { dir: d0, color: cc0 } && d0 == ".coag/corpus" && !cc0
+    let cmin2 = aorte.parse<coag.cli.api.Command>(g27_ext(), ["corpus", "cmin", "--dir", "/c", "--color"])?
+    assert cmin2 is .Corpus(i1) && i1 is .Cmin { dir: d1, color: cc1 } && d1 == "/c" && cc1
+    let ratchet = aorte.parse<coag.cli.api.Command>(g27_ext(), ["ratchet", "--baseline", "a.jsonl", "--current", "b.jsonl"])?
+    assert ratchet is .Ratchet { baseline: b, current: c2, color: c3 } && b == "a.jsonl" && c2 == "b.jsonl" && !c3
+}
+
+test "gate G27: aorte refuses bad args with the same usage exit code and text" {
+    match g27_usage(["bogus"]) {
+        .Some(u) => {
+            assert u.code == 2u8
+            assert u.message.contains("bogus")
+        },
+        .None => assert false,
+    }
+    match g27_usage(["replay"]) {
+        .Some(u) => assert u.code == 2u8,
+        .None => assert false,
+    }
+    match g27_usage(["run", "--nope"]) {
+        .Some(u) => {
+            assert u.code == 2u8
+            assert u.message.contains("--nope")
+        },
+        .None => assert false,
+    }
+    match g27_usage(["--help"]) {
+        .Some(u) => {
+            assert u.code == 0u8
+            assert u.message.contains("Usage: coag <COMMAND>")
+        },
+        .None => assert false,
+    }
+    match g27_usage(["--version"]) {
+        .Some(u) => {
+            assert u.code == 0u8
+            assert u.message.trim() == "0.1.0"
+        },
+        .None => assert false,
+    }
+}
+
+priv fn g27_help(args: Vec<str>) -> str {
+    match g27_usage(args) {
+        .Some(u) => u.message.clone(),
+        .None => "",
+    }
+}
+
+test "gate G27: help pages and version are byte-identical to the std.cli baseline" {
+    assert g27_help(["--help"]) == "Persistent coverage-guided campaign engine for Blood\n\nUsage: coag <COMMAND>\n\nCommands:\n  run      Run the built-in example campaign and print its ledger summary\n  demo     Guided three-beat demo: find, shrink and replay the planted parser bug\n  replay   Strict-replay one bt1_ token against the example target\n  corpus   Corpus tools\n  ratchet  Compare the last ledger line of two ledgers\n\nOptions:\n  -h, --help     Print help\n  -V, --version  Print version\n"
+    assert g27_help(["run", "--help"]) == "Run the built-in example campaign and print its ledger summary\n\nUsage: coag run [OPTIONS]\n\nOptions:\n      --seed <SEED>        Campaign seed [default: 0]\n      --execs <EXECS>      Maximum executions [default: 1024]\n      --workers <WORKERS>  Worker count [default: 1]\n      --ledger <LEDGER>    Ledger JSONL path [default: coag-ledger.jsonl]\n      --color              Colourise the report with ANSI escapes\n  -h, --help               Print help\n"
+    assert g27_help(["demo", "--help"]) == "Guided three-beat demo: find, shrink and replay the planted parser bug\n\nUsage: coag demo [OPTIONS]\n\nOptions:\n      --seed <SEED>        Campaign seed [default: 3232301092]\n      --execs <EXECS>      Maximum executions [default: 256]\n      --workers <WORKERS>  Worker count [default: 2]\n      --color              Colourise the report with ANSI escapes\n  -h, --help               Print help\n"
+    assert g27_help(["replay", "--help"]) == "Strict-replay one bt1_ token against the example target\n\nUsage: coag replay [OPTIONS] <TOKEN>\n\nArguments:\n  <TOKEN>  The bt1_ replay token\n\nOptions:\n      --color  Colourise the report with ANSI escapes\n  -h, --help   Print help\n"
+    assert g27_help(["corpus", "--help"]) == "Corpus tools\n\nUsage: coag corpus <COMMAND>\n\nCommands:\n  cmin  Minimise a corpus directory and report before/after counts and bytes\n\nOptions:\n  -h, --help  Print help\n"
+    assert g27_help(["corpus", "cmin", "--help"]) == "Minimise a corpus directory and report before/after counts and bytes\n\nUsage: coag corpus cmin [OPTIONS]\n\nOptions:\n      --dir <DIR>  Corpus directory [default: .coag/corpus]\n      --color      Colourise the report with ANSI escapes\n  -h, --help       Print help\n"
+    assert g27_help(["ratchet", "--help"]) == "Compare the last ledger line of two ledgers\n\nUsage: coag ratchet [OPTIONS] --baseline <BASELINE> --current <CURRENT>\n\nOptions:\n      --baseline <BASELINE>  Baseline ledger path\n      --current <CURRENT>    Current ledger path\n      --color                Colourise the report with ANSI escapes\n  -h, --help                 Print help\n"
+}
+
+test "gate G27: the hidden aorte directives answer without touching the default path" {
+    let plain = aorte.directive<coag.cli.api.Command>(g27_ext(), ["run", "--seed", "7"])
+    assert plain.is_none()
+    match aorte.directive<coag.cli.api.Command>(g27_ext(), ["--aorte-explain", "run", "--seed", "7"]) {
+        .Some(u) => {
+            assert u.code == 0u8
+            assert u.message.contains("aorte explain")
+            assert u.message.contains("argv[1] = run")
+        },
+        .None => assert false,
+    }
+    match aorte.directive<coag.cli.api.Command>(g27_ext(), ["--aorte-diagram", "run"]) {
+        .Some(u) => {
+            assert u.code == 0u8
+            assert u.message.contains("cmd run")
+            assert u.message.contains("cmd ratchet")
+        },
+        .None => assert false,
+    }
+    let none = aorte.complete_directive<coag.cli.api.Command>(g27_ext(), ["run", "--seed", "7"])
+    assert none.is_none()
+    match aorte.complete_directive<coag.cli.api.Command>(g27_ext(), ["__complete", "run", "--"]) {
+        .Some(u) => {
+            assert u.code == 0u8
+            assert u.message.contains("--seed")
+            assert u.message.contains("--workers")
+            assert u.message.ends_with(":4")
+        },
+        .None => assert false,
+    }
+}
+
+test "gate G27: the aorte-ifed CLI path parses the corpus and ratchet handlers" {
+    let cmin = aorte.parse<coag.cli.api.Command>(g27_ext(), ["corpus", "cmin", "--dir", "/c"])?
+    let ok: bool = match cmin {
+        .Corpus(inner) => match inner {
+            .Cmin { dir, .. } => dir == "/c",
+        },
+        _ => false,
+    }
+    assert ok
+    let ratchet = aorte.parse<coag.cli.api.Command>(g27_ext(), ["ratchet", "--baseline", "a.jsonl", "--current", "b.jsonl"])?
+    let ok2: bool = match ratchet {
+        .Ratchet { baseline, current, .. } => baseline == "a.jsonl" && current == "b.jsonl",
+        _ => false,
+    }
+    assert ok2
+}

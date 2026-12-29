@@ -203,3 +203,17 @@ test "demo renders the premise, shrunk witness, token and replay confirmation" {
         }
     }
 }
+
+test "argv parses through aorte with the shipped command metadata" {
+    let parsed = aorte.parse<coag.cli.api.Command>(coag.cli.ext(), ["run", "--seed", "9", "--execs", "12"])?
+    let ok: bool = match parsed {
+        .Run { seed, execs, .. } => seed == 9u64 && execs == 12u64,
+        _ => false,
+    }
+    assert ok
+    assert coag.cli.ext().name == "coag"
+    assert coag.cli.ext().version == "0.1.0"
+    assert coag.cli.ext().explain
+    let explained = aorte.directive<coag.cli.api.Command>(coag.cli.ext(), ["--aorte-explain", "run"])
+    assert explained.is_some()
+}
