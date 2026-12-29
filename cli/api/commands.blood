@@ -125,8 +125,28 @@ pub fn coag.cli.api.demo(
     }
 }
 
-/// Strict-replays a `bt1_` token against the built-in example target.
+/// Strict-replays a `bt1_` token against the target its suite names: the flagship demo parser
+/// for `coag-demo` tokens (so `coag replay` on a demo witness reproduces the sighting), and the
+/// built-in example target otherwise.
 pub fn coag.cli.api.replay_token(token: str) -> coag.campaign.Run {
+    let decoded: Option<std.tape.Replay> = try {
+        .Some(std.tape.decode_token(token)?)
+    } catch {
+        std.Malformed { .. } => Option.None,
+        std.Overflow { .. } => Option.None,
+    }
+    let demo: bool = match decoded {
+        .Some(rp) => rp.suite == "coag-demo",
+        .None => false,
+    }
+    if demo {
+        let opts: coag.campaign.Options = coag.campaign.Options {
+            name: "coag-demo",
+            workers: 1u64,
+            fitness: coag.fit.Schedule { mode: .Fast },
+        }
+        return coag.campaign.replay<coag.examples.DemoParserTarget>(opts, token.clone())
+    }
     let opts: coag.campaign.Options = coag.campaign.Options {
         name: "coag-example",
         workers: 1u64,

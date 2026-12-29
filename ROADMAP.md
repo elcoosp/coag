@@ -50,6 +50,7 @@ rows:
   - id: R35 status: done gate: G35 deps: [R2, R30]  est_agent_days: 0.5  lane: campaign
   - id: R36 status: done gate: G36 deps: [R1, R2, R30]  est_agent_days: 0.5  lane: report  # real-disk persistence benchmark
   - id: R37 status: done gate: G37 deps: [R2, R35]  est_agent_days: 0.5  lane: campaign  # adaptive round batching
+  - id: R38 status: done gate: G38 deps: [R2, R22]  est_agent_days: 0.5  lane: campaign  # width-preserving mutation and witness round trip
   - id: R39 status: done gate: G39 deps: [R0]  est_agent_days: 0.5  lane: docs  # proof-first doctrine
 ```
 
@@ -693,6 +694,23 @@ the 256-exec early cell at R35's 32) while keeping the 1-worker rate above the G
 exec/s) and 8-worker scaling at least 1 worker, and a 512-exec campaign with failures yields
 identical witness tokens, novel-edge count and corpus size across 1, 4 and 8 workers (numbers and
 load in `evidence/G37.md`).
+
+## R38 — width-preserving mutation and witness round trip
+
+**Depends:** R2, R22. **Est:** 0.5 agent-day. **Lane:** campaign (`cli/api/commands.blood`,
+`gates/g38.blood`, `evidence/G38.md`).
+
+Blood 0.0.26 keeps the tape's per-slot draw widths private (`std.Tape` exposes no width/bound
+query and `PropSlot` is not public), so `coag.fit.mutate` keeps its power-of-two safe-width mask
+and the campaign keeps `drift_slot` canonicalisation of out-of-width draws. Fix `coag replay` on a
+demo witness: `coag.cli.api.replay_token` dispatches on the token's suite so a `coag-demo` token
+replays `DemoParserTarget` and reproduces the sighting instead of drifting on `ExampleTarget`.
+
+**Gate G38** — `blood test -k 'gate G38'`: a demo sighting's `bt1_` token decodes and re-encodes
+identically, `coag.cli.api.replay_token` reproduces its `FailureId`, and the draws reconstruct the
+input bytes (`std.text.from_utf8_lossy`) byte-for-byte against the sighting; a `run_example`
+witness and a narrow-width (non-power-of-two) campaign's witnesses round-trip with zero drifts and
+in-width canonical draws (numbers in `evidence/G38.md`).
 
 ## R39 — adopt the proof-first doctrine (SPEC, inv.json, PROOF_HOLES, gate G39)
 

@@ -1,0 +1,167 @@
+namespace coag.gates
+
+// Gate G38 — width-preserving mutation and witness round trip. Blood 0.0.26 keeps the tape's
+// per-slot widths private, so `coag.fit.mutate` keeps its power-of-two safe-width mask and the
+// campaign keeps `drift_slot` canonicalisation; this gate proves the canonicalised witnesses are
+// strictly in-width and that a `bt1_` token re-encodes, decodes, replays and reconstructs the
+// original sighting byte-for-byte.
+
+priv fn g38_demo_input(draws: Vec<u64>) -> Vec<u8> {
+    let tape: std.Tape = std.Tape.replaying_strict(draws)
+    let len: u64 = tape.uint_span(1u64, 4u64)
+    let out: Vec<u8> = []
+    for _ in 0..len {
+        let digit: u64 = tape.uint_span(0u64, 9u64)
+        out.push('0' + digit.to_u8())
+    }
+    out
+}
+
+priv fn g38_bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+@derive(Copy)
+priv struct G38Narrow {}
+
+impl coag.campaign.Target for G38Narrow {
+    fn name() -> str { "g38-narrow" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 9u64)
+        let b: u64 = tape.uint_span(0u64, 9u64)
+        if a == 7u64 && b == 3u64 {
+            let id: verify.FailureId = verify.FailureId.in_suite(
+                "coag.gates", "g38_narrow", verify.FailureKind.Custom("narrow"),
+            )
+            return coag.campaign.Coverage.fail(id, "g38 narrow failure a=${a} b=${b}")
+        }
+        coag.campaign.Coverage.pass()
+    }
+}
+
+test "gate G38 demo sighting bt1 token round-trips to the same input bytes and FailureId" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let d: coag.cli.api.DemoResult = coag.cli.api.demo(
+                        0xC0A9_0024u64, 256u64, 2u64, "/g38-demo", "/g38-demo/ledger.jsonl",
+                    )?
+                    assert d.run.failures.len() > 0u64
+                    let token: str = match d.sighting { .Some(s) => s.token.clone(), .None => "" }
+                    let original: Vec<u8> = match d.sighting { .Some(s) => s.input.clone(), .None => [] }
+                    let original_id: Option<verify.FailureId> = match d.sighting {
+                        .Some(s) => Option.Some(s.failure.id.clone()),
+                        .None => Option.None,
+                    }
+                    assert original.len() > 0u64
+                    assert token.starts_with("bt1_")
+                    let rp: std.tape.Replay = std.tape.decode_token(token)?
+                    let reencoded: str = std.tape.replay_token(rp.suite, rp.seed, rp.draws)
+                    assert reencoded == token
+                    let rebuilt: Vec<u8> = g38_demo_input(rp.draws)
+                    let original_text: str = std.text.from_utf8_lossy(original.view_of())
+                    let rebuilt_text: str = std.text.from_utf8_lossy(rebuilt.view_of())
+                    assert rebuilt_text == original_text
+                    assert g38_bytes_eq(rebuilt.view_of(), original.view_of())
+                    let back: coag.campaign.Run = coag.cli.api.replay_token(token)
+                    assert back.stats.execs == 1u64
+                    assert back.stats.drifts == 0u64
+                    assert back.failures.len() == 1u64
+                    match back.proof {
+                        verify.Proof.Violated { id, .. } => match original_id {
+                            .Some(orig) => assert id == orig,
+                            .None => assert false,
+                        },
+                        _ => assert false,
+                    }
+                    let tape: std.Tape = std.Tape.replaying_strict(rp.draws)
+                    let ctx: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: 0u64, seed: rp.seed }
+                    let cov: coag.campaign.Coverage = coag.examples.DemoParserTarget.run(mut tape, mut ctx)
+                    assert std.tape.check_exact(tape) is .None
+                    match cov.failure {
+                        .Some(f) => match original_id {
+                            .Some(orig) => assert f.id == orig,
+                            .None => assert false,
+                        },
+                        .None => assert false,
+                    }
+                    let _ = dbg("G38 demo bytes=${rebuilt.len()} text=\"${rebuilt_text}\" token=${token} draws=${rp.draws.len()} strict_drift=0")
+                }
+            }
+        }
+    }
+}
+
+test "gate G38 run_example and narrow-width witnesses round-trip with zero drifts" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let run: coag.campaign.Run = coag.cli.api.run_example(0xC0A9_000Au64, 512u64, 1u64, "", "/g38-run")?
+                    assert run.failures.len() > 0u64
+                    let w: coag.campaign.Witness = run.failures[0u64]
+                    let rp: std.tape.Replay = std.tape.decode_token(w.token)?
+                    assert std.tape.replay_token(rp.suite, rp.seed, rp.draws) == w.token
+                    let back: coag.campaign.Run = coag.cli.api.replay_token(w.token)
+                    assert back.stats.drifts == 0u64
+                    match back.proof {
+                        verify.Proof.Violated { id, .. } => assert id == w.id,
+                        _ => assert false,
+                    }
+
+                    // A non-power-of-two width (uint_span(0, 9) is width 10) proves the upstream
+                    // gap: mutate masked by 16 can produce draws >= 10, for which strict replay
+                    // reports a drift that the campaign's canonicalisation rewrites to 0.
+                    let out_of_width: u64 = 0u64
+                    for i in 0..64u64 {
+                        let m: coag.fit.Mutation = coag.fit.mutate([9u64], [16u64], false, i, 0u64, 10u64, [])
+                        if m.draws[0] >= 10u64 { out_of_width += 1u64 }
+                    }
+                    assert out_of_width > 0u64
+                    let bad: std.Tape = std.Tape.replaying_strict([10u64, 0u64])
+                    let bctx: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: 0u64, seed: 0u64 }
+                    let _ = G38Narrow.run(mut bad, mut bctx)
+                    assert std.tape.check_exact(bad) is .Some { .. }
+
+                    let opts: coag.campaign.Options = coag.campaign.Options {
+                        name: "g38-narrow",
+                        seed: 0xC0A9_0038u64,
+                        workers: 1u64,
+                        max_execs: 256u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: "/g38-narrow", max_entries: 4096u64 },
+                        exec_timeout_ns: 60_000_000_000u64,
+                    }
+                    let nr: coag.campaign.Run = coag.campaign.run<G38Narrow>(opts)?
+                    assert nr.stats.execs == 256u64
+                    assert nr.stats.failures > 0u64
+                    assert nr.stats.drifts == 0u64
+                    assert nr.stats.replayed == nr.stats.failures
+                    let checked: u64 = 0u64
+                    for i in 0..nr.failures.len() {
+                        let nw: coag.campaign.Witness = nr.failures[i]
+                        let np: std.tape.Replay = std.tape.decode_token(nw.token)?
+                        assert np.draws.len() <= 2u64
+                        for j in 0..np.draws.len() {
+                            assert np.draws[j] < 10u64
+                        }
+                        let rec: coag.campaign.Run = coag.campaign.replay<G38Narrow>(opts, nw.token.clone())
+                        assert rec.stats.drifts == 0u64
+                        match rec.proof {
+                            verify.Proof.Violated { id, .. } => assert id == nw.id,
+                            _ => assert false,
+                        }
+                        checked += 1u64
+                    }
+                    assert checked == nr.failures.len()
+                    let _ = dbg("G38 narrow edge_execs=${nr.stats.execs} failures=${nr.failures.len()} replays=${checked} drifts=0 out_of_width_raw=${out_of_width}")
+                }
+            }
+        }
+    }
+}
