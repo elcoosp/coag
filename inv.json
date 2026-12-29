@@ -434,7 +434,8 @@
         "coag.cov.EdgeMap.novel_slots",
         "coag.cov.EdgeMap.covered",
         "coag.cov.EdgeMap.commit_bucket",
-        "coag.cov.EdgeMap.commit_marked"
+        "coag.cov.EdgeMap.commit_marked",
+        "coag.cov.EdgeMap.commit_uniform_slots"
       ]
     },
     {
@@ -525,7 +526,9 @@
         "coag.fit.score",
         "coag.fit.energy",
         "coag.fit.next",
-        "coag.fit.record"
+        "coag.fit.record",
+        "coag.fit.Fit.record_hits",
+        "coag.fit.next_at"
       ]
     },
     {

@@ -54,6 +54,7 @@ rows:
   - id: R39 status: done gate: G39 deps: [R0]  est_agent_days: 0.5  lane: docs  # proof-first doctrine
   - id: R40 status: done gate: G40 deps: [R2, R5, R35, R37]  est_agent_days: 0.5  lane: fit  # fit.next scan throughput recovery
   - id: R42 status: done gate: G42 deps: [R2, R5, R35, R40]  est_agent_days: 0.5  lane: campaign  # coordinator per-exec overhead cut
+  - id: R43 status: done gate: G43 deps: [R2, R5, R35, R40, R42]  est_agent_days: 0.5  lane: campaign  # second coordinator overhead pass (SOTA-informed)
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -779,3 +780,34 @@ unchanged; the tape remains the only nondeterminism and the 37-edge/25-entry cor
 non-empty corpus, and the new `commit_bucket`, `encoded_len`, `Store.bytes` and `mutate_draws`
 contracts agree with their slow paths. It skips only under the documented >= 120% host spread.
 Numbers, ABBA pairs and load in `evidence/G42.md`.
+
+
+## R43 — second coordinator overhead pass (SOTA-informed)
+
+**Depends:** R2, R5, R35, R40, R42. **Est:** 0.5 agent-day. **Lane:** campaign
+(`campaign/campaign.blood`, `cov/cov.blood`, `corpus/corpus.blood`, `fit/fit.blood`,
+`gates/g43.blood`, `evidence/G43.md`).
+
+R42 left the 1-worker corpus-on campaign at ~1.02M exec/s (10.0x behind the 10.2M plain native
+driver). Explicit `std.time.Timer` marks in evidence/G43.md put the remaining 1.95 ms/2000-exec
+campaign in the fold/commit path, per-trial tape construction, per-pick hit tallies, and
+allocation setup (EdgeMap run buffer, marks map, parent lookup). Drawing on the fuzzer literature
+(AFLFast's low-frequency energy schedule, AFL++/libFuzzer's rare-feature weighting and in-process
+persistent-mode bookkeeping, and the seed-scheduling survey work on cheap coordinator state),
+R43 keeps the campaign's own bookkeeping off the hot path without changing coverage-guided
+semantics: `EdgeMap.commit_uniform_slots` commits same-class candidates in one tight loop,
+`Fit.next_at` returns the sorted corpus index so parent lookup and hit tallies are O(1) by index
+(`Fit.record_hits` applies batched hit counts once per round), the single-worker path executes
+and folds a trial inline (no result slice round trip), `Tape.replaying` reads the reusable
+mutation buffer directly (one fewer temporary Vec per trial), lazy allocation defers the mark
+map and the EdgeMap run buffer until needed, `Store.put_many` stores only one record clone, and
+the single-worker timeout check uses one clock read per trial. Every existing `pub` signature and
+gate threshold is unchanged; the tape remains the only nondeterminism and the 37-edge /
+25-entry corpus is preserved (ADR-018).
+
+**Gate G43** — `blood test -k 'gate G43'`: the 1-worker corpus-on `BenchTarget` cell reaches
+>= 1,500,000 exec/s (best of 7 interleaved reps, up from the R42 headline 1,016,324 — thresholds
+of G35/G37/G40/G41/G42 untouched), keeps >= 37 novel edges and a non-empty corpus, and the new
+`commit_uniform_slots`, `next_at` and `record_hits` contracts agree with their slow paths. It
+skips only under the documented >= 120% host spread. Numbers, ABBA pairs and load in
+`evidence/G43.md`.

@@ -9,9 +9,9 @@
     <a href="https://github.com/elcoosp/coag/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/coag?style=flat-square" alt="Latest release"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.26-B3122E?style=flat-square" alt="Blood toolchain 0.0.26"/></a>
-    <a href="docs/STATUS.md"><img src="https://img.shields.io/badge/tests-201%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
+    <a href="docs/STATUS.md"><img src="https://img.shields.io/badge/tests-204%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
     <a href="docs/CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
-    <a href="evidence/"><img src="https://img.shields.io/badge/gates-121%20passing-brightgreen?style=flat-square" alt="Gates passing"/></a>
+    <a href="evidence/"><img src="https://img.shields.io/badge/gates-124%20passing-brightgreen?style=flat-square" alt="Gates passing"/></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> •
@@ -88,7 +88,7 @@ blood test -k 'quickstart' --show-output     # the campaign + scheduler example
 - **Hybrid fitness with power schedules.** Energy comes from edge-bucket novelty plus reachability watermark deltas; `.Fast` covered 109 bucket classes against 106 for round-robin `.Explore` ([evidence/G5.md](evidence/G5.md)).
 - **Grammar campaigns.** EBNF derivations are drawn from the tape (one span per repetition, so deleting a repetition is one shrink probe); a seeded parser bug shrank from 715 bytes to 2 ([evidence/G16.md](evidence/G16.md)).
 - **Simulated host per trial.** An optional `Target.sim_host()` hook routes the trial tape through `std.sim.SimHost`, so clock, fs faults, net and random vary with the seed and replay exactly ([evidence/G14.md](evidence/G14.md)).
-- **Benchmarks, measured like-for-like.** On an M4, a plain native driver of the same property (draw a 1..4 digit number, check the JSON-number rule, 2,000 execs) runs **10,180,292 exec/s** (median) against **1,016,324 exec/s** for the full campaign at 1 worker with the persistent corpus on — **10.0×**, ABBA-interleaved (5 pairs per side), 1-minute load recorded ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)).
+- **Benchmarks, measured like-for-like.** On an M4, a plain native driver of the same property (draw a 1..4 digit number, check the JSON-number rule, 2,000 execs) runs **10,180,292 exec/s** (median) against the full campaign at 1 worker with the persistent corpus on, ABBA-interleaved (5 pairs per side), 1-minute load recorded; R43 moved the campaign median to the headline in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 - **Ledger, SARIF and a CI ratchet.** Every campaign emits a `schema_version: 1` JSONL row; `ratchet` exits non-zero on any bucket-class, edge-count or milestone drop ([evidence/G7.md](evidence/G7.md)).
 
 ## How it works

@@ -256,6 +256,18 @@ pub fn coag.corpus.decode(bytes: [u8]) -> Record fails { Error } {
     }
 }
 
+priv fn clone_record(r: view Record) -> Record {
+    Record {
+        draws: std.slice.to_vec(r.draws),
+        spans: std.slice.to_vec(r.spans),
+        tags: std.slice.to_vec(r.tags),
+        edges: std.slice.to_vec(r.edges),
+        failure: r.failure,
+        energy: r.energy,
+        exec_ns: r.exec_ns,
+    }
+}
+
 priv fn has_id(ids: [Id], id: Id) -> bool {
     for i in 0..ids.len() {
         if ids[i] == id { return true }
@@ -481,12 +493,13 @@ pub fn coag.corpus.Store.put(mut s: Store, move r: Record) -> Id needs { std.sys
 /// fails `Error.Full` before anything is written.
 pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std.sys.Fs } fails { Error } {
     let frames: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
-    let fresh: Vec<Record> = []
+    let fresh_idx: Vec<u64> = []
     let fresh_ids: Vec<Id> = []
     let pending_ids: Vec<Id> = []
+    let added_bytes: u64 = 0u64
     let i: u64 = 0u64
     while i < rs.len() {
-        let r: Record = rs[i]
+        let r: view Record = rs[i]
         if r.draws.len() > std.u32.MAX.to_u64()
             || r.spans.len() > 65535u64
             || r.tags.len() > 65535u64
@@ -497,7 +510,7 @@ pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std
         let body: Vec<u8> = coag.corpus.encode(r)
         let id: Id = coag.corpus.id_of(body.view_of())
         if !has_id(s.ids.view_of(), id) && !has_id(pending_ids.view_of(), id) {
-            if s.ids.len() + fresh.len() >= s.max_entries {
+            if s.ids.len() + fresh_idx.len() >= s.max_entries {
                 fail Error.Full
             }
             let crc: u32 = std.hash.crc32c(body.view_of())
@@ -506,23 +519,18 @@ pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std
             frames.push_bytes(body.view_of())
             pending_ids.push(id)
             fresh_ids.push(id)
-            fresh.push(r.clone())
+            fresh_idx.push(i)
+            added_bytes += body.len()
         }
         i += 1u64
     }
-    if fresh.len() == 0u64 { return 0u64 }
+    if fresh_idx.len() == 0u64 { return 0u64 }
     let path: str = "${s.dir}/${seg_file_name(s.next_seg)}"
     append_bytes(path, std.bytes.Bytes.view_of(frames))?
-    let added: u64 = fresh.len()
-    for j in 0..fresh.len() {
-        s.records.push(fresh[j].clone())
+    let added: u64 = fresh_idx.len()
+    for j in 0..fresh_idx.len() {
+        s.records.push(coag.corpus.clone_record(rs[fresh_idx[j]]))
         s.ids.push(fresh_ids[j])
-    }
-    let added_bytes: u64 = 0u64
-    let bi: u64 = 0u64
-    while bi < fresh.len() {
-        added_bytes += coag.corpus.encoded_len(fresh[bi])
-        bi += 1u64
     }
     s.bytes_total += added_bytes
     added

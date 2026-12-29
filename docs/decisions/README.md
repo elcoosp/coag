@@ -23,3 +23,4 @@ never by renaming a file.
 | [ADR-015](ADR-015-security-hardening.md) | security hardening for untrusted inputs: grammar `Limit` variant and bounded parsers | accepted | R29 (security) |
 | [ADR-016](ADR-016-put-many.md) | batched corpus store append (`Store.put_many`) | accepted | R36 (corpus/report) |
 | [ADR-017](ADR-017-coordinator-overhead-fast-paths.md) | coordinator-overhead fast paths (`EdgeMap.commit_bucket`, `mutate_draws`, `Store.bytes`) | accepted | R42 (campaign) |
+| [ADR-018](ADR-018-overhead2-fast-paths.md) | second coordinator-overhead pass (`Fit.record_hits`, `Fit.next_at`, `EdgeMap.commit_uniform_slots`) | accepted | R43 (campaign) |

@@ -54,13 +54,18 @@ pub struct EdgeMap {
 
 pub fn EdgeMap.new() -> EdgeMap {
     EdgeMap {
-        run: Vec.filled(EDGE_SLOTS, 0u8),
+        run: [],
         bits: Vec.filled(EDGE_SLOTS, 0u8),
-        touched: Vec.with_capacity(EDGE_SLOTS),
-        novel: Vec.with_capacity(EDGE_SLOTS),
+        touched: Vec.with_capacity(64u64),
+        novel: Vec.with_capacity(64u64),
         hist: [0u64; 9],
         covered: 0u64,
     }
+}
+
+@inline
+priv fn ensure_run(mut m: EdgeMap) {
+    if m.run.len() < EDGE_SLOTS { m.run = Vec.filled(EDGE_SLOTS, 0u8) }
 }
 
 /// Clears the previous run's dirty counters before a new candidate (the VM's `begin_run`).
@@ -77,6 +82,7 @@ pub fn EdgeMap.begin(mut m: EdgeMap) {
 pub fn EdgeMap.touch(mut m: EdgeMap, at: u32) {
     let i = at.to_u64()
     if i >= EDGE_SLOTS { return }
+    coag.cov.ensure_run(mut m)
     if m.run[i] == 0u8 { m.touched.push(at) }
     if m.run[i] < 255u8 { m.run[i] += 1u8 }
 }
@@ -92,6 +98,7 @@ pub fn EdgeMap.add(mut m: EdgeMap, at: u32, count: u8) {
     if count == 0u8 { return }
     let i = at.to_u64()
     if i >= EDGE_SLOTS { return }
+    coag.cov.ensure_run(mut m)
     if m.run[i] == 0u8 { m.touched.push(at) }
     let sum = m.run[i].to_u64() + count.to_u64()
     m.run[i] = if sum > 255u64 { 255u8 } else { sum.to_u8() }
@@ -170,6 +177,7 @@ priv fn commit_one(mut m: EdgeMap, at: u32, cls: u8) -> bool {
 /// Commits one normalised candidate edge (one slot, its bucket class `cls` in `1..=8`) directly
 /// into committed coverage, without using the per-run buffer. Returns true when the class
 /// strictly rose, exactly as `add` of `bucket_class_count(cls)` + `finish` would.
+@inline
 pub fn EdgeMap.commit_bucket(mut m: EdgeMap, at: u32, cls: u8) -> bool {
     coag.cov.commit_one(mut m, at, cls)
 }
@@ -192,6 +200,30 @@ pub fn EdgeMap.commit_marked(mut m: EdgeMap, touched: [u32], mut marks: Vec<u8>,
             novel_out.push(s)
             novel += 1u64
             mask = mask | (1u64 << cls.to_u64())
+        }
+    }
+    (novel, mask)
+}
+
+/// Commits a candidate whose edges all share bucket class `cls` (`1..=8`): each slot is
+/// committed in order, out-of-map slots are ignored, and duplicate slots are harmless because a
+/// repeated commit of the same class does not rise again. Returns `(novel_edges, class_mask)`
+/// and appends each newly covered slot to `novel_out` in first-seen order. Semantically equal to
+/// normalising the candidate to its max bucket per slot and calling `commit_bucket` per slot.
+pub fn EdgeMap.commit_uniform_slots(
+    mut m: EdgeMap,
+    slots: [u32],
+    cls: u8,
+    mut novel_out: Vec<u32>,
+) -> (u64, u64) {
+    let novel: u64 = 0u64
+    let mask: u64 = 0u64
+    for at in slots {
+        if at.to_u64() >= EDGE_SLOTS { continue }
+        if coag.cov.commit_one(mut m, at, cls) {
+            novel += 1u64
+            mask = mask | (1u64 << cls.to_u64())
+            novel_out.push(at)
         }
     }
     (novel, mask)

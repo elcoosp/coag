@@ -145,10 +145,7 @@ pub fn coag.fit.width_mask(widths: [u64], idx: u64) -> u64 {
 /// byte sweep (60%), bit-flip (10%), byte-havoc (10%), arithmetic ±1..16 (12%), splice from
 /// `other` (5%), trim/extend on a tape target (rest), all width-masked. `state` is the
 /// per-attempt SplitMix64 word, `slot` the round-robin draw index, `sweep` the sweep value.
-pub fn coag.fit.mutate_draws(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64], mut out: Vec<u64>) -> bool {
-    let n: u64 = base.len()
-    if n == 0u64 { return false }
-    for i in 0..n { out.push(base[i]) }
+priv fn mutate_core(n: u64, widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64], mut out: Vec<u64>) -> bool {
     let at: u64 = if slot < n { slot } else { 0u64 }
     let mask: u64 = coag.fit.width_mask(widths, at)
     let roll: u64 = std.rand.splitmix_word(state, 0u64) % 100u64
@@ -193,11 +190,23 @@ pub fn coag.fit.mutate_draws(base: [u64], widths: [u64], has_tape: bool, state: 
     true
 }
 
+/// One mutated draw sequence from `base`, lifted from `compiler/runner/fuzz.blood`:
+/// byte sweep (60%), bit-flip (10%), byte-havoc (10%), arithmetic ±1..16 (12%), splice from
+/// `other` (5%), trim/extend on a tape target (rest), all width-masked. `state` is the
+/// per-attempt SplitMix64 word, `slot` the round-robin draw index, `sweep` the sweep value.
+@inline
+pub fn coag.fit.mutate_draws(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64], mut out: Vec<u64>) -> bool {
+    let n: u64 = base.len()
+    if n == 0u64 { return false }
+    for x in base { out.push(x) }
+    coag.fit.mutate_core(n, widths, has_tape, state, slot, sweep, other, mut out)
+}
+
 pub fn coag.fit.mutate(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64]) -> Mutation {
     let n: u64 = base.len()
     if n == 0u64 { return Mutation { draws: [], swept: false } }
-    let draws: Vec<u64> = []
-    let swept: bool = coag.fit.mutate_draws(base, widths, has_tape, state, slot, sweep, other, mut draws)
+    let draws: Vec<u64> = std.slice.to_vec(base)
+    let swept: bool = coag.fit.mutate_core(n, widths, has_tape, state, slot, sweep, other, mut draws)
     Mutation { draws: draws, swept: swept }
 }
 
@@ -205,10 +214,10 @@ priv fn record_score(s: Schedule, rec: view coag.corpus.Record) -> f64 {
     s.edges * rec.edges.len().to_f64() + s.semantic * rec.tags.len().to_f64()
 }
 
-priv fn bump_hit(mut f: Fit, id: coag.corpus.Id) {
+priv fn bump_hit(mut f: Fit, id: coag.corpus.Id, times: u64) {
     for i in 0..f.hits.len() {
         if f.hits[i].id == id {
-            f.hits[i].hits += 1u64
+            f.hits[i].hits += times
             for j in 0..f.ids_cache.len() {
                 if f.ids_cache[j] == id {
                     if j < f.hits_cache.len() {
@@ -224,13 +233,13 @@ priv fn bump_hit(mut f: Fit, id: coag.corpus.Id) {
             return
         }
     }
-    f.hits.push(HitCount { id: id, hits: 1u64 })
+    f.hits.push(HitCount { id: id, hits: times })
     for j in 0..f.ids_cache.len() {
         if f.ids_cache[j] == id {
             if j < f.hits_cache.len() {
-                f.hits_cache[j] = 1u64
+                f.hits_cache[j] = times
                 if j < f.energy_hits.len() {
-                    f.energy_hits[j] = 0u64
+                    f.energy_hits[j] = times.saturating_sub(1u64)
                 }
                 if f.best_idx == j { f.best_valid = false }
             }
@@ -250,10 +259,18 @@ priv fn note_mark(mut f: Fit, id: u64) {
     f.marks.push(Mark { id: id, hits: 1u64, ewma: 0.25 })
 }
 
+/// Idempotent last line of `bump_hit`; kept for clarity of the cache update.
+/// Adds `times` selections of `id` to the hit counts, invalidating the same cached energies
+/// as `times` calls to `coag.fit.record` for a pick whose parent is `id`.
+pub fn Fit.record_hits(mut f: Fit, id: coag.corpus.Id, times: u64) {
+    if times == 0u64 { return }
+    bump_hit(mut f, id, times)
+}
+
 /// Updates hit counts and semantic watermarks after `pick` produced `novelty`.
 pub fn coag.fit.record(mut f: Fit, pick: Pick, novelty: coag.cov.Novelty) {
     match pick.parent {
-        .Some(id) => bump_hit(mut f, id),
+        .Some(id) => bump_hit(mut f, id, 1u64),
         .None => (),
     }
     for i in 0..novelty.milestones.len() {
@@ -354,11 +371,13 @@ priv fn rarest_index(f: Fit, corp: view coag.corpus.Store, ids: [coag.corpus.Id]
     best_i
 }
 
-/// Selects the next parent and its energy from the corpus under `s`.
-pub fn coag.fit.next(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> Pick {
+/// Chooses the next parent index in the sorted corpus id list, or `std.u64.MAX` when the
+/// corpus is empty. Refreshes the per-id score/energy caches when the store length or the
+/// schedule weights changed.
+priv fn choose_index(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> u64 {
     let n: u64 = coag.corpus.Store.len(corp)
     if n == 0u64 {
-        return Pick { parent: .None, mutations: 1u32, energy: 1u32 }
+        return std.u64.MAX
     }
     let stale_store: bool = f.cache_valid && f.ids_cache.len() > 0u64 && corp.get(f.ids_cache[0u64]) is .None
     if !f.cache_valid || stale_store || f.cache_len != n || f.cache_edges != s.edges || f.cache_semantic != s.semantic {
@@ -410,8 +429,31 @@ pub fn coag.fit.next(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> P
     } else {
         max_energy_index(s, mut f, f.ids_cache.view_of(), f.scores_cache.view_of())
     }
+    idx
+}
+
+priv fn pick_at(mut f: Fit, s: Schedule, idx: u64) -> Pick {
     let id: coag.corpus.Id = f.ids_cache[idx]
     let e: u32 = coag.fit.cached_energy(s, mut f, idx, id)
     let mutations: u32 = if e == 0u32 { 1u32 } else { e }
     Pick { parent: .Some(id), mutations: mutations, energy: e }
+}
+
+/// Selects the next parent and its energy from the corpus under `s`.
+pub fn coag.fit.next(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> Pick {
+    let idx: u64 = coag.fit.choose_index(mut f, s, corp)
+    if idx == std.u64.MAX {
+        return Pick { parent: .None, mutations: 1u32, energy: 1u32 }
+    }
+    coag.fit.pick_at(mut f, s, idx)
+}
+
+/// Same selection as `coag.fit.next`, also returning the chosen parent's index in the sorted
+/// corpus id list (`coag.corpus.Store.ids`), or `std.u64.MAX` when the corpus is empty.
+pub fn coag.fit.next_at(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> (Pick, u64) {
+    let idx: u64 = coag.fit.choose_index(mut f, s, corp)
+    if idx == std.u64.MAX {
+        return (Pick { parent: .None, mutations: 1u32, energy: 1u32 }, std.u64.MAX)
+    }
+    (coag.fit.pick_at(mut f, s, idx), idx)
 }
