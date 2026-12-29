@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/elcoosp/coag.svg)](https://bloodpkg.org/pkg/elcoosp/coag/)
+
 <div align="center">
   <img src="https://cdn.jsdelivr.net/gh/elcoosp/coag@main/docs/logo.png" alt="coag logo" width="300"/>
   <p>
