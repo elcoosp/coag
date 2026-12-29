@@ -54,6 +54,7 @@ priv fn dispatch(cmd: coag.cli.api.Command) -> coag.cli.api.Response needs { std
 }
 
 priv fn run_command(cmd: coag.cli.api.Command) -> u8 needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let wants_color: bool = coag.cli.api.wants_color(cmd)
     let res: std.Result<coag.cli.api.Response, coag.cli.api.Error> = try coag.cli.dispatch(cmd)
     match res {
         .Ok(r) => {
@@ -64,8 +65,10 @@ priv fn run_command(cmd: coag.cli.api.Command) -> u8 needs { std.tasks.Tasks, st
             }
         },
         .Err(e) => {
-            std.sys.Stdio.eprintln("coag: ${std.text.show(e)}")
-            2u8
+            let style: coag.cli.api.Style = coag.cli.api.style_for(wants_color)
+            let report: coag.cli.api.ErrorReport = coag.cli.api.render_error(e, style)
+            std.sys.Stdio.eprintln(report.text)
+            report.code
         },
     }
 }

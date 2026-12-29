@@ -1,11 +1,49 @@
 namespace coag.cli.api
 
-/// The CLI failure set: every command failure is a named variant of one flat enum.
-@derive(Show)
+/// The CLI failure set: every command failure is a named variant of one flat enum, rendered
+/// through thrombin's terminal diagnostic format with severity `critical` (exit code 2).
+@derive(thrombin.Error, std.Json)
+@thrombin.Error(code: "COAG-CLI", severity: "critical")
 pub enum Error {
+    @thrombin.Error(error: "{why}", code: "COAG-CLI-001", help: "check the ledger path and seed")
     Campaign { why: str },
+    @thrombin.Error(error: "{why}", code: "COAG-CLI-002", help: "check --dir points at a readable COG1 corpus store")
     Corpus { why: str },
+    @thrombin.Error(error: "{why}", code: "COAG-CLI-003", help: "check both --baseline and --current ledger paths")
     Ratchet { why: str },
+}
+
+/// A rendered CLI failure: its thrombin diagnostic text and the process exit code derived from
+/// its severity.
+pub struct ErrorReport {
+    pub code: u8,
+    pub text: str,
+}
+
+/// Renders a CLI failure through thrombin's `Graphical` handler, plain or coloured as requested.
+pub fn coag.cli.api.render_error(e: Error, style: Style) -> ErrorReport {
+    let opts: thrombin.RenderOptions = thrombin.RenderOptions.with_color(
+        thrombin.RenderOptions.plain(),
+        match style { Style.Color => true, Style.Plain => false },
+    )
+    let report: thrombin.Report = thrombin.Report.from_meta<Error>(e)
+    ErrorReport {
+        code: thrombin.Report.exit_code(report),
+        text: thrombin.Report.render_with(report, thrombin.Handler.Graphical, opts),
+    }
+}
+
+/// The `--color` preference of a parsed command, before dispatch consumes it.
+pub fn coag.cli.api.wants_color(cmd: Command) -> bool {
+    match cmd {
+        .Run { color, .. } => color,
+        .Demo { color, .. } => color,
+        .Replay { color, .. } => color,
+        .Corpus(inner) => match inner {
+            .Cmin { color, .. } => color,
+        },
+        .Ratchet { color, .. } => color,
+    }
 }
 
 /// What a command hands back to `main`: the process exit code and the text to print.

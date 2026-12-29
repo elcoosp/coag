@@ -16,6 +16,7 @@ Package {
         Dep { name: "coag.gram", caps: [.Fs, .Clock, .Env, .Scheduler] }
         Dep { name: "coag.report", caps: [.Fs] }
         Dep { name: "coag.sched" }
+        Dep { name: "thrombin", source: .Git { url: "https://github.com/elcoosp/thrombin", tag: "v0.2.0", path: "thrombin" }, caps: [] }
         Dep { name: "verify", source: .Blood }
     ]
 }

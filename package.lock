@@ -23,6 +23,15 @@ Lock {
       caps: [.Env, .Fs]
     }
     LockedDep {
+      name: "thrombin"
+      url: "https://github.com/elcoosp/thrombin"
+      version: "0.2.0"
+      ref: "refs/tags/v0.2.0"
+      commit: "2f13c7e89d2b90450eec946b2ef8da31e558081e"
+      hash: "blake3:a527a7600579c5c99170ac28809fad4bd810fceb7e99335acdd8b0e2cb8c23e0"
+      path: "thrombin"
+    }
+    LockedDep {
       name: "toml"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

@@ -9,6 +9,7 @@ Package {
         Dep { name: "coag.examples", caps: [.Clock, .Env, .Fs, .Scheduler] },
         Dep { name: "coag.fit", caps: [.Fs] },
         Dep { name: "coag.report", caps: [.Fs] },
+        Dep { name: "thrombin", source: .Git { url: "https://github.com/elcoosp/thrombin", tag: "v0.2.0", path: "thrombin" }, caps: [] },
         Dep { name: "verify", source: .Blood },
     ]
 }
