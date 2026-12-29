@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — toolchain 0.0.26
+## v0.2.0 — 2026-12-29
 
 Pins **Blood 0.0.26** (`toolchain: "0.0.26"` in `workspace.blood`) and follows its dependency rules.
 
@@ -22,6 +22,9 @@ Pins **Blood 0.0.26** (`toolchain: "0.0.26"` in `workspace.blood`) and follows i
   `coag.gates`; `coag`, `coag.campaign` and `coag.report` in the ones that use them.
 - `verify` pin refreshed with `blood pkg update`.
 - The halyard-plan workflow installs the prebuilt `halyard v0.1.0` binary instead of building from source.
+- R32: mutated COG1 bytes stay inside `Error.Corrupt` or re-encode identically; a 64-seed soak at four
+  workers keeps zero drifts. R33: the schedule lane clamps `Plan.threads`/`Plan.steps`, caps the DPOR run
+  count and race budget, and shrink rejects drifted candidates.
 
 ## v0.1.0 — 2026-12-27
 

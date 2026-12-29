@@ -39,10 +39,10 @@ lines only if you use them.
 2. Add the dependency at a tag or a commit SHA and lock it:
 
    ```sh
-   blood pkg add github:elcoosp/coag@v0.1.0 --path campaign --name coag.campaign --caps Clock,Env,Fs,Scheduler
+   blood pkg add github:elcoosp/coag@v0.2.0 --path campaign --name coag.campaign --caps Clock,Env,Fs,Scheduler
    blood pkg add verify
-   blood pkg add github:elcoosp/coag@v0.1.0 --path sched --name coag.sched   # optional
-   blood pkg add github:elcoosp/coag@v0.1.0 --path gram --name coag.gram --caps Clock,Env,Fs,Scheduler  # optional
+   blood pkg add github:elcoosp/coag@v0.2.0 --path sched --name coag.sched   # optional
+   blood pkg add github:elcoosp/coag@v0.2.0 --path gram --name coag.gram --caps Clock,Env,Fs,Scheduler  # optional
    blood pkg lock
    ```
 
@@ -147,7 +147,7 @@ want the `coag` CLI itself (`caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .St
 
 ## Pinning
 
-- **Tag** (recommended): `github:elcoosp/coag@v0.1.0`.
+- **Tag** (recommended): `github:elcoosp/coag@v0.2.0`.
 - **Commit SHA**: `github:elcoosp/coag@<40-hex>`, what the external consumer workflow uses so it
   tests the branch it runs on.
 - `blood pkg add github:elcoosp/coag@<ref> --path <dir> --name coag.<name>` for any of the rows

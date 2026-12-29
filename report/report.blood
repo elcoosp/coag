@@ -196,7 +196,7 @@ pub fn coag.report.sarif(e: Entry) -> str {
         runs: [
             SarifRun {
                 tool: SarifTool {
-                    driver: SarifDriver { name: "coag", version: "0.1.0", rules: rules },
+                    driver: SarifDriver { name: "coag", version: "0.2.0", rules: rules },
                 },
                 results: results,
             },

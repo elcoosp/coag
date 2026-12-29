@@ -1,6 +1,6 @@
 Package {
     name: "coag.gram"
-    version: "0.1.0"
+    version: "0.2.0"
     caps: [.Fs, .Clock, .Env, .Scheduler]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
