@@ -59,6 +59,7 @@ rows:
   - id: R45 status: done gate: G45 deps: [R2, R39]  est_agent_days: 0.5  lane: docs  # README/top-level docs refresh and doc-drift gate
   - id: R46 status: done gate: G46 deps: [R2, R5, R35, R40, R42, R43, R44]  est_agent_days: 0.5  lane: campaign  # fourth coordinator overhead pass and setup-cost cut
   - id: R47 status: gated gate: G47 deps: [R2, R5, R35, R40, R42, R43, R44, R46]  est_agent_days: 0.5  lane: campaign  # fifth coordinator overhead pass: clock sampling and per-exec front-end
+  - id: R48 status: active gate: G48 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47]  est_agent_days: 0.5  lane: campaign  # pooled Target contract: reuse tape and edge buffers
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -915,3 +916,24 @@ an execution-timeout campaign on the exact per-exec clock path (0.5 s) and on th
 path (60 s) produce identical execs, edges and entries. It skips only under the documented
 >= 120% host spread and fails on zero work. Numbers, ABBA pairs, load and the updated floor
 analysis are in `evidence/G47.md`.
+
+## R48 — pooled Target contract: reuse tape and edge buffers
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47. **Est:** 0.5 agent-day. **Lane:** campaign
+(`campaign/campaign.blood`, `cli/api/bench.blood`, `gates/g48.blood`, `evidence/G48.md`).
+
+The R47 campaign pays a fresh `Coverage` edge vector and a fresh target input buffer on every
+execution, the same allocations the coverage-collecting bare baseline pays. R48 adds an additive
+pooled execution hook to `coag.campaign.Target` (`run_pooled` with a caller-owned `ExecPool`
+edge/scratch buffer, defaulting to `run` so every existing target and the `sim_host` path keep
+their exact behaviour). The campaign driver reuses one pool per worker and `BenchTarget` writes
+its input and edges into it, so the steady-state target path allocates nothing. The tape remains
+the only nondeterminism, witnesses still strict-replay to the same `FailureId`, and the 37 novel
+edges / 25 entries and 1/4/8-worker determinism are preserved.
+
+**Gate G48** — `blood test -k 'gate G48'`: the 1-worker corpus-on `BenchTarget` cell reaches
+>= 3,000,000 exec/s (best of 7 interleaved reps) with >= 37 novel edges and a non-empty corpus,
+the pooled target produces the same edges as the unpooled `run` path, and the campaign stays
+serially replayable. It skips only under the documented >= 120% host spread and fails on zero
+work. Numbers, ABBA pairs against both baselines, load and the floor analysis are in
+`evidence/G48.md`.
