@@ -9,5 +9,6 @@ Package {
         Grant { via: ["coag.campaign", "coag.corpus"], source: .Git { url: "https://github.com/elcoosp/coag.git", path: "corpus" }, caps: [.Fs] }
         Grant { via: ["coag.campaign", "coag.fit"], source: .Git { url: "https://github.com/elcoosp/coag.git", path: "fit" }, caps: [.Fs] }
         Grant { via: ["coag.campaign", "coag.report"], source: .Git { url: "https://github.com/elcoosp/coag.git", path: "report" }, caps: [.Fs] }
+        Grant { via: ["coag.campaign", "coag.cov"], source: .Git { url: "https://github.com/elcoosp/coag.git", path: "cov" }, caps: [.Fs] }
     ]
 }
