@@ -59,7 +59,7 @@ rows:
   - id: R45 status: done gate: G45 deps: [R2, R39]  est_agent_days: 0.5  lane: docs  # README/top-level docs refresh and doc-drift gate
   - id: R46 status: done gate: G46 deps: [R2, R5, R35, R40, R42, R43, R44]  est_agent_days: 0.5  lane: campaign  # fourth coordinator overhead pass and setup-cost cut
   - id: R47 status: gated gate: G47 deps: [R2, R5, R35, R40, R42, R43, R44, R46]  est_agent_days: 0.5  lane: campaign  # fifth coordinator overhead pass: clock sampling and per-exec front-end
-  - id: R48 status: active gate: G48 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47]  est_agent_days: 0.5  lane: campaign  # pooled Target contract: reuse tape and edge buffers
+  - id: R48 status: gated gate: G48 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47]  est_agent_days: 0.5  lane: campaign  # pooled Target contract: reuse tape and edge buffers
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`

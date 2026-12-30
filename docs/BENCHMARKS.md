@@ -1,6 +1,6 @@
 # Benchmarks — the campaign, a plain native driver, and `blood test --fuzz`
 
-Date: 2026-12-30 · Code commit: `c5964f9` (R47) · Toolchain: `blood 0.0.28 (#43475fb3, store vintage #b6a0044a)`
+Date: 2026-12-30 · Code commit: `e62d0fc` (R48) · Toolchain: `blood 0.0.28 (#43475fb3, store vintage #b6a0044a)`
 
 Host: Mac mini, **Apple M4**, **10 logical CPUs** (`sysctl -n machdep.cpu.brand_string` / `hw.ncpu`), macOS arm64.
 The machine is shared. Every comparative number here is an **ABBA-interleaved** pair sequence
