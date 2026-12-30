@@ -55,6 +55,7 @@ rows:
   - id: R40 status: done gate: G40 deps: [R2, R5, R35, R37]  est_agent_days: 0.5  lane: fit  # fit.next scan throughput recovery
   - id: R42 status: done gate: G42 deps: [R2, R5, R35, R40]  est_agent_days: 0.5  lane: campaign  # coordinator per-exec overhead cut
   - id: R43 status: done gate: G43 deps: [R2, R5, R35, R40, R42]  est_agent_days: 0.5  lane: campaign  # second coordinator overhead pass (SOTA-informed)
+  - id: R44 status: done gate: G44 deps: [R2, R5, R35, R40, R42, R43]  est_agent_days: 0.5  lane: campaign  # third coordinator overhead pass and coverage floor baseline
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -811,3 +812,30 @@ of G35/G37/G40/G41/G42 untouched), keeps >= 37 novel edges and a non-empty corpu
 `commit_uniform_slots`, `next_at` and `record_hits` contracts agree with their slow paths. It
 skips only under the documented >= 120% host spread. Numbers, ABBA pairs and load in
 `evidence/G43.md`.
+
+
+## R44 — third coordinator overhead pass and coverage floor baseline
+
+**Depends:** R2, R5, R35, R40, R42, R43. **Est:** 0.5 agent-day. **Lane:** campaign
+(`campaign/campaign.blood`, `cov/cov.blood`, `corpus/corpus.blood`, `fit/fit.blood`,
+`cli/api/bench.blood`, `gates/g44.blood`, `evidence/G44.md`).
+
+R43 left the 1-worker corpus-on campaign at 1,550,286 exec/s (6.6x the 10.18M plain native
+driver). R44 profiles the remaining cost per phase: target `T.run` is fixed target work, while
+planning, coverage commit, mutation argument passing and store lookup are campaign overhead.
+The campaign now commits uniform edge candidates inline against a 64 KiB shadow class buffer
+(syncing the canonical `EdgeMap` only on a rise), plans each round through `Fit.plan_round`
+(one cache sync and a compact cidx/energy result instead of a `TrialSpec` slice), looks up
+store records through a hash-sorted index with an exact id verify and a two-word content
+fingerprint, inlines the mutation operators into `Fit.mutate_draws`, and keeps the 37 novel
+edges / 25 corpus entries bit-identical across 1/4/8 workers (ADR-019). A
+`coag.cli.api.bench_plain_cov` coverage-collecting bare baseline (plain driver + the same edge
+build + `EdgeMap.commit_edges`) isolates the unavoidable coverage cost from the campaign
+scheduler. No existing gate threshold is lowered.
+
+**Gate G44** — `blood test -k 'gate G44'`: the 1-worker corpus-on `BenchTarget` cell reaches
+>= 1,700,000 exec/s (best of 7 interleaved reps) with >= 37 novel edges and a non-empty corpus;
+`commit_edges` matches the deduplicated `commit_bucket` rule, `plan_round` matches repeated
+`next_at`, `Store.fingerprint` tracks content, and the bare coverage baseline runs the same
+property. It skips only under the documented >= 120% host spread. Numbers, ABBA pairs, load and
+the floor analysis are in `evidence/G44.md`.
