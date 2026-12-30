@@ -14,11 +14,11 @@ same 2,000 executions, both sides native-compiled in the same test binary:
 
 | side | median exec/s | min – max | spread |
 |---|---|---|---|
-| plain native driver (`coag.cli.api.bench_plain`: fresh tape per iteration, no corpus, no coverage merge, no fitness) | **10,180,292** | 5,752,631 – 10,621,856 | 1.84× |
-| coverage-collecting bare baseline (`coag.cli.api.bench_plain_cov`: plain driver + the target's edge build + `EdgeMap.commit_edges`, no corpus/mutation/fitness) | **4,560,566** | 4,385,964 – 4,735,128 | 1.08× |
-| coag campaign, 1 worker, corpus on (`coag.campaign.run<BenchTarget>`) | **2,692,848** | 2,674,544 – 2,717,236 | 1.02× |
-| ratio (driver ÷ campaign) | **3.8×** | | |
-| ratio (campaign ÷ coverage floor) | **1.7×** | | |
+| plain native driver (`coag.cli.api.bench_plain`: fresh tape per iteration, no corpus, no coverage merge, no fitness) | **34,164,090** | 30,037,246 – 34,164,090 | 1.14× |
+| coverage-collecting bare baseline (`coag.cli.api.bench_plain_cov`: plain driver + the target's edge build + `EdgeMap.commit_edges`, no corpus/mutation/fitness) | **24,328,532** | 23,154,848 – 24,328,532 | 1.05× |
+| coag campaign, 1 worker, corpus on (`coag.campaign.run<BenchTarget>`) | **31,372,549** | 26,607,420 – 31,372,549 | 1.18× |
+| ratio (driver ÷ campaign) | **1.09×** | | |
+| ratio (campaign ÷ coverage floor) | **1.29×** | | |
 
 The plain-driver median is from `blood test -k 'gate G41 ABBA' --show-output` (gate G41, load
 **15.9 → 13.9**). The campaign median is the R48 ABBA (5 pairs, 10 samples per side, the G47

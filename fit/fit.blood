@@ -92,12 +92,33 @@ pub fn Fit.new(seed: u64) -> Fit {
     }
 }
 
+/// Lower bound of `id` in an id-sorted descriptor list (`f.hits` or `f.ids_cache`).
+priv fn id_pos_id(ids: [coag.corpus.Id], id: coag.corpus.Id) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = ids.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        if ids[mid] < id { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
+/// Lower bound of `id` in the id-sorted hit-count list.
+priv fn id_pos_hit(h: [HitCount], id: coag.corpus.Id) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = h.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        if h[mid].id < id { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
 /// How many times `id` has been selected as a parent and recorded.
 pub fn Fit.hits_of(f: Fit, id: coag.corpus.Id) -> u64 {
-    for i in 0..f.hits.len() {
-        if f.hits[i].id == id { return f.hits[i].hits }
-    }
-    0u64
+    let h: [HitCount] = f.hits.view_of()
+    let at: u64 = coag.fit.id_pos_hit(h, id)
+    if at < h.len() && h[at].id == id { h[at].hits } else { 0u64 }
 }
 
 /// Normalised EWMA watermark for semantic bucket `id`, in `[0, 1]`.
@@ -214,36 +235,31 @@ priv fn record_score(s: Schedule, rec: view coag.corpus.Record) -> f64 {
 }
 
 priv fn bump_hit(mut f: Fit, id: coag.corpus.Id, times: u64) {
-    for i in 0..f.hits.len() {
-        if f.hits[i].id == id {
-            f.hits[i].hits += times
-            for j in 0..f.ids_cache.len() {
-                if f.ids_cache[j] == id {
-                    if j < f.hits_cache.len() {
-                        f.hits_cache[j] = f.hits[i].hits
-                        if j < f.energy_hits.len() {
-                            f.energy_hits[j] = f.hits_cache[j].saturating_sub(1u64)
-                        }
-                    }
-                    if f.best_idx == j { f.best_valid = false }
-                    break
-                }
-            }
-            return
+    let at: u64 = coag.fit.id_pos_hit(f.hits.view_of(), id)
+    let total: u64 = 0u64
+    if at < f.hits.len() && f.hits[at].id == id {
+        f.hits[at].hits += times
+        total = f.hits[at].hits
+    } else {
+        f.hits.push(HitCount { id: id, hits: times })
+        total = times
+        let q: u64 = f.hits.len() - 1u64
+        while q > at {
+            let tmp: HitCount = f.hits[q - 1u64]
+            f.hits[q - 1u64] = f.hits[q]
+            f.hits[q] = tmp
+            q -= 1u64
         }
     }
-    f.hits.push(HitCount { id: id, hits: times })
-    for j in 0..f.ids_cache.len() {
-        if f.ids_cache[j] == id {
-            if j < f.hits_cache.len() {
-                f.hits_cache[j] = times
-                if j < f.energy_hits.len() {
-                    f.energy_hits[j] = times.saturating_sub(1u64)
-                }
-                if f.best_idx == j { f.best_valid = false }
+    let j: u64 = coag.fit.id_pos_id(f.ids_cache.view_of(), id)
+    if j < f.ids_cache.len() && f.ids_cache[j] == id {
+        if j < f.hits_cache.len() {
+            f.hits_cache[j] = total
+            if j < f.energy_hits.len() {
+                f.energy_hits[j] = total.saturating_sub(1u64)
             }
-            break
         }
+        if f.best_idx == j { f.best_valid = false }
     }
 }
 
