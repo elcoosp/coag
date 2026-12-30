@@ -99,7 +99,7 @@ priv fn g49_drive<T: coag.tape.Source>(mut t: T, seed: u64, ops: u64) -> u64 {
     while k < ops {
         let r1: u64 = std.rand.splitmix_word(seed ^ 0xA5A5_5A5Au64, k * 3u64 + 1u64)
         let r2: u64 = std.rand.splitmix_word(seed ^ 0xA5A5_5A5Au64, k * 3u64 + 2u64)
-        let op: u64 = r1 % 9u64
+        let op: u64 = r1 % 12u64
         if op == 0u64 {
             h = g49_mix(h, t.pick(1u64 + (r2 % 12u64)))
         } else if op == 1u64 {
@@ -121,9 +121,26 @@ priv fn g49_drive<T: coag.tape.Source>(mut t: T, seed: u64, ops: u64) -> u64 {
         } else if op == 7u64 {
             t.assume((r2 & 3u64) != 0u64)
             h = g49_mix(h, 7u64)
-        } else {
+        } else if op == 8u64 {
             t.set_draw_limit(r2 % 4u64)
             h = g49_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+        } else if op == 9u64 {
+            let sel: u64 = r2 % 5u64
+            if sel == 0u64 { h = g49_mix(h, t.uint_span(0u64, 0u64)) }
+            else if sel == 1u64 { h = g49_mix(h, t.uint_span(std.u64.MAX, std.u64.MAX)) }
+            else if sel == 2u64 { h = g49_mix(h, t.uint_span(0u64, std.u64.MAX)) }
+            else if sel == 3u64 { h = g49_mix(h, t.uint_span(std.u64.MAX - 1u64, std.u64.MAX)) }
+            else { h = g49_mix(h, t.uint_span(0u64, std.u64.MAX - 1u64)) }
+        } else if op == 10u64 {
+            let sel: u64 = r2 % 6u64
+            if sel == 0u64 { h = g49_mix(h, t.int_span(std.i64.MIN, std.i64.MAX).to_u64()) }
+            else if sel == 1u64 { h = g49_mix(h, t.int_span(std.i64.MIN, 0i64).to_u64()) }
+            else if sel == 2u64 { h = g49_mix(h, t.int_span(std.i64.MIN, -1i64).to_u64()) }
+            else if sel == 3u64 { h = g49_mix(h, t.int_span(0i64, std.i64.MAX).to_u64()) }
+            else if sel == 4u64 { h = g49_mix(h, t.int_span(std.i64.MAX, std.i64.MAX).to_u64()) }
+            else { h = g49_mix(h, t.int_span(std.i64.MIN, std.i64.MIN).to_u64()) }
+        } else {
+            h = g49_mix(h, t.pick(1u64 << (r2 % 64u64)))
         }
         k += 1u64
     }
@@ -133,11 +150,11 @@ priv fn g49_drive<T: coag.tape.Source>(mut t: T, seed: u64, ops: u64) -> u64 {
 test "gate G49 fast tape matches std.Tape draw for draw and campaign fast path matches the std path" {
     provide { std.sys.MemFs } {
         let seed: u64 = 0u64
-        while seed < 96u64 {
+        while seed < 192u64 {
             let a: std.Tape = std.tape.fresh(seed)
-            let ha: u64 = coag.gates.g49_drive<std.Tape>(mut a, seed, 32u64)
+            let ha: u64 = coag.gates.g49_drive<std.Tape>(mut a, seed, 64u64)
             let b: coag.tape.Tape = coag.tape.Tape.fresh(seed)
-            let hb: u64 = coag.gates.g49_drive<coag.tape.Tape>(mut b, seed, 32u64)
+            let hb: u64 = coag.gates.g49_drive<coag.tape.Tape>(mut b, seed, 64u64)
             assert ha == hb
             assert std.Tape.used_draws(a) == coag.tape.Tape.used_draws(b)
             let n: u64 = seed % 11u64
@@ -148,15 +165,15 @@ test "gate G49 fast tape matches std.Tape draw for draw and campaign fast path m
                 i += 1u64
             }
             let ra: std.Tape = std.Tape.replaying(std.slice.to_vec(raw.view_of()))
-            let hra: u64 = coag.gates.g49_drive<std.Tape>(mut ra, seed, 32u64)
+            let hra: u64 = coag.gates.g49_drive<std.Tape>(mut ra, seed, 64u64)
             let rb: coag.tape.Tape = coag.tape.Tape.replaying(std.slice.to_vec(raw.view_of()))
-            let hrb: u64 = coag.gates.g49_drive<coag.tape.Tape>(mut rb, seed, 32u64)
+            let hrb: u64 = coag.gates.g49_drive<coag.tape.Tape>(mut rb, seed, 64u64)
             assert hra == hrb
             assert std.Tape.used_draws(ra) == coag.tape.Tape.used_draws(rb)
             let sa: std.Tape = std.Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
-            let hsa: u64 = coag.gates.g49_drive<std.Tape>(mut sa, seed, 16u64)
+            let hsa: u64 = coag.gates.g49_drive<std.Tape>(mut sa, seed, 32u64)
             let sb: coag.tape.Tape = coag.tape.Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
-            let hsb: u64 = coag.gates.g49_drive<coag.tape.Tape>(mut sb, seed, 16u64)
+            let hsb: u64 = coag.gates.g49_drive<coag.tape.Tape>(mut sb, seed, 32u64)
             assert hsa == hsb
             assert std.tape.check_exact(sa) == coag.tape.Tape.check_exact(sb)
             assert std.Tape.used_draws(sa) == coag.tape.Tape.used_draws(sb)
@@ -256,10 +273,54 @@ test "gate G49 fast-tape campaign witnesses and strict replays match at 1, 4 and
                     assert coag.gates.g49_same_witnesses(r1.failures.view_of(), r8.failures.view_of())
                     let wi: u64 = 0u64
                     while wi < r1.failures.len() {
-                        let rep: coag.campaign.Run = coag.campaign.replay<coag.gates.G49FailTarget>(coag.gates.g49_fail_opts(1u64, "/g49-rep"), r1.failures[wi].token.clone())
+                        let w_id: verify.FailureId = r1.failures[wi].id.clone()
+                        let w_token: str = r1.failures[wi].token.clone()
+                        let w_seed: u64 = r1.failures[wi].seed
+                        let w_iter: u64 = r1.failures[wi].iteration
+                        let w_draws: Vec<u64> = r1.failures[wi].draws.clone()
+                        let decoded: Option<std.tape.Replay> = try {
+                            .Some(std.tape.decode_token(w_token)?)
+                        } catch {
+                            std.Malformed { .. } => Option.None,
+                            std.Overflow { .. } => Option.None,
+                        }
+                        match decoded {
+                            .Some(rp) => {
+                                assert rp.seed == w_seed
+                                assert rp.draws == w_draws
+                            },
+                            .None => { assert false },
+                        }
+                        let st: std.Tape = std.Tape.replaying_strict(w_draws)
+                        let sc: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: w_iter, seed: w_seed }
+                        let scov: coag.campaign.Coverage = coag.gates.G49FailTarget.run(mut st, mut sc)
+                        assert scov.failure is .Some
+                        let sc_id: verify.FailureId = match scov.failure {
+                            .Some(f) => f.id.clone(),
+                            .None => verify.FailureId.invariant("none", verify.FailureKind.Custom("none")),
+                        }
+                        assert sc_id == w_id
+                        assert std.tape.check_exact(st) is .None
+                        assert std.Tape.used_draws(st) == w_draws
+                        let ft: coag.tape.Tape = coag.tape.Tape.replaying_strict(w_draws)
+                        let fc: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: w_iter, seed: w_seed }
+                        let fcov: coag.campaign.Coverage = coag.gates.G49FailTarget.run_fast(mut ft, mut fc)
+                        assert fcov.failure is .Some
+                        let fc_id: verify.FailureId = match fcov.failure {
+                            .Some(f) => f.id.clone(),
+                            .None => verify.FailureId.invariant("none", verify.FailureKind.Custom("none")),
+                        }
+                        assert fc_id == w_id
+                        assert coag.tape.Tape.check_exact(ft) is .None
+                        assert coag.tape.Tape.used_draws(ft) == w_draws
+                        let rep: coag.campaign.Run = coag.campaign.replay<coag.gates.G49FailTarget>(coag.gates.g49_fail_opts(1u64, "/g49-rep"), w_token.clone())
                         assert rep.stats.failures == 1u64
-                        break
+                        assert rep.failures[0u64].id == w_id
+                        assert rep.failures[0u64].token == w_token
+                        assert rep.failures[0u64].draws == w_draws
+                        wi += 1u64
                     }
+                    assert wi == r1.failures.len()
                 }
             }
         }

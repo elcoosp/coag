@@ -29,11 +29,14 @@ its tape buffer.
    `run_pooled_fast(tape, ctx, pool) -> PooledCoverage`. The default `run_fast` materialises a
    `std.Tape`, calls `run` and copies the used draws back; the default `run_pooled_fast` delegates
    to `run_fast`. No existing target changes.
-3. The single-worker campaign loop branches on `T.fast_tape()`: when true it keeps one
-   `coag.tape.Tape` per round, feeds it the mutated candidate buffer via `replay_swap` (or
-   `reset_fresh` when the pick has no parent), and calls `T.run_pooled_fast`. The multi-worker
-   slice path keeps the `std.Tape` contract. `handle_failure` now receives the used-draw `Vec<u64>`
-   directly, so both tape types feed the same strict replay and witness code.
+3. Both campaign loops branch on `T.fast_tape()`: the single-worker loop keeps one `coag.tape.Tape`
+   per round, feeds it the mutated candidate buffer via `replay_swap` (or `reset_fresh` when the
+   pick has no parent), and calls `T.run_pooled_fast`; each multi-worker slice keeps one fast tape
+   per worker, resets/replays it per trial the same way, and calls `T.run_pooled_fast`. A
+   `TrialResult` carries the used-draw `Vec<u64>` instead of a tape value, and `handle_failure`
+   receives the used-draw `Vec<u64>` directly, so both tape types and both worker paths feed the
+   same strict serial replay (`std.Tape.replaying_strict`) and `std.tape.replay_token` witness
+   code.
 4. `BenchTarget` opts in: its fast helpers draw directly through `coag.tape.Tape` into `ExecPool`.
 
 ## Semantics and exclusions
@@ -52,7 +55,9 @@ sequences, clamping and strict replay; strict serial replay of witnesses still u
 
 - `coag.tape` is a new public package registered under `TAPE-01`; `Target` gains three additive
   methods with defaults; no existing signature or gate threshold is lowered (G49 raises the
-  1-worker corpus-on floor from 2.6M to 3.0M).
+  1-worker corpus-on floor from 2.6M to 3.0M). Multi-worker slices use the same fast tape per
+  worker, keeping the same witnesses, `FailureId`s and witness tokens at 1/4/8 workers and on
+  strict serial replay.
 - In an optimized build (`blood test --release`) the fast tape campaign beats the same campaign
   running the std tape path by ~1.5× (evidence/G49.md), and removes the per-exec tape clone and
   the per-record used-draw allocation.
