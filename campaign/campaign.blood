@@ -212,13 +212,15 @@ priv struct TrialResult {
     priv index: u64,
     priv pick_index: u64,
     priv rejected: bool,
-    priv edges: Vec<coag.corpus.EdgeBucket>,
+    priv edge_lo: u64,
+    priv edge_len: u64,
     priv failure: Option<Failure>,
     priv tape: std.Tape,
 }
 
 priv struct TrialSlice {
     priv results: Vec<TrialResult>,
+    priv edges: Vec<coag.corpus.EdgeBucket>,
     priv overlapped: u64,
     priv budget_exceeded: bool,
 }
@@ -469,6 +471,7 @@ priv fn worker_slice<T: Target>(
     let lo: u64 = if workers == 0u64 { 0u64 } else { worker * n / workers }
     let hi: u64 = if workers == 0u64 { 0u64 } else { (worker + 1u64) * n / workers }
     let results: Vec<TrialResult> = Vec.with_capacity(hi - lo)
+    let slice_edges: Vec<coag.corpus.EdgeBucket> = Vec.with_capacity((hi - lo) * 4u64)
     let mut_buf: Vec<u64> = Vec.with_capacity(8u64)
     let pool: ExecPool = ExecPool { edges: [], scratch: [] }
     let overlapped: u64 = 0u64
@@ -529,11 +532,19 @@ priv fn worker_slice<T: Target>(
             }
         }
         let has_failure: bool = cov.failure is .Some
+        let edge_lo: u64 = slice_edges.len()
+        let edge_len: u64 = pool.edges.len()
+        let eidx: u64 = 0u64
+        while eidx < edge_len {
+            slice_edges.push(pool.edges[eidx])
+            eidx += 1u64
+        }
         let tr: TrialResult = TrialResult {
             index: spec.index,
             pick_index: spec.pick_index,
             rejected: cov.rejected,
-            edges: std.slice.to_vec(pool.edges.view_of()),
+            edge_lo: edge_lo,
+            edge_len: edge_len,
             failure: cov.failure,
             tape: tape,
         }
@@ -541,7 +552,7 @@ priv fn worker_slice<T: Target>(
         if has_failure && stop_on_failure && !saw_cancel { cancel.cancel() }
         i += 1u64
     }
-    TrialSlice { results: results, overlapped: overlapped, budget_exceeded: budget_exceeded }
+    TrialSlice { results: results, edges: slice_edges, overlapped: overlapped, budget_exceeded: budget_exceeded }
 }
 
 priv fn resolve_workers(requested: u64) -> u64 needs { std.tasks.Tasks, std.sys.Env } {
@@ -1112,7 +1123,7 @@ pub fn coag.campaign.run<T: Target>(
                 let did: u64 = done - done_before
                 if did > 0u64 {
                     let tc: u64 = round_cidx[pj]
-                    if tc < hit_by_idx.len() { hit_by_idx[tc] += did }
+                    if tc < hit_by_idx.len() { hit_by_idx[tc] += 1u64 }
                 }
                 pj += 1u64
             }
@@ -1136,17 +1147,21 @@ pub fn coag.campaign.run<T: Target>(
                 stats.overlapped += slice.overlapped
                 if slice.budget_exceeded { budget_exceeded = true }
                 let results: Vec<TrialResult> = slice.results
+                let slice_edges: [coag.corpus.EdgeBucket] = slice.edges.view_of()
                 for ri in 0..results.len() {
                     let r_index: u64 = results[ri].index
                     let r_pick: u64 = results[ri].pick_index
                     let r_rej: bool = results[ri].rejected
                     let r_failed: bool = results[ri].failure is .Some
-                    if results[ri].edges.len() > SMALL_EDGE_LIST && edge_marks.len() == 0u64 {
+                    let r_lo: u64 = results[ri].edge_lo
+                    let r_len: u64 = results[ri].edge_len
+                    let r_edges: [coag.corpus.EdgeBucket] = if r_lo <= slice_edges.len() && r_len <= slice_edges.len() - r_lo { slice_edges[r_lo..r_lo + r_len] } else { [] }
+                    if r_len > SMALL_EDGE_LIST && edge_marks.len() == 0u64 {
                         edge_marks = Vec.filled(coag.cov.EDGE_SLOTS, 0u8)
                     }
                     let committed: (u64, u64) = coag.campaign.commit_candidate(
                         mut em,
-                        results[ri].edges.view_of(),
+                        r_edges,
                         mut edge_marks,
                         mut edge_touched,
                         mut novel_slots,
@@ -1168,13 +1183,13 @@ pub fn coag.campaign.run<T: Target>(
                         let fail: Failure = match results[ri].failure { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
                         coag.campaign.handle_failure<T>(
                             suite, mut store, mut stats, mut witnesses, mut pending,
-                            plan_ws, r_index, pick_energy, results[ri].edges.view_of(), results[ri].tape, move fail, mut novel_slots,
+                            plan_ws, r_index, pick_energy, r_edges, results[ri].tape, move fail, mut novel_slots,
                         )
                     } else if !r_rej && nov_edges > 0u64 {
                         pending.push(coag.campaign.make_record(
                             move std.Tape.used_draws(results[ri].tape),
                             no_tags.clone(),
-                            move coag.campaign.buckets_from_candidate(results[ri].edges.view_of()),
+                            move coag.campaign.buckets_from_candidate(r_edges),
                             0u64,
                             pick_energy,
                         ))

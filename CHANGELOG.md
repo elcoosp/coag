@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.2.7 — 2026-12-30
+
+R48 pooled Target contract (ADR-021) plus the R47 review fix.
+
+### Added
+
+- ADR-021: an additive `Target.run_pooled(mut tape, mut ctx, mut pool: ExecPool) -> PooledCoverage`
+  whose default calls `run`; `ExecPool { edges, scratch }` is cleared and reused by the campaign's
+  single-worker loop and by every worker slice, and `BenchTarget` overrides it.
+- inv.json CAM-01 covers the pooled pair; SPEC §4 and ARCHITECTURE §6.2 describe the contract.
+
+### Fixed
+
+- Single-worker hit tally counted executions per pick instead of one selection per pick, which
+  diverged from the multi-worker tally once an energy exceeded 1 (found by the R47 blind review).
+- Multi-worker slices keep their edge lists in one per-slice arena instead of a `Vec` per trial.
+
+### Measured
+
+- ABBA gate G48: 1-worker corpus-on 2,359,302 -> 2,692,848 exec/s (1.14x); 3.8x behind the plain
+  driver (10,180,292) and 1.7x the coverage-collecting floor (4,560,566).
+
 ## v0.2.6 — 2026-12-30
 
 R47 overhead pass 5.
