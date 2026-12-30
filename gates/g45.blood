@@ -1,0 +1,252 @@
+namespace coag.gates
+
+// Gate G45 — README and top-level docs cannot rot. Every quoted number is compared against the
+// tree: test declarations, gate declarations, .blood file count, the invariant registry, the
+// toolchain pin in workspace.blood, the headline performance table in docs/BENCHMARKS.md and the
+// gate range in the quickstart. The gate fails on zero work: an empty scan or empty registry is a
+// failure, not a vacuous pass.
+
+@derive(std.Json)
+priv struct G45Inv {
+    id: str,
+    statement: str,
+    tier: str,
+    target: str,
+    mechanism: str,
+    artifact: str,
+    gate: str,
+    status: str,
+    justification: str,
+    apis: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct G45Registry {
+    schema: u32,
+    spec: str,
+    invariants: Vec<G45Inv>,
+}
+
+priv fn g45_find(text: str, marker: str) -> u64 {
+    match std.text.find_sub_in(text, 0u64, text.len(), marker) {
+        .Some(v) => v + marker.len(),
+        .None => {
+            let _ = dbg("G45 missing marker ${marker}");
+            assert false;
+            0u64
+        },
+    }
+}
+
+priv fn g45_digits_forward(text: str, marker: str) -> str {
+    let start: u64 = coag.gates.g45_find(text, marker)
+    let out: str = ""
+    let i: u64 = start
+    while i < text.len() {
+        let b: u8 = std.text.byte(text, i)
+        if (b >= '0' && b <= '9') || b == '.' || b == ',' {
+            out.push_byte(b)
+        } else {
+            break
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn g45_number_before(text: str, suffix: str) -> str {
+    let pos: u64 = match std.text.find_sub_in(text, 0u64, text.len(), suffix) {
+        .Some(v) => v,
+        .None => {
+            let _ = dbg("G45 missing suffix ${suffix}");
+            assert false;
+            0u64
+        },
+    }
+    let start: u64 = pos
+    while start > 0u64 {
+        let b: u8 = std.text.byte(text, start - 1u64)
+        if (b >= '0' && b <= '9') || b == ',' || b == '.' {
+            start -= 1u64
+        } else {
+            break
+        }
+    }
+    text[start..pos].clone()
+}
+
+priv fn g45_bold_after(text: str, marker: str) -> str {
+    let pos: u64 = coag.gates.g45_find(text, marker)
+    let open: u64 = match std.text.find_sub_in(text, pos, text.len(), "**") {
+        .Some(v) => v + 2u64,
+        .None => {
+            let _ = dbg("G45 missing bold after ${marker}");
+            assert false;
+            0u64
+        },
+    }
+    let close: u64 = match std.text.find_sub_in(text, open, text.len(), "**") {
+        .Some(v) => v,
+        .None => {
+            let _ = dbg("G45 unclosed bold after ${marker}");
+            assert false;
+            open
+        },
+    }
+    text[open..close].clone()
+}
+
+priv fn g45_quoted_after(text: str, marker: str) -> str {
+    let start: u64 = coag.gates.g45_find(text, marker)
+    let end: u64 = match std.text.find_sub_in(text, start, text.len(), "\"") {
+        .Some(v) => v,
+        .None => {
+            let _ = dbg("G45 unclosed quote after ${marker}");
+            assert false;
+            start
+        },
+    }
+    text[start..end].clone()
+}
+
+priv fn g45_strip_suffix(s: str, suffix: str) -> str {
+    if std.text.ends_with(s, suffix) {
+        s[0u64..s.len() - suffix.len()].clone()
+    } else {
+        s.clone()
+    }
+}
+
+priv fn g45_gate_num(name: str) -> u64 {
+    if !std.text.starts_with(name, "g") {
+        return 0u64
+    }
+    let out: u64 = 0u64
+    let seen: bool = false
+    for i in 1..name.len() {
+        let b: u8 = std.text.byte(name, i)
+        if b >= '0' && b <= '9' {
+            out = out * 10u64 + (b - '0').to_u64()
+            seen = true
+        } else {
+            break
+        }
+    }
+    if seen { out } else { 0u64 }
+}
+
+priv fn g45_check(label: str, doc: str, tree: str) {
+    let _ = dbg("G45 ${label} doc=${doc} tree=${tree}")
+    if doc != tree {
+        let _ = dbg("G45 MISMATCH ${label} quoted=${doc} tree=${tree}");
+    }
+    assert doc == tree
+}
+
+test "gate G45 quoted doc numbers match the tree" {
+    provide { std.sys.SystemFs } {
+        let readme: str = std.sys.Fs.read_text("README.md")?
+        let status: str = std.sys.Fs.read_text("docs/STATUS.md")?
+        let claims: str = std.sys.Fs.read_text("docs/CLAIMS.md")?
+        let bench: str = std.sys.Fs.read_text("docs/BENCHMARKS.md")?
+        let ws: str = std.sys.Fs.read_text("workspace.blood")?
+        let reg: G45Registry = std.json.decode<G45Registry>(std.sys.Fs.read_text("inv.json")?)?
+        assert reg.invariants.len() > 0u64
+
+        let dirs: Vec<str> = [
+            ".",
+            "campaign",
+            "ci/consumer",
+            "cli",
+            "cli/api",
+            "corpus",
+            "cov",
+            "examples",
+            "fit",
+            "gates",
+            "gram",
+            "report",
+            "sched",
+        ]
+        let files_total: u64 = 0u64
+        let tests_total: u64 = 0u64
+        let gate_tests: u64 = 0u64
+        let max_gate: u64 = 0u64
+        for d in dirs {
+            let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(d)?
+            for e in entries {
+                if std.text.ends_with(e.name, ".blood") {
+                    files_total += 1u64
+                    let path: str = if d == "." { e.name.clone() } else { "${d}/${e.name}" }
+                    let source: str = std.sys.Fs.read_text(path)?
+                    for line in source.lines() {
+                        if std.text.starts_with(line, "test \"") {
+                            if d != "ci/consumer" {
+                                tests_total += 1u64
+                            }
+                            if d == "gates" && std.text.starts_with(line, "test \"gate G") {
+                                gate_tests += 1u64
+                            }
+                        }
+                    }
+                    if d == "gates" {
+                        let n: u64 = coag.gates.g45_gate_num(e.name)
+                        if n > max_gate { max_gate = n }
+                    }
+                }
+            }
+        }
+        assert files_total > 0u64
+        assert tests_total > 0u64
+        assert gate_tests > 0u64
+        assert max_gate > 0u64
+
+        let badge_tests: str = coag.gates.g45_digits_forward(readme, "badge/tests-")
+        coag.gates.g45_check("badge tests", badge_tests, "${tests_total}")
+
+        let badge_gates: str = coag.gates.g45_digits_forward(readme, "badge/gates-")
+        coag.gates.g45_check("badge gates", badge_gates, "${gate_tests}")
+
+        let status_gates: str = coag.gates.g45_number_before(status, " gate tests")
+        coag.gates.g45_check("STATUS gate tests", status_gates, "${gate_tests}")
+
+        let claims_gates: str = coag.gates.g45_number_before(claims, " gate tests")
+        coag.gates.g45_check("CLAIMS gate tests", claims_gates, "${gate_tests}")
+
+        let status_inv: str = coag.gates.g45_number_before(status, " invariants (")
+        coag.gates.g45_check("STATUS invariants", status_inv, "${reg.invariants.len()}")
+
+        let status_files: str = coag.gates.g45_number_before(status, " `.blood` files")
+        coag.gates.g45_check("STATUS .blood files", status_files, "${files_total}")
+
+        let pin: str = coag.gates.g45_quoted_after(ws, "toolchain: \"")
+        let badge_pin: str = coag.gates.g45_digits_forward(readme, "badge/blood-")
+        coag.gates.g45_check("toolchain badge", badge_pin, pin)
+        let _ = dbg("G45 STATUS toolchain pin=${pin} mentions_blood=${std.text.contains(status, pin)}")
+        assert std.text.contains(status, pin)
+
+        let b_driver: str = coag.gates.g45_bold_after(bench, "| plain native driver")
+        let r_driver: str = coag.gates.g45_strip_suffix(coag.gates.g45_bold_after(readme, "driver of the same property"), " exec/s")
+        coag.gates.g45_check("perf plain driver", r_driver, b_driver)
+
+        let b_cov: str = coag.gates.g45_bold_after(bench, "| coverage-collecting bare baseline")
+        let r_cov: str = coag.gates.g45_strip_suffix(coag.gates.g45_bold_after(readme, "EdgeMap.commit_edges`) runs"), " exec/s")
+        coag.gates.g45_check("perf coverage floor", r_cov, b_cov)
+
+        let b_camp: str = coag.gates.g45_bold_after(bench, "| coag campaign, 1 worker")
+        let r_camp: str = coag.gates.g45_strip_suffix(coag.gates.g45_bold_after(readme, "(median) against"), " exec/s")
+        coag.gates.g45_check("perf campaign", r_camp, b_camp)
+
+        let b_ratio1: str = coag.gates.g45_bold_after(bench, "| ratio (driver ÷ campaign)")
+        let r_ratio1: str = coag.gates.g45_bold_after(readme, "with the persistent corpus on —")
+        coag.gates.g45_check("perf driver ratio", r_ratio1, b_ratio1)
+
+        let b_ratio2: str = coag.gates.g45_bold_after(bench, "| ratio (campaign ÷ coverage floor)")
+        let r_ratio2: str = coag.gates.g45_bold_after(readme, "so the campaign is")
+        coag.gates.g45_check("perf coverage ratio", r_ratio2, b_ratio2)
+
+        let range: str = "every gate G0..G${max_gate}"
+        let _ = dbg("G45 quickstart gate range=\"${range}\" documented=${std.text.contains(readme, range)}")
+        assert std.text.contains(readme, range)
+    }
+}

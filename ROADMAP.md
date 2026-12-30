@@ -56,6 +56,7 @@ rows:
   - id: R42 status: done gate: G42 deps: [R2, R5, R35, R40]  est_agent_days: 0.5  lane: campaign  # coordinator per-exec overhead cut
   - id: R43 status: done gate: G43 deps: [R2, R5, R35, R40, R42]  est_agent_days: 0.5  lane: campaign  # second coordinator overhead pass (SOTA-informed)
   - id: R44 status: done gate: G44 deps: [R2, R5, R35, R40, R42, R43]  est_agent_days: 0.5  lane: campaign  # third coordinator overhead pass and coverage floor baseline
+  - id: R45 status: done gate: G45 deps: [R2, R39]  est_agent_days: 0.5  lane: docs  # README/top-level docs refresh and doc-drift gate
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -839,3 +840,26 @@ scheduler. No existing gate threshold is lowered.
 `next_at`, `Store.fingerprint` tracks content, and the bare coverage baseline runs the same
 property. It skips only under the documented >= 120% host spread. Numbers, ABBA pairs, load and
 the floor analysis are in `evidence/G44.md`.
+
+
+## R45 — README/top-level docs refresh and doc-drift gate
+
+**Depends:** R2, R39. **Est:** 0.5 agent-day. **Lane:** docs (`README.md`, `docs/STATUS.md`,
+`docs/CLAIMS.md`, `gates/g45.blood`, `evidence/G45.md`, `ROADMAP.md`).
+
+A night of landings left the README and top-level docs quoting numbers from earlier rows: the
+badges and STATUS/CLAIMS counts still said 208 tests / 128 gate tests / 93 `.blood` files, the
+quickstart advertised gates only up to G33, and the examples line still said "four more" when
+`examples/` had seven more runnable files. This row refreshes the prose and makes the quoted
+numbers self-checking: gate G45 reads README.md, docs/STATUS.md, docs/CLAIMS.md,
+docs/BENCHMARKS.md, inv.json and workspace.blood and fails when any quoted number disagrees with
+the tree. Each check logs both the quoted and tree values before asserting; the gate asserts
+non-empty work so an empty scan or registry fails instead of passing vacuously. The test count is
+the `test "` declarations outside `ci/consumer` (the external-consumer fixture is built by its
+own workflow, which is why `blood test --list` reports one fewer than a raw tree count).
+
+**Gate G45** — `blood test -k 'gate G45'`: badge tests-N / gates-N, STATUS and CLAIMS gate
+counts, STATUS invariant count vs inv.json, STATUS `.blood` file count, the README toolchain
+badge vs workspace.blood, the README headline performance numbers vs the docs/BENCHMARKS.md
+headline table, and the README quickstart gate range all match the tree. Numbers and raw output
+are in `evidence/G45.md`.
