@@ -25,3 +25,4 @@ never by renaming a file.
 | [ADR-017](ADR-017-coordinator-overhead-fast-paths.md) | coordinator-overhead fast paths (`EdgeMap.commit_bucket`, `mutate_draws`, `Store.bytes`) | accepted | R42 (campaign) |
 | [ADR-018](ADR-018-overhead2-fast-paths.md) | second coordinator-overhead pass (`Fit.record_hits`, `Fit.next_at`, `EdgeMap.commit_uniform_slots`) | accepted | R43 (campaign) |
 | [ADR-019](ADR-019-overhead3-fast-paths.md) | third coordinator-overhead pass (`EdgeMap.commit_edges`, store index/fingerprint, `Fit.plan_round`) | accepted | R44 (campaign) |
+| [ADR-021](ADR-021-pooled-target-execution.md) | pooled `Target` execution: caller-owned edge and scratch buffers | accepted | R48 (campaign) |
