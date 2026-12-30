@@ -1,6 +1,6 @@
 Package {
     name: "coag.fit"
-    version: "0.2.1"
+    version: "0.2.4"
     caps: [.Fs]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [Dep { name: "coag.corpus", caps: [.Fs] }, Dep { name: "coag.cov", caps: [.Fs] }]

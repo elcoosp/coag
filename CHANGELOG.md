@@ -1,8 +1,9 @@
 # Changelog
 
-## v0.2.1 — 2026-12-30
+## v0.2.4 — 2026-12-30
 
-Blood **0.0.28** toolchain migration.
+Blood **0.0.28** toolchain migration (completes the v0.2.1–v0.2.3 code fixes: this is the first tag
+whose `workspace.blood` pin is 0.0.28).
 
 ### Changed
 
