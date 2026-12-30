@@ -280,17 +280,34 @@ priv fn has_id(ids: [Id], id: Id) -> bool {
     false
 }
 
+/// Lexicographic order of the eight little-endian id limbs, written out so the sorted index
+/// compares two ids without a generic array-ord call.
+@inline
+priv fn id_less(a: Id, b: Id) -> bool {
+    let i: u64 = 0u64
+    while i < 8u64 {
+        let x: u32 = a.limbs[i]
+        let y: u32 = b.limbs[i]
+        if x != y { return x < y }
+        i += 1u64
+    }
+    false
+}
+
 /// Inserts the insertion-order index `idx` into the content-id sorted index `ord`.
 priv fn ord_insert(mut ord: Vec<u64>, ids: [Id], idx: u64) {
     let n: u64 = ord.len()
-    ord.push(idx)
     let key: Id = ids[idx]
-    let j: u64 = n
-    while j > 0u64 && key < ids[ord[j - 1u64]] {
-        ord[j] = ord[j - 1u64]
-        j -= 1u64
+    let lo: u64 = 0u64
+    let hi: u64 = n
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        if coag.corpus.id_less(ids[ord[mid]], key) { lo = mid + 1u64 } else { hi = mid }
     }
-    ord[j] = idx
+    ord.push(idx)
+    let ov: [u64] = ord.view_of_mut()
+    if lo < n { std.slice.copy_within(mut ov, lo + 1u64, lo, n - lo) }
+    ov[lo] = idx
 }
 
 /// Builds the sorted index for an insertion-order id array (length `ids.len()`).
@@ -313,18 +330,20 @@ priv fn id_hash(id: Id) -> u64 {
 /// Inserts the insertion-order index `idx` into the hash-sorted lookup index `hord`.
 priv fn hord_insert(mut hord: Vec<u64>, hids: [u64], ids: [Id], idx: u64) {
     let n: u64 = hord.len()
-    hord.push(idx)
     let key: u64 = hids[idx]
     let key_id: Id = ids[idx]
-    let j: u64 = n
-    while j > 0u64 {
-        let prev: u64 = hord[j - 1u64]
+    let lo: u64 = 0u64
+    let hi: u64 = n
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        let prev: u64 = hord[mid]
         let ph: u64 = hids[prev]
-        if ph < key || (ph == key && ids[prev] < key_id) { break }
-        hord[j] = prev
-        j -= 1u64
+        if ph < key || (ph == key && coag.corpus.id_less(ids[prev], key_id)) { lo = mid + 1u64 } else { hi = mid }
     }
-    hord[j] = idx
+    hord.push(idx)
+    let ov: [u64] = hord.view_of_mut()
+    if lo < n { std.slice.copy_within(mut ov, lo + 1u64, lo, n - lo) }
+    ov[lo] = idx
 }
 
 /// Folds one content-id hash into the store's two-word content fingerprint.
@@ -604,6 +623,7 @@ pub fn coag.corpus.Store.put(mut s: Store, move r: Record) -> Id needs { std.sys
 /// fails `Error.Full` before anything is written.
 pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std.sys.Fs } fails { Error } {
     let frames: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    let body: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
     let fresh_idx: Vec<u64> = []
     let fresh_ids: Vec<Id> = []
     let pending_ids: Vec<Id> = []
@@ -618,20 +638,21 @@ pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std
         {
             fail Error.Corrupt { at: 0u64, why: "record exceeds COG1 field width" }
         }
-        let body: Vec<u8> = coag.corpus.encode(r)
+        body.clear()
+        let written: u64 = coag.corpus.encode_into(r, mut body)
         let id: Id = coag.corpus.id_of(body.view_of())
         if coag.corpus.find_index(s, id) is .None && !has_id(pending_ids.view_of(), id) {
             if s.ids.len() + fresh_idx.len() >= s.max_entries {
                 fail Error.Full
             }
             let crc: u32 = std.hash.crc32c(body.view_of())
-            frames.push_u32_le(body.len().to_u32())
+            frames.push_u32_le(written.to_u32())
             frames.push_u32_le(crc)
             frames.push_bytes(body.view_of())
             pending_ids.push(id)
             fresh_ids.push(id)
             fresh_idx.push(i)
-            added_bytes += body.len()
+            added_bytes += written
         }
         i += 1u64
     }

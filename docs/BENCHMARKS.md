@@ -1,6 +1,6 @@
 # Benchmarks — the campaign, a plain native driver, and `blood test --fuzz`
 
-Date: 2026-12-30 · Code commit: `e12a849` (R44) · Toolchain: `blood 0.0.28 (#43475fb3, store vintage #b6a0044a)`
+Date: 2026-12-30 · Code commit: `d638e11` (R46) · Toolchain: `blood 0.0.28 (#43475fb3, store vintage #b6a0044a)`
 
 Host: Mac mini, **Apple M4**, **10 logical CPUs** (`sysctl -n machdep.cpu.brand_string` / `hw.ncpu`), macOS arm64.
 The machine is shared. Every comparative number here is an **ABBA-interleaved** pair sequence
@@ -15,21 +15,23 @@ same 2,000 executions, both sides native-compiled in the same test binary:
 | side | median exec/s | min – max | spread |
 |---|---|---|---|
 | plain native driver (`coag.cli.api.bench_plain`: fresh tape per iteration, no corpus, no coverage merge, no fitness) | **10,180,292** | 5,752,631 – 10,621,856 | 1.84× |
-| coverage-collecting bare baseline (`coag.cli.api.bench_plain_cov`: plain driver + the target's edge build + `EdgeMap.commit_edges`, no corpus/mutation/fitness) | **3,048,975** | 621,777 – 3,541,653 | 5.70× |
-| coag campaign, 1 worker, corpus on (`coag.campaign.run<BenchTarget>`) | **1,786,910** | 1,294,288 – 1,814,264 | 1.40× |
-| ratio (driver ÷ campaign) | **5.7×** | | |
-| ratio (campaign ÷ coverage floor) | **1.71×** | | |
+| coverage-collecting bare baseline (`coag.cli.api.bench_plain_cov`: plain driver + the target's edge build + `EdgeMap.commit_edges`, no corpus/mutation/fitness) | **4,560,566** | 4,385,964 – 4,735,128 | 1.08× |
+| coag campaign, 1 worker, corpus on (`coag.campaign.run<BenchTarget>`) | **2,203,754** | 2,153,527 – 2,225,211 | 1.03× |
+| ratio (driver ÷ campaign) | **4.6×** | | |
+| ratio (campaign ÷ coverage floor) | **2.07×** | | |
 
 The plain-driver median is from `blood test -k 'gate G41 ABBA' --show-output` (gate G41, load
-**15.9 → 13.9**). The campaign median is the R44 ABBA (5 pairs, best-of-5 G40 cell per sample,
-load **60.4 → 60.6**; evidence/G44.md): base `588f424` measured **1,489,295** exec/s in that
-window and `e12a849` measured **1,786,910** (1.20×). R43 had moved the base from 1,018,567 to
-1,550,286 in its own window (1.52×, evidence/G43.md). The coverage-collecting bare baseline
-median was captured in the same loaded period (load ~58; evidence/G44.md); its five samples
-were 621,777 / 1,894,238 / 3,048,975 / 3,541,653 / 3,496,503 exec/s, so its median is a
-noisy lower bound — the quiet-window rate is higher. The ratio is the price of what coag adds,
-not a score for either side; the post-R44 1-worker corpus-on gate pass measured **1,726,742**
-exec/s with 37 edges and 25 entries at load ~57 (bare ratio 78%).
+**15.9 → 13.9**). The campaign median is the R46 ABBA (5 pairs, 10 samples per side, the G44
+`one-worker corpus-on` cell, load **37.65 → 39.47**; evidence/G46.md): base `6a10116` measured
+**1,772,460** exec/s upper median in that window and R46 measured **2,203,754** (1.24×). R44
+had moved the base from 1,489,295 to 1,786,910 in its own window (1.20×, evidence/G44.md), and
+R43 from 1,018,567 to 1,550,286 (1.52×, evidence/G43.md). The coverage-collecting bare
+baseline median was captured in the same R46 window (load ~38; evidence/G46.md); its five
+samples were 4,385,964 / 4,659,745 / 4,560,566 / 4,735,128 / 4,516,803 exec/s. The ratio is
+the price of what coag adds, not a score for either side: the coverage floor now runs 2.07×
+the campaign rate, because the campaign adds mutation/replay, corpus storage and scheduling on
+top of the same target run. The post-R46 1-worker corpus-on gate pass measured **2,210,352**
+exec/s with 37 edges and 25 entries at load ~38.
 
 `blood test --fuzz` runs the same property in the VM interpreter (it refuses native, `--engine vm`),
 so its exec/s is recorded below for reference only and is **not** the headline comparison.
@@ -88,6 +90,14 @@ The append-path microbenchmark (`blood profile` workload: 30 puts per fresh stor
 from **0.77–1.00 ms** per round (open/write/close per record) to **0.35–0.38 ms** (one append per
 batch) — 2.2× on the put path. All numbers are snapshots under a shared, loaded host; the gate
 asserts only structural facts, no timing thresholds.
+
+Post-R46 note: R46 cut the per-campaign fixed setup (the `EdgeMap.new` 2 × 64 KiB and shadow
+class buffers are now zero-filled, `Vec.zeroed_u8`, instead of filled byte-by-byte), replaced the
+uniform commit's write-ahead rollback arrays with a read-only pre-scan, removed the O(mutations)
+inner loop in `Fit.plan_round`, encoded `Store.put_many` records through one reusable buffer and
+binary-searched the sorted/hash index insertions. The campaign median is **2,203,754** exec/s
+(1.24× the 1,772,460 base in the same window; evidence/G46.md), the plain-driver ratio 4.6× and
+the coverage floor 4,560,566 exec/s (2.07× the campaign rate).
 
 Post-R37/R40/R42/R43 note: the table above is the last quiet-window snapshot (post-R35 coag
 cells). R37's adaptive round ramp recovered 37 novel edges at ~0.49x of that rate, R40's cached
