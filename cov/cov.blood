@@ -257,7 +257,7 @@ pub fn EdgeMap.commit_edges(
         let first: u8 = edges[0u64].bucket
         let c: u8 = if first > 8u8 { 8u8 } else { first }
         let raw: u8 = bucket_class_count(c)
-        let bit: u64 = 1u64 << first.to_u64()
+        let bit: u64 = 1u64 << c.to_u64()
         let base_len: u64 = novel_out.len()
         let bits: [u8] = m.bits.view_of_mut()
         let old_slot: [u32; 8] = [0u32; 8]
