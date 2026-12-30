@@ -54,18 +54,13 @@ pub struct EdgeMap {
 
 pub fn EdgeMap.new() -> EdgeMap {
     EdgeMap {
-        run: [],
+        run: Vec.filled(EDGE_SLOTS, 0u8),
         bits: Vec.filled(EDGE_SLOTS, 0u8),
-        touched: Vec.with_capacity(64u64),
-        novel: Vec.with_capacity(64u64),
+        touched: Vec.with_capacity(EDGE_SLOTS),
+        novel: Vec.with_capacity(EDGE_SLOTS),
         hist: [0u64; 9],
         covered: 0u64,
     }
-}
-
-@inline
-priv fn ensure_run(mut m: EdgeMap) {
-    if m.run.len() < EDGE_SLOTS { m.run = Vec.filled(EDGE_SLOTS, 0u8) }
 }
 
 /// Clears the previous run's dirty counters before a new candidate (the VM's `begin_run`).
@@ -82,7 +77,6 @@ pub fn EdgeMap.begin(mut m: EdgeMap) {
 pub fn EdgeMap.touch(mut m: EdgeMap, at: u32) {
     let i = at.to_u64()
     if i >= EDGE_SLOTS { return }
-    coag.cov.ensure_run(mut m)
     if m.run[i] == 0u8 { m.touched.push(at) }
     if m.run[i] < 255u8 { m.run[i] += 1u8 }
 }
@@ -98,7 +92,6 @@ pub fn EdgeMap.add(mut m: EdgeMap, at: u32, count: u8) {
     if count == 0u8 { return }
     let i = at.to_u64()
     if i >= EDGE_SLOTS { return }
-    coag.cov.ensure_run(mut m)
     if m.run[i] == 0u8 { m.touched.push(at) }
     let sum = m.run[i].to_u64() + count.to_u64()
     m.run[i] = if sum > 255u64 { 255u8 } else { sum.to_u8() }
