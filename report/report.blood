@@ -262,7 +262,7 @@ priv fn fit_end(s: str, width: u64) -> str {
     if s.len() >= width {
         let end: u64 = width
         while end > 0u64 && !s.is_char_boundary(end) { end -= 1u64 }
-        s[0..end]
+        s[0..end].clone()
     } else {
         "${s}${std.text.repeat(" ", width - s.len())}"
     }
