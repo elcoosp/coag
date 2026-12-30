@@ -9,7 +9,7 @@ priv const DEMO_LEDGER: str = ".coag/demo-ledger.jsonl"
 pub fn ext() -> aorte.Ext {
     aorte.Ext.new("coag")
         .about("Persistent coverage-guided campaign engine for Blood")
-        .version("0.2.4")
+        .version("0.2.5")
         .with_explain()
 }
 

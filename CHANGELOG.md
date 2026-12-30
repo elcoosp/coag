@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.5 — 2026-12-30
+
+R46 overhead pass 4 on top of the 0.0.28 migration.
+
+### Changed
+
+- `coag.cov.EdgeMap.new` and the shadow class buffer use `Vec.zeroed_u8`; `commit_edges` pre-scans
+  the edge list; the single-worker loop hoists the round pick buffers; `coag.fit.Fit.plan_round`
+  arithmetic kept in registers; `coag.corpus.Store.put_many` reuses one `Bytes` buffer and inserts
+  into sorted indices by binary search.
+- ABBA gate G46: 1-worker corpus-on **1,772,460 -> 2,203,754 exec/s** (1.24x, load 37.65 -> 39.47);
+  4.6x behind the plain native driver (10,180,292), 2.07x the coverage-collecting floor (4,560,566).
+
 ## v0.2.4 — 2026-12-30
 
 Blood **0.0.28** toolchain migration (completes the v0.2.1–v0.2.3 code fixes: this is the first tag
