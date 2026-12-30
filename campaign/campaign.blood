@@ -965,6 +965,7 @@ pub fn coag.campaign.run<T: Target>(
                         stop_round = true
                         break
                     }
+                    novel_slots.clear()
                     let idx: u64 = base_index + done
                     let seed: u64 = std.rand.splitmix_word(plan_ws, idx + 1u64)
                     let tape: std.Tape = if has_parent {
