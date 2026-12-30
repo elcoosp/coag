@@ -58,6 +58,7 @@ rows:
   - id: R44 status: done gate: G44 deps: [R2, R5, R35, R40, R42, R43]  est_agent_days: 0.5  lane: campaign  # third coordinator overhead pass and coverage floor baseline
   - id: R45 status: done gate: G45 deps: [R2, R39]  est_agent_days: 0.5  lane: docs  # README/top-level docs refresh and doc-drift gate
   - id: R46 status: done gate: G46 deps: [R2, R5, R35, R40, R42, R43, R44]  est_agent_days: 0.5  lane: campaign  # fourth coordinator overhead pass and setup-cost cut
+  - id: R47 status: gated gate: G47 deps: [R2, R5, R35, R40, R42, R43, R44, R46]  est_agent_days: 0.5  lane: campaign  # fifth coordinator overhead pass: clock sampling and per-exec front-end
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -888,3 +889,29 @@ edges / 25 entries and 1/4/8-worker determinism are unchanged.
 `EdgeMap.new`/`commit_edges` fast paths, sorted store indices and capped `plan_round` stay
 exact. It skips only under the documented >= 120% host spread. Numbers, ABBA pairs, load and
 the updated floor analysis are in `evidence/G46.md`.
+
+## R47 — fifth coordinator overhead pass: clock sampling and the per-exec front-end
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44, R46. **Est:** 0.5 agent-day. **Lane:** campaign
+(`campaign/campaign.blood`, `gates/g47.blood`, `evidence/G47.md`).
+
+R46 left the 1-worker corpus-on campaign at 2,203,754 exec/s (2.07× the 4,560,566 exec/s
+coverage floor). R47 profiles the single-worker loop again: with `max_secs == 0` the deadline
+check short-circuits, so one `std.time.Timer.elapsed_ns()` per execution remains the dominant
+cuttable coordinator cost (~16–30 ns), alongside per-exec pick hit tallies and per-round parent
+lookups. The campaign now samples the monotonic clock once per 64 executions when there is no
+wall deadline and `exec_timeout_ns` is at least one second (any single execution above the
+bound is still caught; smaller bounds keep the exact per-exec clock, and the worker slice path
+does the same), accumulates `Fit.record_hits` batches once per pick instead of per execution,
+keeps a campaign-wide parent cache keyed by record id (records are immutable, so a parent's
+draws and widths are reused across rounds without `Store.get`), hoists loop-invariant option
+loads, and folds the ledger energy sum into the parent loop. Public signatures, `@budget`
+contracts, gate thresholds of earlier gates, the 37 novel edges / 25 entries, and 1/4/8-worker
+determinism are unchanged; the tape remains the only nondeterminism.
+
+**Gate G47** — `blood test -k 'gate G47'`: the 1-worker corpus-on `BenchTarget` cell reaches
+>= 2,300,000 exec/s (best of 7 interleaved reps) with >= 37 novel edges and a non-empty corpus;
+an execution-timeout campaign on the exact per-exec clock path (0.5 s) and on the amortised
+path (60 s) produce identical execs, edges and entries. It skips only under the documented
+>= 120% host spread and fails on zero work. Numbers, ABBA pairs, load and the updated floor
+analysis are in `evidence/G47.md`.
