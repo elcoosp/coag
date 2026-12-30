@@ -146,8 +146,8 @@
       "tier": "T0",
       "target": "T0",
       "mechanism": "static-dispatch trait, type-state Coverage constructors, verify.Proof as the closed verdict type, pooled-vs-run edge equivalence",
-      "artifact": "gates/g0.blood",
-      "gate": "G0",
+      "artifact": "gates/g48.blood",
+      "gate": "G48",
       "status": "enforced",
       "justification": "",
       "apis": [

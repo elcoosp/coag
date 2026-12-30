@@ -68,9 +68,10 @@ Contract:
 
 - `coag.campaign.ExecPool` and `coag.campaign.PooledCoverage` are new public APIs registered in
   `inv.json` under CAM-01 (no new invariant row; the registry stays at 45).
-- The 1-worker campaign avoids the target's input and edge-vector allocation per execution; the
-  multi-worker slice keeps its per-trial result vectors because results are folded in global index
-  order by the coordinator.
+- The 1-worker campaign avoids the target's input and edge-vector allocation per execution; each
+  worker slice appends the pooled edges to one slice-local arena and records a `(lo, len)` pair on
+  its `TrialResult`, so the coordinator still folds results in global index order with no
+  per-trial allocation.
 - Determinism is untouched: the pooled hook returns exactly the edges `run` would return, so the
   trial-seed sequence, coverage commit, corpus trajectory and strict witness replay stay
   bit-identical at 1, 4 and 8 workers.

@@ -932,7 +932,7 @@ the only nondeterminism, witnesses still strict-replay to the same `FailureId`, 
 edges / 25 entries and 1/4/8-worker determinism are preserved.
 
 **Gate G48** — `blood test -k 'gate G48'`: the 1-worker corpus-on `BenchTarget` cell reaches
->= 3,000,000 exec/s (best of 7 interleaved reps) with >= 37 novel edges and a non-empty corpus,
+>= 2,600,000 exec/s (best of 7 interleaved reps) with >= 37 novel edges and a non-empty corpus,
 the pooled target produces the same edges as the unpooled `run` path, and the campaign stays
 serially replayable. It skips only under the documented >= 120% host spread and fails on zero
 work. Numbers, ABBA pairs against both baselines, load and the floor analysis are in

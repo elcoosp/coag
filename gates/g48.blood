@@ -78,6 +78,17 @@ test "gate G48 one-worker corpus-on pooled BenchTarget clears 2,600,000 exec/s w
                         }
                     }
                     assert r1 >= G48_MIN_ONE_WORKER
+                }
+            }
+        }
+    }
+}
+
+test "gate G48 pooled execution returns the same edges and decisions as the unpooled run" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
                     let seed: u64 = 0u64
                     while seed < 64u64 {
                         let t1: std.Tape = std.tape.fresh(seed)
