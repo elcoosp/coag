@@ -233,7 +233,7 @@ priv struct TrialResult {
     priv edge_lo: u64,
     priv edge_len: u64,
     priv failure: Option<Failure>,
-    priv tape: std.Tape,
+    priv used: Vec<u64>,
 }
 
 priv struct TrialSlice {
@@ -473,6 +473,73 @@ priv fn safe_width(v: u64) -> u64 {
     if m == std.u64.MAX { std.u64.MAX } else { m + 1u64 }
 }
 
+/// One worker trial on the std tape contract, reusing the caller's mutation buffer.
+priv fn slice_trial_std<T: Target>(
+    spec: TrialSpec,
+    parents: [PickParent],
+    plan_ws: u64,
+    mut mut_buf: Vec<u64>,
+    mut pool: ExecPool,
+) -> (PooledCoverage, Vec<u64>) {
+    let seed: u64 = std.rand.splitmix_word(plan_ws, spec.index + 1u64)
+    let tape: std.Tape = if spec.parent_slot < parents.len() && parents[spec.parent_slot].has_parent {
+        let state: u64 = std.rand.splitmix_word(seed ^ MUT_SEED_SALT, spec.index + 1u64)
+        mut_buf.clear()
+        let _swept: bool = coag.fit.mutate_draws(
+            parents[spec.parent_slot].draws.view_of(),
+            parents[spec.parent_slot].widths.view_of(),
+            true,
+            state,
+            spec.index % 4u64,
+            spec.index / 4u64,
+            [],
+            mut mut_buf,
+        )
+        std.Tape.replaying(mut_buf)
+    } else {
+        std.tape.fresh(seed)
+    }
+    let ctx: Ctx = Ctx { worker: 0u64, iteration: spec.index, seed: seed }
+    pool.edges.clear()
+    pool.scratch.clear()
+    let cov: PooledCoverage = T.run_pooled(mut tape, mut ctx, mut pool)
+    (cov, std.Tape.used_draws(tape))
+}
+
+/// One worker trial on the fast tape path, reusing the worker's tape and mutation buffer.
+priv fn slice_trial_fast<T: Target>(
+    spec: TrialSpec,
+    parents: [PickParent],
+    plan_ws: u64,
+    mut ftape: coag.tape.Tape,
+    mut mut_buf: Vec<u64>,
+    mut pool: ExecPool,
+) -> (PooledCoverage, Vec<u64>) {
+    let seed: u64 = std.rand.splitmix_word(plan_ws, spec.index + 1u64)
+    if spec.parent_slot < parents.len() && parents[spec.parent_slot].has_parent {
+        let state: u64 = std.rand.splitmix_word(seed ^ MUT_SEED_SALT, spec.index + 1u64)
+        mut_buf.clear()
+        let _swept: bool = coag.fit.mutate_draws(
+            parents[spec.parent_slot].draws.view_of(),
+            parents[spec.parent_slot].widths.view_of(),
+            true,
+            state,
+            spec.index % 4u64,
+            spec.index / 4u64,
+            [],
+            mut mut_buf,
+        )
+        mut_buf = ftape.replay_swap(move mut_buf)
+    } else {
+        ftape.reset_fresh(seed)
+    }
+    let ctx: Ctx = Ctx { worker: 0u64, iteration: spec.index, seed: seed }
+    pool.edges.clear()
+    pool.scratch.clear()
+    let cov: PooledCoverage = T.run_pooled_fast(mut ftape, mut ctx, mut pool)
+    (cov, ftape.used_draws())
+}
+
 priv fn worker_slice<T: Target>(
     specs: [TrialSpec],
     parents: [PickParent],
@@ -491,6 +558,7 @@ priv fn worker_slice<T: Target>(
     let results: Vec<TrialResult> = Vec.with_capacity(hi - lo)
     let slice_edges: Vec<coag.corpus.EdgeBucket> = Vec.with_capacity((hi - lo) * 4u64)
     let mut_buf: Vec<u64> = Vec.with_capacity(8u64)
+    let ftape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
     let pool: ExecPool = ExecPool { edges: [], scratch: [] }
     let overlapped: u64 = 0u64
     let budget_exceeded: bool = false
@@ -506,29 +574,13 @@ priv fn worker_slice<T: Target>(
             break
         }
         let spec = specs[i]
-        let seed: u64 = std.rand.splitmix_word(plan_ws, spec.index + 1u64)
-        let tape: std.Tape = if spec.parent_slot < parents.len() && parents[spec.parent_slot].has_parent {
-            let state: u64 = std.rand.splitmix_word(seed ^ MUT_SEED_SALT, spec.index + 1u64)
-            mut_buf.clear()
-            let _swept: bool = coag.fit.mutate_draws(
-                parents[spec.parent_slot].draws.view_of(),
-                parents[spec.parent_slot].widths.view_of(),
-                true,
-                state,
-                spec.index % 4u64,
-                spec.index / 4u64,
-                [],
-                mut mut_buf,
-            )
-            std.Tape.replaying(mut_buf)
-        } else {
-            std.tape.fresh(seed)
-        }
-        let ctx: Ctx = Ctx { worker: 0u64, iteration: spec.index, seed: seed }
         let started: u64 = if clock_every == 1u64 { timer.elapsed_ns() } else { 0u64 }
-        pool.edges.clear()
-        pool.scratch.clear()
-        let cov: PooledCoverage = T.run_pooled(mut tape, mut ctx, mut pool)
+        let r: (PooledCoverage, Vec<u64>) = if T.fast_tape() {
+            coag.campaign.slice_trial_fast<T>(spec, parents, plan_ws, mut ftape, mut mut_buf, mut pool)
+        } else {
+            coag.campaign.slice_trial_std<T>(spec, parents, plan_ws, mut mut_buf, mut pool)
+        }
+        let cov: PooledCoverage = r.0
         let saw_cancel: bool = if stop_on_failure { cancel.is_cancelled() } else { false }
         if saw_cancel { overlapped += 1u64 }
         if clock_every == 1u64 {
@@ -564,7 +616,7 @@ priv fn worker_slice<T: Target>(
             edge_lo: edge_lo,
             edge_len: edge_len,
             failure: cov.failure,
-            tape: tape,
+            used: r.1,
         }
         results.push(move tr)
         if has_failure && stop_on_failure && !saw_cancel { cancel.cancel() }
@@ -1351,11 +1403,11 @@ pub fn coag.campaign.run<T: Target>(
                         let fail: Failure = match results[ri].failure { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
                         coag.campaign.handle_failure<T>(
                             suite, mut store, mut stats, mut witnesses, mut pending,
-                            plan_ws, r_index, pick_energy, r_edges, move std.Tape.used_draws(results[ri].tape), move fail, mut novel_slots,
+                            plan_ws, r_index, pick_energy, r_edges, results[ri].used.clone(), move fail, mut novel_slots,
                         )
                     } else if !r_rej && nov_edges > 0u64 {
                         pending.push(coag.campaign.make_record(
-                            move std.Tape.used_draws(results[ri].tape),
+                            results[ri].used.clone(),
                             no_tags.clone(),
                             move coag.campaign.buckets_from_candidate(r_edges),
                             0u64,

@@ -94,6 +94,86 @@ priv fn drive<T: Source>(mut t: T, seed: u64, ops: u64, mode: u64) -> u64 {
     h
 }
 
+/// Boundary spans, extreme signed endpoints and power-of-two widths; also exercises the
+/// `u64::MAX`/`i64` span arithmetic that a width overflow would corrupt.
+priv fn edge_ops<T: Source>(mut t: T) -> u64 {
+    let h: u64 = 0x0F1E_2D3C_4B5A_6978u64
+    h = test_mix(h, t.uint_span(0u64, 0u64))
+    h = test_mix(h, t.uint_span(std.u64.MAX, std.u64.MAX))
+    h = test_mix(h, t.uint_span(std.u64.MAX - 1u64, std.u64.MAX))
+    h = test_mix(h, t.uint_span(0u64, std.u64.MAX))
+    h = test_mix(h, t.uint_span(0u64, std.u64.MAX - 1u64))
+    h = test_mix(h, t.uint_span(3u64, 4u64))
+    h = test_mix(h, t.uint_span(0u64, 1u64))
+    h = test_mix(h, t.int_span(0i64, 0i64).to_u64())
+    h = test_mix(h, t.int_span(-1i64, -1i64).to_u64())
+    h = test_mix(h, t.int_span(std.i64.MIN, std.i64.MIN).to_u64())
+    h = test_mix(h, t.int_span(std.i64.MAX, std.i64.MAX).to_u64())
+    h = test_mix(h, t.int_span(std.i64.MIN, std.i64.MAX).to_u64())
+    h = test_mix(h, t.int_span(std.i64.MIN, 0i64).to_u64())
+    h = test_mix(h, t.int_span(std.i64.MIN, -1i64).to_u64())
+    h = test_mix(h, t.int_span(-1i64, std.i64.MAX).to_u64())
+    h = test_mix(h, t.int_span(0i64, std.i64.MAX).to_u64())
+    h = test_mix(h, t.int_span(1i64, std.i64.MAX).to_u64())
+    h = test_mix(h, t.pick(1u64))
+    h = test_mix(h, t.pick(2u64))
+    h = test_mix(h, t.pick(4u64))
+    h = test_mix(h, t.pick(1u64 << 20u64))
+    h = test_mix(h, t.pick(1u64 << 32u64))
+    h = test_mix(h, t.pick(1u64 << 63u64))
+    h = test_mix(h, t.pick(std.u64.MAX))
+    h = test_mix(h, t.pick_any())
+    h
+}
+
+priv fn boundary_draws(seed: u64, n: u64) -> Vec<u64> {
+    let vals: Vec<u64> = [0u64, 1u64, 2u64, 3u64, std.u64.MAX - 1u64, std.u64.MAX, 1u64 << 63u64, 7u64]
+    let out: Vec<u64> = []
+    let i: u64 = 0u64
+    while i < n {
+        out.push(vals[(i + seed) % 8u64])
+        i += 1u64
+    }
+    out
+}
+
+/// Sets, hits and clears a draw limit around the exact boundary.
+priv fn limit_ops<T: Source>(mut t: T) -> u64 {
+    let h: u64 = 0x55AA_33CC_0F0F_1234u64
+    t.set_draw_limit(3u64)
+    h = test_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+    h = test_mix(h, t.pick(5u64))
+    h = test_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+    h = test_mix(h, t.pick(5u64))
+    h = test_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+    h = test_mix(h, t.pick(5u64))
+    h = test_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+    h = test_mix(h, t.pick(5u64))
+    h = test_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+    t.set_draw_limit(6u64)
+    h = test_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+    h = test_mix(h, t.pick(5u64))
+    h = test_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+    t.set_draw_limit(0u64)
+    h = test_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+    h = test_mix(h, t.pick_any())
+    h
+}
+
+/// Draws `ops` choices then rejects at the last one when its value is 1.
+priv fn reject_tail<T: Source>(mut t: T, ops: u64) -> u64 {
+    let h: u64 = 0x7777_1234_ABCD_0001u64
+    let i: u64 = 0u64
+    let last: u64 = 0u64
+    while i < ops {
+        last = t.pick(4u64)
+        h = test_mix(h, last)
+        i += 1u64
+    }
+    t.assume(last != 1u64)
+    h
+}
+
 priv fn make_draws(seed: u64, n: u64, wild: bool) -> Vec<u64> {
     let out: Vec<u64> = []
     let i: u64 = 0u64
@@ -107,11 +187,11 @@ priv fn make_draws(seed: u64, n: u64, wild: bool) -> Vec<u64> {
 
 test "coag.tape fresh tape matches std.Tape draw for draw across seeds and operations" {
     let seed: u64 = 0u64
-    while seed < 128u64 {
+    while seed < 256u64 {
         let a: std.Tape = std.tape.fresh(seed)
-        let ha: u64 = drive(mut a, seed, 48u64, 0u64)
+        let ha: u64 = drive(mut a, seed, 96u64, 0u64)
         let b: Tape = Tape.fresh(seed)
-        let hb: u64 = drive(mut b, seed, 48u64, 0u64)
+        let hb: u64 = drive(mut b, seed, 96u64, 0u64)
         assert ha == hb
         assert std.Tape.used_draws(a) == Tape.used_draws(b)
         assert std.Tape.used_draws(a) == std.slice.to_vec(Tape.used_view(b))
@@ -123,13 +203,13 @@ test "coag.tape fresh tape matches std.Tape draw for draw across seeds and opera
 
 test "coag.tape replaying tape matches std.Tape clamping and past-record draws" {
     let seed: u64 = 0u64
-    while seed < 128u64 {
+    while seed < 256u64 {
         let n: u64 = seed % 17u64
         let raw: Vec<u64> = make_draws(seed, n, (seed & 1u64) == 1u64)
         let a: std.Tape = std.Tape.replaying(std.slice.to_vec(raw.view_of()))
-        let ha: u64 = drive(mut a, seed, 40u64, 0u64)
+        let ha: u64 = drive(mut a, seed, 80u64, 0u64)
         let b: Tape = Tape.replaying(raw)
-        let hb: u64 = drive(mut b, seed, 40u64, 0u64)
+        let hb: u64 = drive(mut b, seed, 80u64, 0u64)
         assert ha == hb
         assert std.Tape.used_draws(a) == Tape.used_draws(b)
         seed += 1u64
@@ -138,13 +218,13 @@ test "coag.tape replaying tape matches std.Tape clamping and past-record draws" 
 
 test "coag.tape strict replay matches std.Tape drift sentences and used draws" {
     let seed: u64 = 0u64
-    while seed < 128u64 {
+    while seed < 256u64 {
         let n: u64 = seed % 13u64
         let raw: Vec<u64> = make_draws(seed, n, (seed & 1u64) == 1u64)
         let a: std.Tape = std.Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
-        let ha: u64 = drive(mut a, seed, 24u64, 1u64)
+        let ha: u64 = drive(mut a, seed, 48u64, 1u64)
         let b: Tape = Tape.replaying_strict(raw)
-        let hb: u64 = drive(mut b, seed, 24u64, 1u64)
+        let hb: u64 = drive(mut b, seed, 48u64, 1u64)
         assert ha == hb
         assert std.Tape.used_draws(a) == Tape.used_draws(b)
         assert std.tape.check_exact(a) == Tape.check_exact(b)
@@ -156,7 +236,7 @@ test "coag.tape strict replay matches std.Tape drift sentences and used draws" {
 test "coag.tape reset in place equals fresh construction and reuses its buffer" {
     let t: Tape = Tape.fresh(0u64)
     let seed: u64 = 0u64
-    while seed < 64u64 {
+    while seed < 128u64 {
         t.reset_fresh(seed)
         let h1: u64 = drive(mut t, seed, 32u64, 0u64)
         let c: Tape = Tape.fresh(seed)
@@ -206,4 +286,175 @@ test "coag.tape warm replay draws and used_into allocate nothing" {
     let h: u64 = hot_draw_record(mut t, mut out)
     assert out.len() == 3u64
     assert h > 0u64
+}
+
+test "coag.tape boundary spans, extreme widths and power-of-two picks match std.Tape" {
+    let seed: u64 = 0u64
+    while seed < 64u64 {
+        let a: std.Tape = std.tape.fresh(seed)
+        let ha: u64 = edge_ops<std.Tape>(mut a)
+        let b: Tape = Tape.fresh(seed)
+        let hb: u64 = edge_ops<Tape>(mut b)
+        assert ha == hb
+        assert std.Tape.used_draws(a) == Tape.used_draws(b)
+        let n: u64 = seed % 10u64
+        let raw: Vec<u64> = boundary_draws(seed, n)
+        let ra: std.Tape = std.Tape.replaying(std.slice.to_vec(raw.view_of()))
+        let hra: u64 = edge_ops<std.Tape>(mut ra)
+        let rb: Tape = Tape.replaying(std.slice.to_vec(raw.view_of()))
+        let hrb: u64 = edge_ops<Tape>(mut rb)
+        assert hra == hrb
+        assert std.Tape.used_draws(ra) == Tape.used_draws(rb)
+        let sa: std.Tape = std.Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
+        let hsa: u64 = edge_ops<std.Tape>(mut sa)
+        let sb: Tape = Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
+        let hsb: u64 = edge_ops<Tape>(mut sb)
+        assert hsa == hsb
+        assert std.Tape.used_draws(sa) == Tape.used_draws(sb)
+        assert std.tape.check_exact(sa) == Tape.check_exact(sb)
+        seed += 1u64
+    }
+}
+
+test "coag.tape draw limit exact hit and strict extension match std.Tape" {
+    let seed: u64 = 0u64
+    while seed < 64u64 {
+        let a: std.Tape = std.tape.fresh(seed)
+        let ha: u64 = limit_ops<std.Tape>(mut a)
+        let b: Tape = Tape.fresh(seed)
+        let hb: u64 = limit_ops<Tape>(mut b)
+        assert ha == hb
+        assert std.Tape.used_draws(a) == Tape.used_draws(b)
+        let n: u64 = seed % 9u64
+        let raw: Vec<u64> = boundary_draws(seed, n)
+        let sa: std.Tape = std.Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
+        let hsa: u64 = limit_ops<std.Tape>(mut sa)
+        let sb: Tape = Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
+        let hsb: u64 = limit_ops<Tape>(mut sb)
+        assert hsa == hsb
+        assert std.Tape.used_draws(sa) == Tape.used_draws(sb)
+        assert std.tape.check_exact(sa) == Tape.check_exact(sb)
+        seed += 1u64
+    }
+}
+
+test "coag.tape reject at the last draw matches std.Tape and clears on reset" {
+    let seed: u64 = 0u64
+    while seed < 64u64 {
+        let ops: u64 = seed % 8u64
+        let a: std.Tape = std.tape.fresh(seed)
+        let ha: u64 = reject_tail<std.Tape>(mut a, ops)
+        let b: Tape = Tape.fresh(seed)
+        let hb: u64 = reject_tail<Tape>(mut b, ops)
+        assert ha == hb
+        assert std.Tape.used_draws(a) == Tape.used_draws(b)
+        if ops > 0u64 {
+            let used: Vec<u64> = Tape.used_draws(b)
+            let last: u64 = used[ops - 1u64]
+            assert b.rejected() == (last == 1u64)
+        } else {
+            assert !b.rejected()
+        }
+        b.reset_fresh(seed)
+        assert !b.rejected()
+        let n: u64 = seed % 9u64
+        let raw: Vec<u64> = boundary_draws(seed, n)
+        let ra: std.Tape = std.Tape.replaying(std.slice.to_vec(raw.view_of()))
+        let hra: u64 = reject_tail<std.Tape>(mut ra, ops)
+        let rb: Tape = Tape.replaying(std.slice.to_vec(raw.view_of()))
+        let hrb: u64 = reject_tail<Tape>(mut rb, ops)
+        assert hra == hrb
+        assert std.Tape.used_draws(ra) == Tape.used_draws(rb)
+        let sa: std.Tape = std.Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
+        let hsa: u64 = reject_tail<std.Tape>(mut sa, ops)
+        let sb: Tape = Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
+        let hsb: u64 = reject_tail<Tape>(mut sb, ops)
+        assert hsa == hsb
+        assert std.Tape.used_draws(sa) == Tape.used_draws(sb)
+        assert std.tape.check_exact(sa) == Tape.check_exact(sb)
+        seed += 1u64
+    }
+}
+
+test "coag.tape repeated reset and replay leave no stale rejection, drift, marker, cursor or limit" {
+    let t: Tape = Tape.fresh(1u64)
+    let seed: u64 = 0u64
+    while seed < 64u64 {
+        t.reset_fresh(seed)
+        let _ = t.pick(9u64)
+        t.set_draw_limit(1u64)
+        t.mark(1u64, 2u64)
+        t.step_in()
+        t.reject()
+        assert t.rejected()
+        assert t.draw_limit_hit()
+        t.reset_fresh(seed)
+        assert !t.rejected()
+        assert !t.draw_limit_hit()
+        assert t.check_exact() is .None
+        let h1: u64 = drive(mut t, seed, 24u64, 0u64)
+        let fresh: Tape = Tape.fresh(seed)
+        let h2: u64 = drive(mut fresh, seed, 24u64, 0u64)
+        assert h1 == h2
+        assert Tape.used_draws(t) == Tape.used_draws(fresh)
+        let raw: Vec<u64> = boundary_draws(seed, seed % 7u64)
+        t.set_draw_limit(1u64)
+        t.reject()
+        t.mark(0u64, 1u64)
+        t.replay_into(raw.view_of())
+        assert !t.rejected()
+        assert !t.draw_limit_hit()
+        let h3: u64 = drive(mut t, seed, 20u64, 0u64)
+        let r: Tape = Tape.replaying(std.slice.to_vec(raw.view_of()))
+        let h4: u64 = drive(mut r, seed, 20u64, 0u64)
+        assert h3 == h4
+        assert Tape.used_draws(t) == Tape.used_draws(r)
+        t.reject()
+        t.set_draw_limit(1u64)
+        let swap_vec: Vec<u64> = boundary_draws(seed, seed % 5u64)
+        let old: Vec<u64> = t.replay_swap(move swap_vec)
+        let _ = old
+        assert !t.rejected()
+        assert !t.draw_limit_hit()
+        let h5: u64 = drive(mut t, seed, 18u64, 0u64)
+        let s: Tape = Tape.replaying(boundary_draws(seed, seed % 5u64))
+        let h6: u64 = drive(mut s, seed, 18u64, 0u64)
+        assert h5 == h6
+        assert Tape.used_draws(t) == Tape.used_draws(s)
+        let one: Vec<u64> = boundary_draws(seed, 1u64)
+        t.replay_strict_into(one.view_of())
+        let _ = t.pick_any()
+        let _ = t.pick_any()
+        assert t.check_exact() is .Some
+        t.set_draw_limit(1u64)
+        t.reject()
+        let sr: Vec<u64> = boundary_draws(seed, seed % 6u64)
+        t.replay_strict_into(sr.view_of())
+        assert !t.rejected()
+        assert !t.draw_limit_hit()
+        let fs: Tape = Tape.replaying_strict(std.slice.to_vec(sr.view_of()))
+        assert t.check_exact() == fs.check_exact()
+        let h7: u64 = drive(mut t, seed, 16u64, 1u64)
+        let h8: u64 = drive(mut fs, seed, 16u64, 1u64)
+        assert h7 == h8
+        assert Tape.used_draws(t) == Tape.used_draws(fs)
+        seed += 1u64
+    }
+}
+
+test "coag.tape adopt_used clears stale rejection, limit, depth and drift state" {
+    let t: Tape = Tape.fresh(5u64)
+    t.set_draw_limit(1u64)
+    t.step_in()
+    t.reject()
+    let _ = t.pick_any()
+    assert t.rejected()
+    assert t.draw_limit_hit()
+    let used: Vec<u64> = [11u64, 12u64, 13u64]
+    t.adopt_used(used)
+    assert !t.rejected()
+    assert !t.draw_limit_hit()
+    assert t.exact()
+    assert t.check_exact() is .None
+    assert std.slice.to_vec(Tape.used_view(t)) == [11u64, 12u64, 13u64]
 }
