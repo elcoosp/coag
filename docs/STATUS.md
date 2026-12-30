@@ -4,9 +4,9 @@ Updated: 2026-12-30 · release: **v0.2.0** · toolchain: **Blood 0.0.28**
 
 | | |
 | --- | --- |
-| Library + CLI | `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`, `coag.cli` — 97 `.blood` files |
-| Proof registry | [SPEC.md](../SPEC.md) + `inv.json` — 45 invariants (7 T0, 1 T2, 37 T4), every public API covered; gate G39 |
-| Gates | 135 gate tests (`blood test -k 'gate G'`) + 5 meta-gates (`meta M1`..`M5`); every gate has its raw output under [evidence/](evidence/) |
+| Library + CLI | `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`, `coag.tape`, `coag.cli` — 98 `.blood` files |
+| Proof registry | [SPEC.md](../SPEC.md) + `inv.json` — 46 invariants (7 T0, 1 T2, 38 T4), every public API covered; gate G39 |
+| Gates | 138 gate tests (`blood test -k 'gate G'`) + 5 meta-gates (`meta M1`..`M5`); every gate has its raw output under [evidence/](evidence/) |
 | Static checks | `blood check` ok, `blood lint` 0 findings |
 | External consumer | green — `.github/workflows/external-consumer.yml` builds a throwaway package from the GitHub dependency; last completed run: success |
 | Consumption | `docs/consuming.md` — caps and grants per package, pin `github:elcoosp/coag@v0.2.0` |
@@ -14,7 +14,7 @@ Updated: 2026-12-30 · release: **v0.2.0** · toolchain: **Blood 0.0.28**
 
 ## Open rows
 
-None.
+R49 is an experiment branch (`exp-fast-tape), not merged: `coag.tape.Tape` behind the additive `Target.fast_tape` hook, gate G49 ([evidence/G49.md](../evidence/G49.md)).
 
 R28 is done: `coag.cli` renders its typed `coag.cli.api.Error` variants through thrombin `v0.2.0`
 ([evidence/G28.md](../evidence/G28.md)); R27 is done: argv parsing through aorte v0.1.2

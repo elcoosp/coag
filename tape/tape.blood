@@ -1,0 +1,518 @@
+namespace coag.tape
+
+/// How a tape reads its record, matching `std.tape.TapeMode`: a fresh run draws and records each
+/// choice; a shrink candidate replays a mutated prefix and clamps a draw past its width; a strict
+/// witness replay refuses any drift.
+@derive(Copy, Eq, Show)
+pub enum Mode { Explore, ShrinkCandidate, StrictReplay }
+
+@derive(Copy)
+priv struct Drift {
+    priv at: u64,
+    priv width: u64,
+}
+
+@derive(Copy)
+priv struct Span {
+    priv len_slot: u64,
+    priv start: u64,
+    priv end: u64,
+}
+
+/// An owned, reusable choice tape with the same draw semantics and draw surface as `std.Tape`
+/// (R49 experiment). Unlike `std.Tape` it keeps its draw buffer in place: `reset_fresh`,
+/// `replay_into` and `replay_strict_into` reuse the existing allocation, `used_view` exposes the
+/// consumed prefix as a slice without allocating, and `used_into` copies it into a caller buffer.
+/// Tracing (`show`/`trace`) and boundary bias (`fresh_biased`) are not part of this surface and are
+/// excluded from the fast path.
+pub struct Tape {
+    priv draws: Vec<u64>,
+    priv dlen: u64,
+    priv spans: Vec<Span>,
+    priv at: u64,
+    priv depth: u64,
+    priv rejected: bool,
+    priv rng_state: u64,
+    priv mode: Mode,
+    priv bad: Option<Drift>,
+    priv max_draws: u64,
+    priv draw_limit_triggered: bool,
+    priv zeros_only: bool,
+}
+
+/// Captures the zero snapshot of a tape's fields for `repr`-free construction.
+@inline(always)
+priv fn empty_tape() -> Tape {
+    Tape {
+        draws: [],
+        dlen: 0u64,
+        spans: [],
+        at: 0u64,
+        depth: 0u64,
+        rejected: false,
+        rng_state: 0u64,
+        mode: Mode.Explore,
+        bad: Option.None,
+        max_draws: 0u64,
+        draw_limit_triggered: false,
+        zeros_only: false,
+    }
+}
+
+/// A fresh tape drawing from the seeded SplitMix64 stream, identical to `std.tape.fresh`.
+@inline(always)
+pub fn Tape.fresh(seed: u64) -> Tape {
+    let t: Tape = empty_tape()
+    t.rng_state = seed
+    t.mode = Mode.Explore
+    t
+}
+
+/// A tape that replays `draws` exactly, copying them once into its own record and drawing any
+/// past-record choice from the seed-0 stream, identical to `std.Tape.replaying`.
+@inline(always)
+pub fn Tape.replaying(draws: Vec<u64>) -> Tape {
+    let t: Tape = empty_tape()
+    t.mode = Mode.ShrinkCandidate
+    for i in 0..draws.len() { t.draws.push(draws[i]) }
+    t.dlen = draws.len()
+    t
+}
+
+/// A strict replay tape that names any drift through `check_exact`, identical to
+/// `std.Tape.replaying_strict`.
+pub fn Tape.replaying_strict(draws: Vec<u64>) -> Tape {
+    let t: Tape = empty_tape()
+    t.mode = Mode.StrictReplay
+    for i in 0..draws.len() { t.draws.push(draws[i]) }
+    t.dlen = draws.len()
+    t
+}
+
+/// Resets `t` in place to a fresh `Explore` tape on `seed`, keeping its draw allocation.
+@inline(always)
+pub fn Tape.reset_fresh(mut t: Tape, seed: u64) {
+    t.draws.clear()
+    t.dlen = 0u64
+    t.spans.clear()
+    t.at = 0u64
+    t.depth = 0u64
+    t.rejected = false
+    t.rng_state = seed
+    t.mode = Mode.Explore
+    t.bad = Option.None
+    t.max_draws = 0u64
+    t.draw_limit_triggered = false
+    t.zeros_only = false
+}
+
+/// Resets `t` in place to replay `draws` as a shrink candidate, copying the draws into its kept
+/// buffer (no tape construction, no new allocation once warm). Identical to a fresh `replaying`.
+@inline(always)
+pub fn Tape.replay_into(mut t: Tape, draws: [u64]) {
+    t.draws.clear()
+    t.dlen = 0u64
+    t.spans.clear()
+    for i in 0..draws.len() { t.draws.push(draws[i]) }
+    t.dlen = draws.len()
+    t.at = 0u64
+    t.depth = 0u64
+    t.rejected = false
+    t.rng_state = 0u64
+    t.mode = Mode.ShrinkCandidate
+    t.bad = Option.None
+    t.max_draws = 0u64
+    t.draw_limit_triggered = false
+    t.zeros_only = false
+}
+
+/// Resets `t` in place to replay `draws` as a shrink candidate, taking ownership of `draws` as
+/// the new draw buffer and returning the tape's previous buffer (moved, no element copy) so the
+/// caller can reuse it for the next candidate.
+@inline(always)
+pub fn Tape.replay_swap(mut t: Tape, move draws: Vec<u64>) -> Vec<u64> {
+    let old: Vec<u64> = move t.draws
+    t.draws = draws
+    t.dlen = t.draws.len()
+    t.spans.clear()
+    t.at = 0u64
+    t.depth = 0u64
+    t.rejected = false
+    t.rng_state = 0u64
+    t.mode = Mode.ShrinkCandidate
+    t.bad = Option.None
+    t.max_draws = 0u64
+    t.draw_limit_triggered = false
+    t.zeros_only = false
+    old
+}
+
+/// Resets `t` in place to a strict replay of `draws`, copying the draws into its kept buffer.
+/// Identical to a fresh `replaying_strict`.
+pub fn Tape.replay_strict_into(mut t: Tape, draws: [u64]) {
+    t.draws.clear()
+    t.dlen = 0u64
+    t.spans.clear()
+    for i in 0..draws.len() { t.draws.push(draws[i]) }
+    t.dlen = draws.len()
+    t.at = 0u64
+    t.depth = 0u64
+    t.rejected = false
+    t.rng_state = 0u64
+    t.mode = Mode.StrictReplay
+    t.bad = Option.None
+    t.max_draws = 0u64
+    t.draw_limit_triggered = false
+    t.zeros_only = false
+}
+
+/// The draws the run actually read (`0..min(at, draws.len())`) as a borrowed slice, no copy.
+@inline(always)
+pub fn Tape.used_view(t: Tape) -> [u64] {
+    let n: u64 = if t.at < t.dlen { t.at } else { t.dlen }
+    t.draws.view_of()[0..n]
+}
+
+/// The draws the run actually read as an owned vector, matching `std.Tape.used_draws`.
+pub fn Tape.used_draws(t: Tape) -> Vec<u64> {
+    let n: u64 = if t.at < t.dlen { t.at } else { t.dlen }
+    let out: Vec<u64> = Vec.with_capacity<u64>(n)
+    for i in 0..n { out.push(t.draws[i]) }
+    out
+}
+
+/// Copies the consumed draws into `out`, clearing it first and reusing its allocation.
+pub fn Tape.used_into(t: Tape, mut out: Vec<u64>) {
+    out.clear()
+    let n: u64 = if t.at < t.dlen { t.at } else { t.dlen }
+    for i in 0..n { out.push(t.draws[i]) }
+}
+
+/// Whether `t` was read exactly: no strict drift and the cursor consumed the whole record.
+pub fn Tape.exact(t: Tape) -> bool {
+    match t.bad {
+        .Some(_) => false,
+        .None => t.at == t.dlen,
+    }
+}
+
+/// Why a strict replay no longer matches its witness, matching `std.tape.check_exact`.
+pub fn Tape.check_exact(t: Tape) -> Option<str> {
+    if t.exact() { return Option.None }
+    match t.bad {
+        .Some(value) => Option.Some(if value.width == 0u64 { "witness ended before draw ${value.at}" } else { "witness draw ${value.at} does not fit width ${value.width}" }),
+        .None => Option.Some("witness holds ${t.dlen} draws, the run read ${t.at}"),
+    }
+}
+
+@inline(always)
+priv fn rng_next(mut t: Tape) -> u64 {
+    t.rng_state = t.rng_state.wrapping_add(std.rand.SPLITMIX_GAMMA)
+    std.rand.splitmix_mix(t.rng_state)
+}
+
+@inline(always)
+priv fn rejection_skip(n: u64) -> u64 {
+    (std.u64.MAX - n + 1u64) % n
+}
+
+@inline(always)
+priv fn rng_below(mut t: Tape, n: u64) -> u64 {
+    let skip: u64 = rejection_skip(n)
+    loop (x: u64 = rng_next(mut t)) {
+        if x >= skip { break x % n } else { continue(rng_next(mut t)) }
+    }
+}
+
+/// Notes the first draw a strict replay could not honor; a clamping tape notes nothing.
+pub fn Tape.drift(mut t: Tape, width: u64) {
+    if t.mode is Mode.StrictReplay && t.bad is .None {
+        t.bad = Option.Some(Drift { at: t.at, width: width })
+    }
+}
+
+/// One recorded choice among `0..n`, identical to `std.Tape.pick`.
+@inline(always)
+pub fn Tape.pick(mut t: Tape, n: u64) -> u64 requires n >= 1 {
+    if t.at < t.dlen {
+        let old: u64 = t.draws[t.at]
+        if old < n {
+            t.at = t.at + 1u64
+            return old
+        }
+        t.drift(n)
+        t.at = t.at + 1u64
+        return 0u64
+    }
+    let v: u64 = if t.mode is Mode.StrictReplay {
+        t.drift(0u64)
+        if t.max_draws == 0u64 || t.dlen < t.max_draws { t.draws.push(0u64); t.dlen = t.dlen + 1u64 }
+        0u64
+    } else {
+        let x: u64 = if t.mode is Mode.Explore && t.zeros_only { 0u64 } else { rng_below(mut t, n) }
+        t.draws.push(x)
+        t.dlen = t.dlen + 1u64
+        x
+    }
+    t.at = t.at + 1u64
+    v
+}
+
+/// One recorded full-width `u64` choice, identical to `std.Tape.pick_any`.
+@inline(always)
+pub fn Tape.pick_any(mut t: Tape) -> u64 {
+    let v: u64 = if t.at < t.dlen {
+        t.draws[t.at]
+    } else if t.mode is Mode.StrictReplay {
+        t.drift(0u64)
+        if t.max_draws == 0u64 || t.dlen < t.max_draws { t.draws.push(0u64); t.dlen = t.dlen + 1u64 }
+        0u64
+    } else {
+        let x: u64 = if t.mode is Mode.Explore && t.zeros_only { 0u64 } else { rng_next(mut t) }
+        t.draws.push(x)
+        t.dlen = t.dlen + 1u64
+        x
+    }
+    t.at = t.at + 1u64
+    v
+}
+
+/// A choice in `lo..=hi`, identical to `std.Tape.uint_span`.
+@inline(always)
+pub fn Tape.uint_span(mut t: Tape, lo: u64, hi: u64) -> u64 requires lo <= hi {
+    let span: u64 = hi - lo
+    if span != std.u64.MAX && t.at < t.dlen {
+        let old: u64 = t.draws[t.at]
+        if old < span + 1u64 {
+            t.at = t.at + 1u64
+            return lo + old
+        }
+        t.drift(span + 1u64)
+        t.at = t.at + 1u64
+        return lo
+    }
+    let off: u64 = if span == std.u64.MAX {
+        let v: u64 = if t.at < t.dlen {
+            t.draws[t.at]
+        } else if t.mode is Mode.StrictReplay {
+            t.drift(0u64)
+            if t.max_draws == 0u64 || t.dlen < t.max_draws { t.draws.push(0u64); t.dlen = t.dlen + 1u64 }
+            0u64
+        } else {
+            let x: u64 = if t.mode is Mode.Explore && t.zeros_only { 0u64 } else { rng_next(mut t) }
+            t.draws.push(x)
+            t.dlen = t.dlen + 1u64
+            x
+        }
+        t.at = t.at + 1u64
+        v
+    } else {
+        let n: u64 = span + 1u64
+        let v: u64 = if t.mode is Mode.StrictReplay {
+            t.drift(0u64)
+            if t.max_draws == 0u64 || t.dlen < t.max_draws { t.draws.push(0u64); t.dlen = t.dlen + 1u64 }
+            0u64
+        } else {
+            let x: u64 = if t.mode is Mode.Explore && t.zeros_only { 0u64 } else { rng_below(mut t, n) }
+            t.draws.push(x)
+            t.dlen = t.dlen + 1u64
+            x
+        }
+        t.at = t.at + 1u64
+        v
+    }
+    lo + off
+}
+
+/// A signed choice in `lo..=hi`, identical to `std.Tape.int_span`.
+@inline(always)
+pub fn Tape.int_span(mut t: Tape, lo: i64, hi: i64) -> i64 requires lo <= hi {
+    let span: u64 = hi.to_u64().wrapping_sub(lo.to_u64())
+    if lo >= 0i64 {
+        let off: u64 = if span == std.u64.MAX { t.pick_any() } else { t.pick(span + 1u64) }
+        lo.to_u64().wrapping_add(off).to_i64()
+    } else if hi <= 0i64 {
+        let off: u64 = if span == std.u64.MAX { t.pick_any() } else { t.pick(span + 1u64) }
+        hi.to_u64().wrapping_sub(off).to_i64()
+    } else {
+        let pos: u64 = hi.to_u64()
+        let neg: u64 = 0u64.wrapping_sub(lo.to_u64())
+        let m: u64 = std.num.min<u64>(pos, neg)
+        let both: u64 = m << 1u64
+        let off: u64 = if span == std.u64.MAX { t.pick_any() } else { t.pick(span + 1u64) }
+        if off == 0u64 {
+            0i64
+        } else if off <= both {
+            if (off & 1u64) != 0u64 {
+                ((off >> 1u64) + 1u64).to_i64()
+            } else {
+                0u64.wrapping_sub(off >> 1u64).to_i64()
+            }
+        } else {
+            let mag: u64 = m.wrapping_add(off - both)
+            if pos > neg { mag.to_i64() } else { 0u64.wrapping_sub(mag).to_i64() }
+        }
+    }
+}
+
+/// Draws a boolean choice, identical to `std.Tape.bool`.
+@inline(always)
+pub fn Tape.bool(mut t: Tape) -> bool {
+    t.pick(2u64) != 0u64
+}
+
+/// Draws whether to enter a nested value, identical to `std.Tape.enter`.
+@inline(always)
+pub fn Tape.enter(mut t: Tape) -> bool {
+    let go: bool = t.pick(2u64) != 0u64
+    if go { t.depth = t.depth + 1u64 }
+    go
+}
+
+/// Steps back out of a nested value, identical to `std.Tape.leave`.
+@inline(always)
+pub fn Tape.leave(mut t: Tape) {
+    if t.depth > 0u64 { t.depth = t.depth - 1u64 }
+}
+
+/// Marks this run as rejected when `cond` is `false`, identical to `std.Tape.assume`.
+@inline(always)
+pub fn Tape.assume(mut t: Tape, cond: bool) {
+    if !cond { t.reject() }
+}
+
+/// Marks this run as rejected, identical to `std.Tape.reject`.
+@inline(always)
+pub fn Tape.reject(mut t: Tape) {
+    t.rejected = true
+}
+
+/// Whether the run was marked rejected.
+pub fn Tape.rejected(t: Tape) -> bool { t.rejected }
+
+/// Records one collection element's draw span, identical to `std.Tape.mark`.
+@inline(always)
+pub fn Tape.mark(mut t: Tape, len_slot: u64, start: u64) {
+    t.spans.push(Span { len_slot: len_slot, start: start, end: t.at })
+}
+
+/// Steps the nesting depth up by one without drawing, identical to `std.Tape.step_in`.
+pub fn Tape.step_in(mut t: Tape) {
+    t.depth = t.depth + 1u64
+}
+
+/// Sets an upper bound on EOF recording for strict replay, identical to `std.Tape.set_draw_limit`.
+pub fn Tape.set_draw_limit(mut t: Tape, limit: u64) {
+    t.max_draws = limit
+    t.draw_limit_triggered = false
+}
+
+/// Whether the next draw would reach or pass the draw limit, identical to `std.Tape.draw_limit_hit`.
+pub fn Tape.draw_limit_hit(mut t: Tape) -> bool {
+    if t.max_draws > 0u64 && t.at >= t.max_draws {
+        t.draw_limit_triggered = true
+        true
+    } else {
+        false
+    }
+}
+
+/// The common draw surface a target uses; implemented for `std.Tape` (delegating to std) and for
+/// `coag.tape.Tape` so a differential-test driver and target helpers can run on either tape.
+pub trait Source {
+    fn pick(mut t: Self, n: u64) -> u64;
+    fn pick_any(mut t: Self) -> u64;
+    fn uint_span(mut t: Self, lo: u64, hi: u64) -> u64;
+    fn int_span(mut t: Self, lo: i64, hi: i64) -> i64;
+    fn bool(mut t: Self) -> bool;
+    fn enter(mut t: Self) -> bool;
+    fn leave(mut t: Self);
+    fn assume(mut t: Self, cond: bool);
+    fn reject(mut t: Self);
+    fn mark(mut t: Self, len_slot: u64, start: u64);
+    fn step_in(mut t: Self);
+    fn set_draw_limit(mut t: Self, limit: u64);
+    fn draw_limit_hit(mut t: Self) -> bool;
+}
+
+impl Source for std.Tape {
+    @inline(always)
+    fn pick(mut t: std.Tape, n: u64) -> u64 { t.pick(n) }
+    @inline(always)
+    fn pick_any(mut t: std.Tape) -> u64 { t.pick_any() }
+    @inline(always)
+    fn uint_span(mut t: std.Tape, lo: u64, hi: u64) -> u64 { t.uint_span(lo, hi) }
+    @inline(always)
+    fn int_span(mut t: std.Tape, lo: i64, hi: i64) -> i64 { t.int_span(lo, hi) }
+    @inline(always)
+    fn bool(mut t: std.Tape) -> bool { t.bool() }
+    @inline(always)
+    fn enter(mut t: std.Tape) -> bool { t.enter() }
+    @inline(always)
+    fn leave(mut t: std.Tape) { t.leave() }
+    @inline(always)
+    fn assume(mut t: std.Tape, cond: bool) { t.assume(cond) }
+    @inline(always)
+    fn reject(mut t: std.Tape) { t.reject() }
+    @inline(always)
+    fn mark(mut t: std.Tape, len_slot: u64, start: u64) { t.mark(len_slot, start) }
+    @inline(always)
+    fn step_in(mut t: std.Tape) { t.step_in() }
+    @inline(always)
+    fn set_draw_limit(mut t: std.Tape, limit: u64) { t.set_draw_limit(limit) }
+    @inline(always)
+    fn draw_limit_hit(mut t: std.Tape) -> bool { t.draw_limit_hit() }
+}
+
+impl Source for coag.tape.Tape {
+    @inline(always)
+    fn pick(mut t: Tape, n: u64) -> u64 { t.pick(n) }
+    @inline(always)
+    fn pick_any(mut t: Tape) -> u64 { t.pick_any() }
+    @inline(always)
+    fn uint_span(mut t: Tape, lo: u64, hi: u64) -> u64 { t.uint_span(lo, hi) }
+    @inline(always)
+    fn int_span(mut t: Tape, lo: i64, hi: i64) -> i64 { t.int_span(lo, hi) }
+    @inline(always)
+    fn bool(mut t: Tape) -> bool { t.bool() }
+    @inline(always)
+    fn enter(mut t: Tape) -> bool { t.enter() }
+    @inline(always)
+    fn leave(mut t: Tape) { t.leave() }
+    @inline(always)
+    fn assume(mut t: Tape, cond: bool) { t.assume(cond) }
+    @inline(always)
+    fn reject(mut t: Tape) { t.reject() }
+    @inline(always)
+    fn mark(mut t: Tape, len_slot: u64, start: u64) { t.mark(len_slot, start) }
+    @inline(always)
+    fn step_in(mut t: Tape) { t.step_in() }
+    @inline(always)
+    fn set_draw_limit(mut t: Tape, limit: u64) { t.set_draw_limit(limit) }
+    @inline(always)
+    fn draw_limit_hit(mut t: Tape) -> bool { t.draw_limit_hit() }
+}
+
+/// Materialises this tape's starting state as a `std.Tape` for the default fast-hook fallback: a
+/// fresh Explore tape keeps its seed, a shrink/strict replay keeps its draws.
+pub fn Tape.materialise(t: Tape) -> std.Tape {
+    if t.mode is Mode.StrictReplay {
+        std.Tape.replaying_strict(t.draws)
+    } else if t.mode is Mode.ShrinkCandidate {
+        std.Tape.replaying(t.draws)
+    } else {
+        std.tape.fresh(t.rng_state)
+    }
+}
+
+/// Replaces `t`'s record with the used draws a materialised `std.Tape` reported, so a fallback
+/// run leaves `t.used_view()` identical to `std.Tape.used_draws`.
+pub fn Tape.adopt_used(mut t: Tape, used: Vec<u64>) {
+    t.draws.clear()
+    for i in 0..used.len() { t.draws.push(used[i]) }
+    t.dlen = used.len()
+    t.spans.clear()
+    t.at = t.dlen
+    t.mode = Mode.ShrinkCandidate
+    t.bad = Option.None
+}

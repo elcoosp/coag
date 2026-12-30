@@ -44,6 +44,7 @@ priv fn g39_sources() -> Vec<str> {
     v.push("cli/api/report.blood")
     v.push("cli/api/bench.blood")
     v.push("cli/main.blood")
+    v.push("tape/tape.blood")
     v
 }
 
@@ -58,6 +59,7 @@ priv fn g39_module(path: str) -> str {
     if path.starts_with("report/") { return "coag.report" }
     if path.starts_with("cli/api/") { return "coag.cli.api" }
     if path.starts_with("cli/") { return "coag.cli" }
+    if path.starts_with("tape/") { return "coag.tape" }
     ""
 }
 
@@ -196,7 +198,7 @@ test "gate G39 the invariant registry parses with non-empty rows, valid tiers, t
         }
         assert t0 + t1 + t2 + t3 + t4 == reg.invariants.len()
         assert t4 == t4_justified
-        assert reg.invariants.len() == 45u64
+        assert reg.invariants.len() == 46u64
     }
 }
 
@@ -248,7 +250,7 @@ test "gate G39 every invariant's gate and artifact exist in the tree and the SPE
             assert artifact.len() > 0u64
             assert std.text.contains(spec, inv.id)
         }
-        assert std.text.contains(spec, "Registry: 45 invariants (7 T0, 1 T2, 37 T4, 0 T1/T3)")
+        assert std.text.contains(spec, "Registry: 46 invariants (7 T0, 1 T2, 38 T4, 0 T1/T3)")
     }
 }
 
@@ -262,7 +264,7 @@ test "gate G39 invariant ids are unique and every family is present" {
             assert !g39_has(seen.view_of(), id)
             seen.push(id)
         }
-        let families: Vec<str> = ["COR", "CAM", "SCH", "COV", "FIT", "GRM", "RPT", "CLI", "FAC"]
+        let families: Vec<str> = ["COR", "CAM", "SCH", "COV", "FIT", "GRM", "RPT", "CLI", "FAC", "TAPE"]
         for f in 0..families.len() {
             let prefix: str = "${families[f]}-"
             let found: bool = for j in 0..seen.len() {

@@ -1,0 +1,209 @@
+namespace coag.tape
+
+priv fn test_mix(a: u64, b: u64) -> u64 {
+    a.wrapping_mul(0x9E37_79B9_7F4A_7C15u64).wrapping_add(b)
+}
+
+priv fn span_lo(k: u64) -> u64 {
+    let r: u64 = k % 4u64
+    if r == 0u64 { 1u64 } else if r == 1u64 { 0u64 } else if r == 2u64 { 1000u64 } else { 0u64 }
+}
+
+priv fn span_hi(k: u64, lo: u64) -> u64 {
+    let r: u64 = k % 5u64
+    if r == 0u64 { lo + 1u64 }
+    else if r == 1u64 { lo + 7u64 }
+    else if r == 2u64 { lo + 100u64 }
+    else if r == 3u64 { std.u64.MAX }
+    else { lo + 3u64 }
+}
+
+priv fn signed_lo(k: u64) -> i64 {
+    let r: u64 = k % 5u64
+    if r == 0u64 { -5i64 }
+    else if r == 1u64 { 0i64 }
+    else if r == 2u64 { -100i64 }
+    else if r == 3u64 { 3i64 }
+    else { -1i64 }
+}
+
+priv fn signed_hi(k: u64, lo: i64) -> i64 {
+    let r: u64 = k % 5u64
+    if r == 0u64 { lo + 10i64 }
+    else if r == 1u64 { 10i64 }
+    else if r == 2u64 { -10i64 }
+    else if r == 3u64 { 100i64 }
+    else { 0i64 }
+}
+
+/// Drives both tapes through the same generated sequence and folds every observed value into a
+/// hash; `state` selects the operation shapes and `seed` the tape seed.
+priv fn drive<T: Source>(mut t: T, seed: u64, ops: u64, mode: u64) -> u64 {
+    let h: u64 = 0x1234_5678_9ABC_DEF0u64
+    let k: u64 = 0u64
+    while k < ops {
+        let r1: u64 = std.rand.splitmix_word(seed ^ 0xA5A5_5A5Au64, k * 4u64 + 1u64)
+        let r2: u64 = std.rand.splitmix_word(seed ^ 0xA5A5_5A5Au64, k * 4u64 + 2u64)
+        let op: u64 = if mode == 1u64 { (r1 % 6u64) } else { (r1 % 14u64) }
+        if op == 0u64 {
+            let n: u64 = 1u64 + (r2 % 9u64)
+            h = test_mix(h, t.pick(n))
+        } else if op == 1u64 {
+            let lo: u64 = span_lo(r2)
+            let hi: u64 = span_hi(r2, lo)
+            h = test_mix(h, t.uint_span(lo, hi))
+        } else if op == 2u64 {
+            let lo: i64 = signed_lo(r2)
+            let hi: i64 = signed_hi(r2, lo)
+            h = test_mix(h, t.int_span(lo, hi).to_u64())
+        } else if op == 3u64 {
+            h = test_mix(h, if t.bool() { 1u64 } else { 0u64 })
+        } else if op == 4u64 {
+            h = test_mix(h, t.pick_any())
+        } else if op == 5u64 {
+            let go: bool = t.enter()
+            h = test_mix(h, if go { 1u64 } else { 0u64 })
+            if go { t.leave() }
+        } else if op == 6u64 {
+            t.step_in()
+            t.leave()
+            h = test_mix(h, 7u64)
+        } else if op == 7u64 {
+            t.assume((r2 & 3u64) != 0u64)
+            h = test_mix(h, 11u64)
+        } else if op == 8u64 {
+            t.mark(k, k)
+            h = test_mix(h, 13u64)
+        } else if op == 9u64 {
+            t.set_draw_limit(r2 % 5u64)
+            h = test_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+        } else if op == 10u64 {
+            if (r2 & 1u64) == 0u64 { t.reject() }
+            h = test_mix(h, 17u64)
+        } else if op == 11u64 {
+            let n: u64 = 1u64 << (r2 % 20u64)
+            h = test_mix(h, t.pick(n))
+        } else if op == 12u64 {
+            h = test_mix(h, t.uint_span(0u64, std.u64.MAX))
+        } else {
+            let v: i64 = t.int_span(-1000000i64, 1000000i64)
+            h = test_mix(h, v.to_u64())
+        }
+        k += 1u64
+    }
+    h
+}
+
+priv fn make_draws(seed: u64, n: u64, wild: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = 0u64
+    while i < n {
+        let x: u64 = std.rand.splitmix_word(seed ^ 0x1357_9BDFu64, i + 1u64)
+        if wild { out.push(x % 16u64) } else { out.push(x) }
+        i += 1u64
+    }
+    out
+}
+
+test "coag.tape fresh tape matches std.Tape draw for draw across seeds and operations" {
+    let seed: u64 = 0u64
+    while seed < 128u64 {
+        let a: std.Tape = std.tape.fresh(seed)
+        let ha: u64 = drive(mut a, seed, 48u64, 0u64)
+        let b: Tape = Tape.fresh(seed)
+        let hb: u64 = drive(mut b, seed, 48u64, 0u64)
+        assert ha == hb
+        assert std.Tape.used_draws(a) == Tape.used_draws(b)
+        assert std.Tape.used_draws(a) == std.slice.to_vec(Tape.used_view(b))
+        assert a.pick(3u64) == b.pick(3u64)
+        assert std.Tape.used_draws(a) == Tape.used_draws(b)
+        seed += 1u64
+    }
+}
+
+test "coag.tape replaying tape matches std.Tape clamping and past-record draws" {
+    let seed: u64 = 0u64
+    while seed < 128u64 {
+        let n: u64 = seed % 17u64
+        let raw: Vec<u64> = make_draws(seed, n, (seed & 1u64) == 1u64)
+        let a: std.Tape = std.Tape.replaying(std.slice.to_vec(raw.view_of()))
+        let ha: u64 = drive(mut a, seed, 40u64, 0u64)
+        let b: Tape = Tape.replaying(raw)
+        let hb: u64 = drive(mut b, seed, 40u64, 0u64)
+        assert ha == hb
+        assert std.Tape.used_draws(a) == Tape.used_draws(b)
+        seed += 1u64
+    }
+}
+
+test "coag.tape strict replay matches std.Tape drift sentences and used draws" {
+    let seed: u64 = 0u64
+    while seed < 128u64 {
+        let n: u64 = seed % 13u64
+        let raw: Vec<u64> = make_draws(seed, n, (seed & 1u64) == 1u64)
+        let a: std.Tape = std.Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
+        let ha: u64 = drive(mut a, seed, 24u64, 1u64)
+        let b: Tape = Tape.replaying_strict(raw)
+        let hb: u64 = drive(mut b, seed, 24u64, 1u64)
+        assert ha == hb
+        assert std.Tape.used_draws(a) == Tape.used_draws(b)
+        assert std.tape.check_exact(a) == Tape.check_exact(b)
+        assert Tape.exact(b) == (std.tape.check_exact(a) is .None)
+        seed += 1u64
+    }
+}
+
+test "coag.tape reset in place equals fresh construction and reuses its buffer" {
+    let t: Tape = Tape.fresh(0u64)
+    let seed: u64 = 0u64
+    while seed < 64u64 {
+        t.reset_fresh(seed)
+        let h1: u64 = drive(mut t, seed, 32u64, 0u64)
+        let c: Tape = Tape.fresh(seed)
+        let h2: u64 = drive(mut c, seed, 32u64, 0u64)
+        assert h1 == h2
+        assert Tape.used_draws(t) == Tape.used_draws(c)
+        let raw: Vec<u64> = make_draws(seed, seed % 15u64, true)
+        t.replay_into(raw.view_of())
+        let h3: u64 = drive(mut t, seed, 30u64, 0u64)
+        let r: Tape = Tape.replaying(std.slice.to_vec(raw.view_of()))
+        let h4: u64 = drive(mut r, seed, 30u64, 0u64)
+        assert h3 == h4
+        assert Tape.used_draws(t) == Tape.used_draws(r)
+        seed += 1u64
+    }
+}
+
+test "coag.tape used_into reuses its output buffer and matches used_draws" {
+    let t: Tape = Tape.fresh(99u64)
+    let _ = t.uint_span(0u64, 1000u64)
+    let _ = t.pick(7u64)
+    let out: Vec<u64> = Vec.with_capacity(8u64)
+    t.used_into(mut out)
+    assert out.len() == 2u64
+    assert out[0u64] == Tape.used_view(t)[0u64]
+    let cap: u64 = out.cap()
+    t.reset_fresh(100u64)
+    let _ = t.pick(5u64)
+    t.used_into(mut out)
+    assert out.len() == 1u64
+    assert out.cap() == cap
+}
+
+@budget(max_heap_allocs: 0)
+priv fn hot_draw_record(mut t: Tape, mut out: Vec<u64>) -> u64 {
+    let a: u64 = t.uint_span(0u64, 100u64)
+    let b: u64 = t.uint_span(1u64, 4u64)
+    let c: u64 = t.pick_any()
+    t.used_into(mut out)
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(out.len())
+}
+
+test "coag.tape warm replay draws and used_into allocate nothing" {
+    let raw: Vec<u64> = [3u64, 2u64, 42u64]
+    let t: Tape = Tape.replaying(raw)
+    let out: Vec<u64> = Vec.with_capacity(8u64)
+    let h: u64 = hot_draw_record(mut t, mut out)
+    assert out.len() == 3u64
+    assert h > 0u64
+}

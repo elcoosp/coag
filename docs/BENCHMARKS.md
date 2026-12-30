@@ -101,6 +101,17 @@ coverage floor 4,560,566 exec/s (1.7× the campaign rate). The coverage-collecti
 still pays fewer costs because the campaign keeps mutation, tape replay and coordinator folding;
 the upstream `std.Tape` clone accounts for the remaining gap (evidence/G48.md).
 
+Post-R49 note (experiment branch `exp-fast-tape`): `coag.tape.Tape` is a coalesced owned draw
+buffer reused across executions (`replay_swap` moves the mutated candidate vector in without copying;
+`used_view`/`used_into` avoid a fresh record allocation). Behind the additive
+`Target.fast_tape` hook it matches `std.Tape` draw for draw (gate G49 differential corpus) and, in
+an optimized build (`blood test --release`), lifts the 1-worker corpus-on campaign 1.50× over the
+same campaign running the `std.Tape` path (27,088,158 vs 18,018,018 exec/s in the same ABBA window;
+evidence/G49.md). In the default dev test build the user tape package is unoptimized while the
+stdlib store is precompiled optimized, so the fast tape's draw path is slower there and the gate's
+3,000,000 exec/s floor is only met under `--release`; this is recorded as an honest gap. The
+headline dev-build table above is unchanged.
+
 Post-R47 note: R47 samples the monotonic clock once per 64 executions when there is no wall
 deadline and the per-exec bound is at least one second (the per-exec guard still trips when a
 64-execution window exceeds the bound, and smaller bounds keep the exact per-exec clock),

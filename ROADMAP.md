@@ -60,6 +60,7 @@ rows:
   - id: R46 status: done gate: G46 deps: [R2, R5, R35, R40, R42, R43, R44]  est_agent_days: 0.5  lane: campaign  # fourth coordinator overhead pass and setup-cost cut
   - id: R47 status: gated gate: G47 deps: [R2, R5, R35, R40, R42, R43, R44, R46]  est_agent_days: 0.5  lane: campaign  # fifth coordinator overhead pass: clock sampling and per-exec front-end
   - id: R48 status: gated gate: G48 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47]  est_agent_days: 0.5  lane: campaign  # pooled Target contract: reuse tape and edge buffers
+  - id: R49 status: gated gate: G49 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48]  est_agent_days: 1  lane: campaign  # experiment: coag-owned fast tape behind additive Target opt-in (branch exp-fast-tape, not merged)
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -937,3 +938,24 @@ the pooled target produces the same edges as the unpooled `run` path, and the ca
 serially replayable. It skips only under the documented >= 120% host spread and fails on zero
 work. Numbers, ABBA pairs against both baselines, load and the floor analysis are in
 `evidence/G48.md`.
+
+## R49 — experiment: coag-owned fast tape to beat the stdlib tape (branch `exp-fast-tape`)
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47, R48. **Est:** 1 agent-day. **Lane:** campaign
+(`tape/tape.blood`, `campaign/campaign.blood`, `cli/api/bench.blood`, `gates/g49.blood`,
+`evidence/G49.md`). Experiment branch only; not merged to `main`.
+
+`coag.tape.Tape` owns its draw buffer, exposes the same draw surface as `std.Tape` through the
+`coag.tape.Source` trait, resets/replays in place (`reset_fresh`, `replay_into`, `replay_swap`,
+`replay_strict_into`), and returns its consumed prefix without allocating (`used_view`, `used_into`).
+The additive `Target.fast_tape` / `run_fast` / `run_pooled_fast` hook defaults to `false`, so every
+existing target keeps the `std.Tape` contract; `BenchTarget` opts in and the single-worker campaign
+loop reuses one tape per round. Differential evidence against `std.Tape` (seeds, operation shapes,
+clamping, strict drift sentences, used draws) is in `tape/tape_tests.blood` and gate G49.
+
+**Gate G49** — `blood test --release -k 'gate G49'`: the fast-tape 1-worker corpus-on campaign
+reaches >= 3,000,000 exec/s with >= 37 novel edges and a non-empty corpus; the fast tape matches
+`std.Tape` draw for draw, and fast-path witnesses/FailureIds/strict replays match the std path at
+1/4/8 workers. The timing cell skips only under the documented >= 120% host spread. The gate's
+timing floor is run in release mode because dev builds compile coag unoptimized while the stdlib
+store is precompiled optimized (evidence/G49.md records both modes).
