@@ -1,6 +1,6 @@
 Package {
     name: "coag.cov"
-    version: "0.2.5"
+    version: "0.2.6"
     caps: [.Fs]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [Dep { name: "coag.corpus", caps: [.Fs] }, Dep { name: "verify", source: .Blood }]

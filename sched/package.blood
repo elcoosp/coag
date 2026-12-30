@@ -1,6 +1,6 @@
 Package {
     name: "coag.sched"
-    version: "0.2.5"
+    version: "0.2.6"
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [Dep { name: "verify", source: .Blood }]

@@ -2,7 +2,7 @@
 /// parallel, coverage-guided, schedule-exploring campaigns.
 Package {
     name: "coag"
-    version: "0.2.5"
+    version: "0.2.6"
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     test_deps: [

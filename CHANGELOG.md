@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.6 — 2026-12-30
+
+R47 overhead pass 5.
+
+### Changed
+
+- Campaign clock sampling is amortised: one \`Timer.elapsed_ns()\` per 64 executions when no
+  deadline is set and \`exec_timeout_ns >= 1 s\`; tighter bounds keep the exact per-exec clock.
+- Hit tallies are folded once per pick instead of per execution; a campaign-wide parent cache keyed
+  by corpus record id computes draws and widths once; loop-invariant option loads hoisted.
+- ABBA gate G47: 1-worker corpus-on **2,227,377 -> 2,346,613 exec/s** (1.05x); gate pass 2,360,809;
+  4.3x behind the plain native driver, 1.9x the coverage-collecting floor.
+
 ## v0.2.5 — 2026-12-30
 
 R46 overhead pass 4 on top of the 0.0.28 migration.
