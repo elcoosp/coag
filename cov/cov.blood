@@ -147,6 +147,11 @@ pub fn EdgeMap.novel_slots(m: EdgeMap) -> [u32] { m.novel.view_of() }
 /// The raw representative count whose bucket class is `cls` (the inverse of `bucket` on the
 /// bucket-class representatives `1..=8`).
 @inline
+priv fn class_bit(cls: u8) -> u64 {
+    let c: u8 = if cls > 8u8 { 8u8 } else { cls }
+    1u64 << c.to_u64()
+}
+
 priv fn bucket_class_count(cls: u8) -> u8 {
     if cls <= 4u8 { cls }
     else if cls == 5u8 { 8u8 }
@@ -200,7 +205,7 @@ pub fn EdgeMap.commit_marked(mut m: EdgeMap, touched: [u32], mut marks: Vec<u8>,
         if coag.cov.commit_one(mut m, s, cls) {
             novel_out.push(s)
             novel += 1u64
-            mask = mask | coag.cov.class_bit(cls)
+            mask = mask | (class_bit(cls))
         }
     }
     (novel, mask)
@@ -222,7 +227,7 @@ pub fn EdgeMap.commit_uniform_slots(
     let c: u8 = if cls > 8u8 { 8u8 } else { cls }
     let raw: u8 = bucket_class_count(c)
     if raw == 0u8 { return (0u64, 0u64) }
-    let bit: u64 = coag.cov.class_bit(cls)
+    let bit: u64 = class_bit(cls)
     let novel: u64 = 0u64
     let mask: u64 = 0u64
     let bits: [u8] = m.bits.view_of_mut()
@@ -245,14 +250,6 @@ pub fn EdgeMap.commit_uniform_slots(
 /// once with their highest class, and each newly covered slot is appended to `novel_out` in
 /// first-seen order. Returns `(novel_edges, class_mask)` with bit `cls` set when an edge rose to
 /// class `cls`, exactly as normalising the list and calling `commit_bucket` per slot would.
-/// The class bit for a bucket class, clamped to the valid `1..=8` range so a hostile bucket
-/// value cannot shift a `u64` out of bounds.
-@inline
-priv fn class_bit(cls: u8) -> u64 {
-    let c: u8 = if cls > 8u8 { 8u8 } else { cls }
-    1u64 << c.to_u64()
-}
-
 @inline(always)
 pub fn EdgeMap.commit_edges(
     mut m: EdgeMap,
@@ -265,7 +262,7 @@ pub fn EdgeMap.commit_edges(
         let first: u8 = edges[0u64].bucket
         let c: u8 = if first > 8u8 { 8u8 } else { first }
         let raw: u8 = bucket_class_count(c)
-        let bit: u64 = coag.cov.class_bit(c)
+        let bit: u64 = class_bit(c)
         let base_len: u64 = novel_out.len()
         let bits: [u8] = m.bits.view_of_mut()
         let old_slot: [u32; 8] = [0u32; 8]
@@ -333,7 +330,7 @@ pub fn EdgeMap.commit_edges(
             let cls: u8 = c8[j]
             if coag.cov.commit_one(mut m, s8[j], cls) {
                 nov2 += 1u64
-                mask2 = mask2 | coag.cov.class_bit(cls)
+                mask2 = mask2 | (class_bit(cls))
                 novel_out.push(s8[j])
             }
         }
@@ -362,7 +359,7 @@ pub fn EdgeMap.commit_edges(
         let cls: u8 = classes[j]
         if coag.cov.commit_one(mut m, slots[j], cls) {
             novel += 1u64
-            mask = mask | coag.cov.class_bit(cls)
+            mask = mask | (class_bit(cls))
             novel_out.push(slots[j])
         }
     }
