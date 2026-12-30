@@ -48,8 +48,14 @@ pub struct EdgeMap {
     priv bits: Vec<u8>,
     priv touched: Vec<u32>,
     priv novel: Vec<u32>,
-    priv hist: [u64; 9],
+    priv hist: Vec<u64>,
     priv covered: u64,
+}
+
+priv fn empty_hist() -> Vec<u64> {
+    let h: Vec<u64> = Vec.with_capacity(9u64)
+    for _ in 0..9u64 { h.push(0u64) }
+    h
 }
 
 pub fn EdgeMap.new() -> EdgeMap {
@@ -58,7 +64,7 @@ pub fn EdgeMap.new() -> EdgeMap {
         bits: Vec.filled(EDGE_SLOTS, 0u8),
         touched: Vec.with_capacity(EDGE_SLOTS),
         novel: Vec.with_capacity(EDGE_SLOTS),
-        hist: [0u64; 9],
+        hist: coag.cov.empty_hist(),
         covered: 0u64,
     }
 }
@@ -68,7 +74,7 @@ pub fn EdgeMap.begin(mut m: EdgeMap) {
     for at in m.touched { m.run[at.to_u64()] = 0u8 }
     m.touched.clear()
     m.novel.clear()
-    m.hist = [0u64; 9]
+    for hi in 0..9u64 { m.hist[hi] = 0u64 }
 }
 
 /// Records one hit on map slot `at` in this run's counters, saturating at 255 (the VM's
@@ -103,7 +109,7 @@ pub fn EdgeMap.discard(mut m: EdgeMap) {
     for at in m.touched { m.run[at.to_u64()] = 0u8 }
     m.touched.clear()
     m.novel.clear()
-    m.hist = [0u64; 9]
+    for hi in 0..9u64 { m.hist[hi] = 0u64 }
 }
 
 /// Folds the finished candidate into committed coverage (the VM's `finish_run`): a slot is newly
@@ -125,8 +131,11 @@ pub fn EdgeMap.finish(mut m: EdgeMap) -> Novelty {
         m.run[i] = 0u8
     }
     m.touched.clear()
-    let histogram = m.hist
-    m.hist = [0u64; 9]
+    let histogram: [u64; 9] = [0u64; 9]
+    for hi in 0..9u64 {
+        histogram[hi] = m.hist[hi]
+        m.hist[hi] = 0u64
+    }
     Novelty { edges: m.novel.len(), histogram, milestones: [] }
 }
 
@@ -161,10 +170,9 @@ priv fn commit_one(mut m: EdgeMap, at: u32, cls: u8) -> bool {
     if raw == 0u8 { return false }
     let was: u8 = m.bits[i]
     if raw <= was { return false }
-    let was_cls: u8 = bucket(was)
     if was == 0u8 { m.covered += 1u64 }
     m.bits[i] = raw
-    c > was_cls
+    true
 }
 
 /// Commits one normalised candidate edge (one slot, its bucket class `cls` in `1..=8`) directly
@@ -203,20 +211,151 @@ pub fn EdgeMap.commit_marked(mut m: EdgeMap, touched: [u32], mut marks: Vec<u8>,
 /// repeated commit of the same class does not rise again. Returns `(novel_edges, class_mask)`
 /// and appends each newly covered slot to `novel_out` in first-seen order. Semantically equal to
 /// normalising the candidate to its max bucket per slot and calling `commit_bucket` per slot.
+@inline(always)
 pub fn EdgeMap.commit_uniform_slots(
     mut m: EdgeMap,
     slots: [u32],
     cls: u8,
     mut novel_out: Vec<u32>,
 ) -> (u64, u64) {
+    if cls == 0u8 { return (0u64, 0u64) }
+    let c: u8 = if cls > 8u8 { 8u8 } else { cls }
+    let raw: u8 = bucket_class_count(c)
+    if raw == 0u8 { return (0u64, 0u64) }
+    let bit: u64 = 1u64 << cls.to_u64()
     let novel: u64 = 0u64
     let mask: u64 = 0u64
+    let bits: [u8] = m.bits.view_of_mut()
     for at in slots {
-        if at.to_u64() >= EDGE_SLOTS { continue }
-        if coag.cov.commit_one(mut m, at, cls) {
+        let i: u64 = at.to_u64()
+        if i >= EDGE_SLOTS { continue }
+        let was: u8 = bits[i]
+        if raw <= was { continue }
+        if was == 0u8 { m.covered += 1u64 }
+        bits[i] = raw
+        novel += 1u64
+        mask = mask | bit
+        novel_out.push(at)
+    }
+    (novel, mask)
+}
+
+/// Commits one candidate's raw edge list directly into committed coverage, deduplicated to the
+/// max bucket class per slot: bucket-0 and out-of-map edges are ignored, duplicate slots commit
+/// once with their highest class, and each newly covered slot is appended to `novel_out` in
+/// first-seen order. Returns `(novel_edges, class_mask)` with bit `cls` set when an edge rose to
+/// class `cls`, exactly as normalising the list and calling `commit_bucket` per slot would.
+@inline(always)
+pub fn EdgeMap.commit_edges(
+    mut m: EdgeMap,
+    edges: [coag.corpus.EdgeBucket],
+    mut novel_out: Vec<u32>,
+) -> (u64, u64) {
+    let n: u64 = edges.len()
+    if n == 0u64 { return (0u64, 0u64) }
+    if n <= 8u64 {
+        let first: u8 = edges[0u64].bucket
+        let c: u8 = if first > 8u8 { 8u8 } else { first }
+        let raw: u8 = bucket_class_count(c)
+        let bit: u64 = 1u64 << first.to_u64()
+        let base_len: u64 = novel_out.len()
+        let bits: [u8] = m.bits.view_of_mut()
+        let old_slot: [u32; 8] = [0u32; 8]
+        let old_was: [u8; 8] = [0u8; 8]
+        let n_old: u64 = 0u64
+        let novel: u64 = 0u64
+        let mask: u64 = 0u64
+        let mixed: bool = false
+        let i: u64 = 0u64
+        while i < n {
+            let e: coag.corpus.EdgeBucket = edges[i]
+            if e.bucket != first {
+                mixed = true
+                break
+            }
+            i += 1u64
+            if raw == 0u8 { continue }
+            let idx: u64 = e.slot.to_u64()
+            if idx >= EDGE_SLOTS { continue }
+            let was: u8 = bits[idx]
+            if raw <= was { continue }
+            old_slot[n_old] = e.slot
+            old_was[n_old] = was
+            n_old += 1u64
+            if was == 0u8 { m.covered += 1u64 }
+            bits[idx] = raw
+            novel += 1u64
+            mask = mask | bit
+            novel_out.push(e.slot)
+        }
+        if !mixed {
+            return (novel, mask)
+        }
+        let r: u64 = 0u64
+        while r < n_old {
+            let k: u64 = n_old - 1u64 - r
+            let idx: u64 = old_slot[k].to_u64()
+            bits[idx] = old_was[k]
+            if old_was[k] == 0u8 { m.covered -= 1u64 }
+            r += 1u64
+        }
+        novel_out.truncate(base_len)
+        let s8: [u32; 8] = [0u32; 8]
+        let c8: [u8; 8] = [0u8; 8]
+        let nsl: u64 = 0u64
+        for j in 0..n {
+            let e: coag.corpus.EdgeBucket = edges[j]
+            if e.bucket > 0u8 && e.slot.to_u64() < EDGE_SLOTS {
+                let at: Option<u64> = for q in 0..nsl {
+                    if s8[q] == e.slot { break .Some(q) }
+                } else { .None }
+                match at {
+                    .Some(q) => if e.bucket > c8[q] { c8[q] = e.bucket },
+                    .None => {
+                        s8[nsl] = e.slot
+                        c8[nsl] = e.bucket
+                        nsl += 1u64
+                    },
+                }
+            }
+        }
+        let nov2: u64 = 0u64
+        let mask2: u64 = 0u64
+        for j in 0..nsl {
+            let cls: u8 = c8[j]
+            if coag.cov.commit_one(mut m, s8[j], cls) {
+                nov2 += 1u64
+                mask2 = mask2 | (1u64 << cls.to_u64())
+                novel_out.push(s8[j])
+            }
+        }
+        return (nov2, mask2)
+    }
+    let slots: Vec<u32> = []
+    let classes: Vec<u8> = []
+    for i in 0..n {
+        let e: coag.corpus.EdgeBucket = edges[i]
+        if e.bucket > 0u8 && e.slot.to_u64() < EDGE_SLOTS {
+            let at: Option<u64> = for j in 0..slots.len() {
+                if slots[j] == e.slot { break .Some(j) }
+            } else { .None }
+            match at {
+                .Some(j) => if e.bucket > classes[j] { classes[j] = e.bucket },
+                .None => {
+                    slots.push(e.slot)
+                    classes.push(e.bucket)
+                },
+            }
+        }
+    }
+    let novel: u64 = 0u64
+    let mask: u64 = 0u64
+    for j in 0..slots.len() {
+        let cls: u8 = classes[j]
+        if coag.cov.commit_one(mut m, slots[j], cls) {
             novel += 1u64
             mask = mask | (1u64 << cls.to_u64())
-            novel_out.push(at)
+            novel_out.push(slots[j])
         }
     }
     (novel, mask)

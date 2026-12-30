@@ -88,6 +88,7 @@
       "justification": "The set-cover input space is unbounded in store size; today the residue is permutation tests, and T2 is a bounded-exhaustive small-domain set-cover model.",
       "apis": [
         "coag.corpus.Store.ids",
+        "coag.corpus.Store.fingerprint",
         "coag.corpus.Store.minimise",
         "coag.corpus.Slots",
         "coag.corpus.Minimised",
@@ -435,7 +436,8 @@
         "coag.cov.EdgeMap.covered",
         "coag.cov.EdgeMap.commit_bucket",
         "coag.cov.EdgeMap.commit_marked",
-        "coag.cov.EdgeMap.commit_uniform_slots"
+        "coag.cov.EdgeMap.commit_uniform_slots",
+        "coag.cov.EdgeMap.commit_edges"
       ]
     },
     {
@@ -528,7 +530,8 @@
         "coag.fit.next",
         "coag.fit.record",
         "coag.fit.Fit.record_hits",
-        "coag.fit.next_at"
+        "coag.fit.next_at",
+        "coag.fit.plan_round"
       ]
     },
     {
@@ -829,7 +832,8 @@
         "coag.cli.api.bench",
         "coag.cli.api.bench_json_ok",
         "coag.cli.api.BenchTarget",
-        "coag.cli.api.bench_plain"
+        "coag.cli.api.bench_plain",
+        "coag.cli.api.bench_plain_cov"
       ]
     },
     {

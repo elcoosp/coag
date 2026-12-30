@@ -70,6 +70,11 @@ pub struct Store {
     priv next_seg: u32,
     priv ids: Vec<Id>,
     priv records: Vec<Record>,
+    priv ord: Vec<u64>,
+    priv hids: Vec<u64>,
+    priv hord: Vec<u64>,
+    priv tag_lo: u64,
+    priv tag_hi: u64,
     priv bytes_total: u64,
 }
 
@@ -275,6 +280,88 @@ priv fn has_id(ids: [Id], id: Id) -> bool {
     false
 }
 
+/// Inserts the insertion-order index `idx` into the content-id sorted index `ord`.
+priv fn ord_insert(mut ord: Vec<u64>, ids: [Id], idx: u64) {
+    let n: u64 = ord.len()
+    ord.push(idx)
+    let key: Id = ids[idx]
+    let j: u64 = n
+    while j > 0u64 && key < ids[ord[j - 1u64]] {
+        ord[j] = ord[j - 1u64]
+        j -= 1u64
+    }
+    ord[j] = idx
+}
+
+/// Builds the sorted index for an insertion-order id array (length `ids.len()`).
+priv fn build_ord(ids: [Id]) -> Vec<u64> {
+    let ord: Vec<u64> = Vec.with_capacity(ids.len())
+    for i in 0..ids.len() { coag.corpus.ord_insert(mut ord, ids, i) }
+    ord
+}
+
+/// Cheap hash of a content id: two SplitMix mixes of its four packed limb words.
+@inline
+priv fn id_hash(id: Id) -> u64 {
+    let a: u64 = id.limbs[0u64].to_u64() | (id.limbs[1u64].to_u64() << 32u64)
+    let b: u64 = id.limbs[2u64].to_u64() | (id.limbs[3u64].to_u64() << 32u64)
+    let c: u64 = id.limbs[4u64].to_u64() | (id.limbs[5u64].to_u64() << 32u64)
+    let d: u64 = id.limbs[6u64].to_u64() | (id.limbs[7u64].to_u64() << 32u64)
+    std.rand.splitmix_mix(a ^ b) ^ std.rand.splitmix_mix(c ^ d)
+}
+
+/// Inserts the insertion-order index `idx` into the hash-sorted lookup index `hord`.
+priv fn hord_insert(mut hord: Vec<u64>, hids: [u64], ids: [Id], idx: u64) {
+    let n: u64 = hord.len()
+    hord.push(idx)
+    let key: u64 = hids[idx]
+    let key_id: Id = ids[idx]
+    let j: u64 = n
+    while j > 0u64 {
+        let prev: u64 = hord[j - 1u64]
+        let ph: u64 = hids[prev]
+        if ph < key || (ph == key && ids[prev] < key_id) { break }
+        hord[j] = prev
+        j -= 1u64
+    }
+    hord[j] = idx
+}
+
+/// Folds one content-id hash into the store's two-word content fingerprint.
+@inline
+priv fn fold_tag(h: u64, tag_lo: u64, tag_hi: u64) -> (u64, u64) {
+    let h2: u64 = std.rand.splitmix_mix(h ^ 0x9e37_79b9_7f4a_7c15u64)
+    (tag_lo ^ h, (tag_hi ^ h2).wrapping_add(h2))
+}
+
+/// Builds the hash-sorted lookup index for an insertion-order id array.
+priv fn build_hord(ids: [Id], hids: [u64]) -> Vec<u64> {
+    let hord: Vec<u64> = Vec.with_capacity(ids.len())
+    for i in 0..ids.len() { coag.corpus.hord_insert(mut hord, hids, ids, i) }
+    hord
+}
+
+/// Insertion-order index of `id` via binary search over the hash-sorted index, with an exact
+/// id comparison to rule out a hash collision.
+priv fn find_index(s: Store, id: Id) -> Option<u64> {
+    let key: u64 = coag.corpus.id_hash(id)
+    let lo: u64 = 0u64
+    let hi: u64 = s.hord.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        let h: u64 = s.hids[s.hord[mid]]
+        if h < key { lo = mid + 1u64 } else { hi = mid }
+    }
+    let k: u64 = lo
+    while k < s.hord.len() {
+        let at: u64 = s.hord[k]
+        if s.hids[at] != key { break }
+        if s.ids[at] == id { return .Some(at) }
+        k += 1u64
+    }
+    Option.None
+}
+
 priv fn sort_ids(mut xs: Vec<Id>) {
     let i: u64 = 1u64
     while i < xs.len() {
@@ -451,12 +538,28 @@ pub fn coag.corpus.Store.open(options: Options) -> Store needs { std.sys.Fs } fa
     } else {
         0u32
     }
+    let ord: Vec<u64> = coag.corpus.build_ord(ids.view_of())
+    let hids: Vec<u64> = Vec.with_capacity(ids.len())
+    for i in 0..ids.len() { hids.push(coag.corpus.id_hash(ids[i])) }
+    let hord: Vec<u64> = coag.corpus.build_hord(ids.view_of(), hids.view_of())
+    let tag_lo: u64 = 0u64
+    let tag_hi: u64 = 0u64
+    for i in 0..hids.len() {
+        let t: (u64, u64) = coag.corpus.fold_tag(hids[i], tag_lo, tag_hi)
+        tag_lo = t.0
+        tag_hi = t.1
+    }
     Store {
         dir: dir,
         max_entries: options.max_entries,
         next_seg: next_seg,
         ids: ids,
         records: records,
+        ord: ord,
+        hids: hids,
+        hord: hord,
+        tag_lo: tag_lo,
+        tag_hi: tag_hi,
         bytes_total: bytes_total,
     }
 }
@@ -472,7 +575,7 @@ pub fn coag.corpus.Store.put(mut s: Store, move r: Record) -> Id needs { std.sys
     }
     let body: Vec<u8> = coag.corpus.encode(r)
     let id: Id = coag.corpus.id_of(body.view_of())
-    if has_id(s.ids.view_of(), id) { return id }
+    if coag.corpus.find_index(s, id) is .Some { return id }
     if s.ids.len() >= s.max_entries { fail Error.Full }
     let crc: u32 = std.hash.crc32c(body.view_of())
     let frame: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8u64 + body.len())
@@ -482,8 +585,16 @@ pub fn coag.corpus.Store.put(mut s: Store, move r: Record) -> Id needs { std.sys
     let seg: u32 = s.next_seg
     let path: str = "${s.dir}/${seg_file_name(seg)}"
     append_bytes(path, std.bytes.Bytes.view_of(frame))?
+    let idx: u64 = s.ids.len()
     s.records.push(r)
     s.ids.push(id)
+    let h: u64 = coag.corpus.id_hash(id)
+    s.hids.push(h)
+    coag.corpus.ord_insert(mut s.ord, s.ids.view_of(), idx)
+    coag.corpus.hord_insert(mut s.hord, s.hids.view_of(), s.ids.view_of(), idx)
+    let t: (u64, u64) = coag.corpus.fold_tag(h, s.tag_lo, s.tag_hi)
+    s.tag_lo = t.0
+    s.tag_hi = t.1
     s.bytes_total += body.len()
     id
 }
@@ -509,7 +620,7 @@ pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std
         }
         let body: Vec<u8> = coag.corpus.encode(r)
         let id: Id = coag.corpus.id_of(body.view_of())
-        if !has_id(s.ids.view_of(), id) && !has_id(pending_ids.view_of(), id) {
+        if coag.corpus.find_index(s, id) is .None && !has_id(pending_ids.view_of(), id) {
             if s.ids.len() + fresh_idx.len() >= s.max_entries {
                 fail Error.Full
             }
@@ -529,8 +640,16 @@ pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std
     append_bytes(path, std.bytes.Bytes.view_of(frames))?
     let added: u64 = fresh_idx.len()
     for j in 0..fresh_idx.len() {
+        let idx: u64 = s.ids.len()
         s.records.push(coag.corpus.clone_record(rs[fresh_idx[j]]))
         s.ids.push(fresh_ids[j])
+        let h: u64 = coag.corpus.id_hash(fresh_ids[j])
+        s.hids.push(h)
+        coag.corpus.ord_insert(mut s.ord, s.ids.view_of(), idx)
+        coag.corpus.hord_insert(mut s.hord, s.hids.view_of(), s.ids.view_of(), idx)
+        let t: (u64, u64) = coag.corpus.fold_tag(h, s.tag_lo, s.tag_hi)
+        s.tag_lo = t.0
+        s.tag_hi = t.1
     }
     s.bytes_total += added_bytes
     added
@@ -538,17 +657,21 @@ pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std
 
 /// Looks up a record by content id.
 pub fn coag.corpus.Store.get(s: Store, id: Id) -> Option<view Record> {
-    for i in 0..s.ids.len() {
-        if s.ids[i] == id {
-            return Option<view Record>.Some { value: s.records[i] }
-        }
+    match coag.corpus.find_index(s, id) {
+        .Some(i) => Option<view Record>.Some { value: s.records[i] },
+        .None => Option<view Record>.None,
     }
-    Option<view Record>.None
 }
 
 /// Number of distinct records in the store.
 pub fn coag.corpus.Store.len(s: Store) -> u64 {
     s.ids.len()
+}
+
+/// Two-word content fingerprint of the store's distinct ids: equal for the same record set,
+/// used to invalidate cross-store caches without scanning the id list.
+pub fn coag.corpus.Store.fingerprint(s: Store) -> (u64, u64) {
+    (s.tag_lo, s.tag_hi)
 }
 
 /// Total COG1 body bytes of the distinct records in the store (the ledger's `corpus.bytes`).
@@ -563,9 +686,8 @@ pub fn coag.corpus.encoded_len(r: view Record) -> u64 {
 
 /// Every content id in the store, sorted ascending.
 pub fn coag.corpus.Store.ids(s: Store) -> Vec<Id> {
-    let out: Vec<Id> = []
-    for i in 0..s.ids.len() { out.push(s.ids[i]) }
-    sort_ids(mut out)
+    let out: Vec<Id> = Vec.with_capacity(s.ord.len())
+    for i in 0..s.ord.len() { out.push(s.ids[s.ord[i]]) }
     out
 }
 
@@ -707,10 +829,7 @@ pub fn coag.corpus.Store.duplicates(s: Store, failure: u64, sig: TopSig) -> Vec<
 }
 
 priv fn index_of_id(s: Store, id: Id) -> Option<u64> {
-    for i in 0..s.ids.len() {
-        if s.ids[i] == id { return .Some(i) }
-    }
-    Option.None
+    coag.corpus.find_index(s, id)
 }
 
 /// The kept record of a crash-dedup group: the ShortLex smallest draws (`std.tape.shortlex_lt`),

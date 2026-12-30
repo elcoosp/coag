@@ -114,3 +114,24 @@ pub fn coag.cli.api.bench_plain(execs: u64, seed: u64) -> BenchRow needs { std.s
     let per_s: u64 = if elapsed == 0u64 { 0u64 } else { execs * 1_000_000_000u64 / elapsed }
     BenchRow { target: "bench-json-plain", execs: execs, elapsed_ns: elapsed, exec_per_s: per_s, edges: 0u64, corpus_entries: 0u64 }
 }
+
+/// The coverage-collecting bare baseline: the plain driver's property, the same synthetic edge
+/// list, and one `EdgeMap.commit_edges` per iteration, with no corpus, mutation or fitness. It
+/// isolates the cost a coverage-collecting fuzzer cannot avoid from the campaign scheduler.
+pub fn coag.cli.api.bench_plain_cov(execs: u64, seed: u64) -> BenchRow needs { std.sys.Clock } {
+    let timer: std.time.Timer = std.time.Timer.start()
+    let em: coag.cov.EdgeMap = coag.cov.EdgeMap.new()
+    let out: Vec<u32> = []
+    let ok: u64 = 0u64
+    for i in 0..execs {
+        let tape: std.Tape = std.tape.fresh(seed + i)
+        let input: Vec<u8> = bench_draw_input(mut tape)
+        let edges: Vec<coag.corpus.EdgeBucket> = bench_edges(input.view_of())
+        if coag.cli.api.bench_json_ok(input.view_of()) { ok += 1u64 }
+        out.clear()
+        let _r: (u64, u64) = em.commit_edges(edges.view_of(), mut out)
+    }
+    let elapsed: u64 = timer.elapsed_ns()
+    let per_s: u64 = if elapsed == 0u64 { 0u64 } else { execs * 1_000_000_000u64 / elapsed }
+    BenchRow { target: "bench-json-plain-cov", execs: execs, elapsed_ns: elapsed, exec_per_s: per_s, edges: em.covered(), corpus_entries: 0u64 }
+}

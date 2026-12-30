@@ -3,5 +3,5 @@ Package {
     version: "0.2.0"
     caps: [.Fs]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
-    deps: [Dep { name: "coag.corpus", caps: [.Fs] }, Dep { name: "coag.cov" }]
+    deps: [Dep { name: "coag.corpus", caps: [.Fs] }, Dep { name: "coag.cov", caps: [.Fs] }]
 }

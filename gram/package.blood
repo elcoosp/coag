@@ -6,6 +6,6 @@ Package {
     deps: [
         Dep { name: "coag.campaign", caps: [.Fs, .Clock, .Env, .Scheduler] },
         Dep { name: "coag.corpus", caps: [.Fs] },
-        Dep { name: "coag.cov" },
+        Dep { name: "coag.cov", caps: [.Fs] },
     ]
 }
