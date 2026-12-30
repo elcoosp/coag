@@ -23,6 +23,7 @@ trap catching, the `pkg/tui` binding, `@derive(std.SoA)`/SIMD tables) is marked 
 | ADR-010 | `Mode.Dpor` is the offline `coag.sched.explore` path over owned primitives | §6.3 |
 | ADR-011 | deterministic rounds driven by the coordinator; `trial_seed(seed, 0, i)`; `Options.fitness`, `Options.ledger`; `Run.ledger` | §4, §6.2 |
 | ADR-016 | batched corpus append `Store.put_many`; campaign flushes a round's novel records once | §5.1, §6.1 |
+| ADR-021 | pooled target execution: `ExecPool` edge/scratch buffers and the additive `Target.run_pooled` hook | §6.2 |
 
 ---
 
@@ -334,9 +335,18 @@ pub struct coag.campaign.Options {
     pub exec_timeout_ns: u64 = 5_000_000_000, pub fitness: coag.fit.Schedule = .{},
     pub ledger: str = "",                                          // "" = write no ledger line
 }
+pub struct coag.campaign.ExecPool {                                // ADR-021 caller-owned buffers
+    pub edges: Vec<coag.corpus.EdgeBucket>, pub scratch: Vec<u8>,
+}
+pub struct coag.campaign.PooledCoverage {
+    pub failure: Option<Failure>, pub rejected: bool,
+}
 pub trait coag.campaign.Target {                                   // ADR-008 static dispatch
     fn name() -> str;
     fn run(mut tape: std.Tape, mut ctx: Ctx) -> Coverage;
+    fn sim_host() -> bool { false }                                // ADR-012
+    fn run_pooled(mut tape: std.Tape, mut ctx: Ctx, mut pool: ExecPool) -> PooledCoverage;
+                                                                    // default: calls run, moves edges (ADR-021)
 }
 pub struct coag.campaign.Ctx { pub worker: u64, pub iteration: u64, pub seed: u64 }
 pub struct coag.campaign.Coverage {
@@ -363,6 +373,10 @@ Shape (ADR-007, ADR-011):
   they return each trial's draws, edge buckets, and optional failure. The coordinator folds results back in
   global trial-index order through one `coag.cov.EdgeMap`, one `coag.fit.Fit`, and is the *only* writer to
   the store. Batch size and trial indices are independent of `workers`.
+- Each worker owns one `ExecPool` and clears its edge/scratch buffers before every `run_pooled` call, so a
+  pooled target writes its edges into a reusable caller-owned buffer instead of allocating a fresh
+  `Coverage` edge vector per execution. The default `run_pooled` delegates to `run`, so existing targets
+  and the `sim_host` path are unchanged (ADR-021).
 - `Ctx` is derived from the global trial index (`worker: 0`, `iteration: i`, `seed: S`); physical worker ids
   are not exposed. Workers execute through `std.tasks.run_workers` (`Tasks` provided by the caller).
 - Stopping: a `CancelSource` per run; when `stop_on_failure` is set, a worker cancels it on first observed

@@ -16,14 +16,15 @@ same 2,000 executions, both sides native-compiled in the same test binary:
 |---|---|---|---|
 | plain native driver (`coag.cli.api.bench_plain`: fresh tape per iteration, no corpus, no coverage merge, no fitness) | **10,180,292** | 5,752,631 – 10,621,856 | 1.84× |
 | coverage-collecting bare baseline (`coag.cli.api.bench_plain_cov`: plain driver + the target's edge build + `EdgeMap.commit_edges`, no corpus/mutation/fitness) | **4,560,566** | 4,385,964 – 4,735,128 | 1.08× |
-| coag campaign, 1 worker, corpus on (`coag.campaign.run<BenchTarget>`) | **2,346,613** | 2,334,177 – 2,361,740 | 1.01× |
-| ratio (driver ÷ campaign) | **4.3×** | | |
-| ratio (campaign ÷ coverage floor) | **1.9×** | | |
+| coag campaign, 1 worker, corpus on (`coag.campaign.run<BenchTarget>`) | **2,692,848** | 2,674,544 – 2,717,236 | 1.02× |
+| ratio (driver ÷ campaign) | **3.8×** | | |
+| ratio (campaign ÷ coverage floor) | **1.7×** | | |
 
 The plain-driver median is from `blood test -k 'gate G41 ABBA' --show-output` (gate G41, load
-**15.9 → 13.9**). The campaign median is the R47 ABBA (5 pairs, 10 samples per side, the G44
-`one-worker corpus-on` cell, load **5.38 → 5.16**; evidence/G47.md): base `2a5559d` measured
-**2,227,377** exec/s upper median in that window and R47 measured **2,346,613** (1.05×). R46
+**15.9 → 13.9**). The campaign median is the R48 ABBA (5 pairs, 10 samples per side, the G47
+`one-worker corpus-on` cell, load ~27; evidence/G48.md): base `e59b15a` measured **2,359,302**
+exec/s upper median in that window and R48 measured **2,692,848** (1.14×). R47 had moved the
+base from 2,227,377 to **2,346,613** (1.05×, evidence/G47.md). R46
 had moved the base from 1,772,460 to 2,203,754 in its own window (1.24×, evidence/G46.md),
 R44 from 1,489,295 to 1,786,910 (1.20×, evidence/G44.md), and R43 from 1,018,567 to
 1,550,286 (1.52×, evidence/G43.md). The coverage-collecting bare baseline median was captured
@@ -91,6 +92,14 @@ The append-path microbenchmark (`blood profile` workload: 30 puts per fresh stor
 from **0.77–1.00 ms** per round (open/write/close per record) to **0.35–0.38 ms** (one append per
 batch) — 2.2× on the put path. All numbers are snapshots under a shared, loaded host; the gate
 asserts only structural facts, no timing thresholds.
+
+Post-R48 note: R48 adds the additive pooled `Target.run_pooled` hook and caller-owned
+`ExecPool` buffers (ADR-021). `BenchTarget` writes its input and edges into the pool instead of
+allocating a fresh vector per execution, so the campaign median is **2,692,848** exec/s (1.14×
+the 2,359,302 base in the same window; evidence/G48.md), the plain-driver ratio 3.8× and the
+coverage floor 4,560,566 exec/s (1.7× the campaign rate). The coverage-collecting baseline
+still pays fewer costs because the campaign keeps mutation, tape replay and coordinator folding;
+the upstream `std.Tape` clone accounts for the remaining gap (evidence/G48.md).
 
 Post-R47 note: R47 samples the monotonic clock once per 64 executions when there is no wall
 deadline and the per-exec bound is at least one second (the per-exec guard still trips when a

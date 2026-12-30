@@ -142,10 +142,10 @@
     },
     {
       "id": "CAM-01",
-      "statement": "Campaign targets dispatch statically through Target, and run/replay return pkg/verify Proof<Verdict> as the only verdict type; Coverage is built only through pass/hit/fail.",
+      "statement": "Campaign targets dispatch statically through Target, and run/replay return pkg/verify Proof<Verdict> as the only verdict type; Coverage is built only through pass/hit/fail, and the additive pooled hook writes the same edges and decisions into caller-owned ExecPool buffers.",
       "tier": "T0",
       "target": "T0",
-      "mechanism": "static-dispatch trait, type-state Coverage constructors, verify.Proof as the closed verdict type",
+      "mechanism": "static-dispatch trait, type-state Coverage constructors, verify.Proof as the closed verdict type, pooled-vs-run edge equivalence",
       "artifact": "gates/g0.blood",
       "gate": "G0",
       "status": "enforced",
@@ -159,7 +159,9 @@
         "coag.campaign.Coverage.pass",
         "coag.campaign.Coverage.hit",
         "coag.campaign.Coverage.fail",
-        "coag.campaign.Ctx"
+        "coag.campaign.Ctx",
+        "coag.campaign.ExecPool",
+        "coag.campaign.PooledCoverage"
       ]
     },
     {

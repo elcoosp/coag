@@ -139,6 +139,11 @@ kinds `1` and `3` remain reserved wire values.
    (`CancelSource`, polled once per iteration); no target call is made after cancel.
 7. **Trap handling is deferred**: pure Blood cannot catch a native trap, so a trap aborts the process
    (non-zero exit) and never becomes a silent pass.
+8. **Pooled execution is semantics-preserving.** The additive `Target.run_pooled` hook writes the
+   same edge list (order, slot, bucket), rejection flag and optional failure into a caller-owned
+   `ExecPool`, whose `edges` and `scratch` the driver clears before each execution. Its default
+   delegates to `run`, and a pooled target must agree with `run` on the same tape; the tape is still
+   the only nondeterminism.
 
 ---
 

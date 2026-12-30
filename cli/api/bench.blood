@@ -45,26 +45,40 @@ pub fn coag.cli.api.bench_json_ok(input: [u8]) -> bool {
     coag.examples.demo_json_number_ok(input)
 }
 
-/// Draws the benchmark input from `tape`: a length in 1..=4, a leading digit in 1..=9, then one
-/// digit in 0..=9 per remaining character.
-priv fn bench_draw_input(mut tape: std.Tape) -> Vec<u8> {
+/// Draws the benchmark input from `tape` into `out`: a length in 1..=4, a leading digit in 1..=9,
+/// then one digit in 0..=9 per remaining character.
+priv fn bench_draw_into(mut tape: std.Tape, mut out: Vec<u8>) {
+    out.clear()
     let len: u64 = tape.uint_span(1u64, 4u64)
     let first: u64 = tape.uint_span(1u64, 9u64)
-    let out: Vec<u8> = ['0' + first.to_u8()]
+    out.push('0' + first.to_u8())
     for _ in 1..len {
         let digit: u64 = tape.uint_span(0u64, 9u64)
         out.push('0' + digit.to_u8())
     }
+}
+
+/// Draws the benchmark input from `tape` into a fresh vector.
+priv fn bench_draw_input(mut tape: std.Tape) -> Vec<u8> {
+    let out: Vec<u8> = []
+    coag.cli.api.bench_draw_into(mut tape, mut out)
     out
 }
 
-/// Synthetic edges for one drawn input: one slot per character, keyed by length and digit.
-priv fn bench_edges(input: [u8]) -> Vec<coag.corpus.EdgeBucket> {
-    let out: Vec<coag.corpus.EdgeBucket> = []
+/// Synthetic edges for one drawn input into `out`: one slot per character, keyed by length and
+/// digit.
+priv fn bench_edges_into(input: [u8], mut out: Vec<coag.corpus.EdgeBucket>) {
+    out.clear()
     for i in 0..input.len() {
         let slot: u32 = (input.len().to_u32() * 16u32 + input[i].to_u32()) % 65536u32
         out.push(coag.corpus.EdgeBucket { slot: slot, bucket: 1u8 })
     }
+}
+
+/// Synthetic edges for one drawn input into a fresh vector.
+priv fn bench_edges(input: [u8]) -> Vec<coag.corpus.EdgeBucket> {
+    let out: Vec<coag.corpus.EdgeBucket> = []
+    coag.cli.api.bench_edges_into(input, mut out)
     out
 }
 
@@ -91,6 +105,21 @@ impl coag.campaign.Target for BenchTarget {
             }
         }
         coag.campaign.Coverage.hit(edges)
+    }
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        coag.cli.api.bench_draw_into(mut tape, mut pool.scratch)
+        coag.cli.api.bench_edges_into(pool.scratch.view_of(), mut pool.edges)
+        if !coag.cli.api.bench_json_ok(pool.scratch.view_of()) {
+            let id: verify.FailureId = verify.FailureId.in_suite(
+                "coag.bench", "json_number", verify.FailureKind.Custom("bench-property"),
+            )
+            let text: str = std.text.from_utf8_lossy(pool.scratch.view_of())
+            return coag.campaign.PooledCoverage {
+                failure: Option.Some(coag.campaign.Failure { id: id, detail: "rejected valid number: \"${text}\"" }),
+                rejected: false,
+            }
+        }
+        coag.campaign.PooledCoverage { failure: Option.None, rejected: false }
     }
 }
 
