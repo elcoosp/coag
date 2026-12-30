@@ -60,8 +60,8 @@ priv fn empty_hist() -> Vec<u64> {
 
 pub fn EdgeMap.new() -> EdgeMap {
     EdgeMap {
-        run: Vec.filled(EDGE_SLOTS, 0u8),
-        bits: Vec.filled(EDGE_SLOTS, 0u8),
+        run: Vec.zeroed_u8(EDGE_SLOTS),
+        bits: Vec.zeroed_u8(EDGE_SLOTS),
         touched: Vec.with_capacity(EDGE_SLOTS),
         novel: Vec.with_capacity(EDGE_SLOTS),
         hist: coag.cov.empty_hist(),
@@ -260,6 +260,22 @@ pub fn EdgeMap.commit_edges(
         let bit: u64 = 1u64 << first.to_u64()
         let base_len: u64 = novel_out.len()
         let bits: [u8] = m.bits.view_of_mut()
+        let pre_mixed: bool = false
+        let pre_need: bool = false
+        let pi: u64 = 0u64
+        while pi < n {
+            let pe: coag.corpus.EdgeBucket = edges[pi]
+            if pe.bucket != first {
+                pre_mixed = true
+                break
+            }
+            if raw > 0u8 {
+                let pidx: u64 = pe.slot.to_u64()
+                if pidx < EDGE_SLOTS && raw > bits[pidx] { pre_need = true }
+            }
+            pi += 1u64
+        }
+        if !pre_mixed && !pre_need { return (0u64, 0u64) }
         let old_slot: [u32; 8] = [0u32; 8]
         let old_was: [u8; 8] = [0u8; 8]
         let n_old: u64 = 0u64

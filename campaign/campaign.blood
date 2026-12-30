@@ -376,54 +376,23 @@ priv fn shadow_commit_large(
     r
 }
 
-/// Shadow-class fast commit for any short candidate (used by the multi-worker fold); the
-/// single-worker loop inlines the common uniform case to avoid the call.
-priv fn shadow_commit_small(
-    cand: [coag.corpus.EdgeBucket],
-    mut cls: [u8],
-    mut em: coag.cov.EdgeMap,
-    mut novel_slots: Vec<u32>,
-) -> (u64, u64) {
-    let n: u64 = cand.len()
-    if n == 0u64 { return (0u64, 0u64) }
-    let first: u8 = cand[0u64].bucket
-    let uniform: bool = true
-    for i in 1..n {
-        if cand[i].bucket != first { uniform = false }
-    }
-    if !uniform {
-        return coag.campaign.shadow_commit_mixed(cand, mut cls, mut em, mut novel_slots)
-    }
-    if first == 0u8 { return (0u64, 0u64) }
-    let stored: u8 = if first > 8u8 { 8u8 } else { first }
-    let rose: u64 = 0u64
-    for i in 0..n {
-        let idx: u64 = cand[i].slot.to_u64()
-        if idx < coag.cov.EDGE_SLOTS && stored > cls[idx] {
-            cls[idx] = stored
-            rose += 1u64
-        }
-    }
-    if rose == 0u64 { return (0u64, 0u64) }
-    novel_slots.clear()
-    em.commit_edges(cand, mut novel_slots)
-}
-
-/// Multi-worker fold commit: long lists use the mark map, short lists the shadow fast path.
+/// Multi-worker fold commit: long lists use the mark map, short lists the canonical edge commit.
 priv fn commit_candidate(
     mut em: coag.cov.EdgeMap,
     cand: [coag.corpus.EdgeBucket],
     mut marks: Vec<u8>,
     mut touched: Vec<u32>,
-    mut cls: [u8],
     mut novel_slots: Vec<u32>,
 ) -> (u64, u64) {
     touched.clear()
     novel_slots.clear()
     if cand.len() > SMALL_EDGE_LIST {
-        return coag.campaign.shadow_commit_large(cand, mut cls, mut em, mut marks, mut touched, mut novel_slots)
+        coag.campaign.mark_edges(cand, mut marks, mut touched)
+        let r: (u64, u64) = em.commit_marked(touched.view_of(), mut marks, mut novel_slots)
+        touched.clear()
+        return r
     }
-    coag.campaign.shadow_commit_small(cand, mut cls, mut em, mut novel_slots)
+    em.commit_edges(cand, mut novel_slots)
 }
 
 priv fn normalise_edges(cand: [coag.corpus.EdgeBucket]) -> Vec<coag.corpus.EdgeBucket> {
@@ -856,8 +825,12 @@ pub fn coag.campaign.run<T: Target>(
     let plan_ws: u64 = coag.campaign.worker_seed(options.seed, 0u64)
     let edge_marks: Vec<u8> = []
     let edge_touched: Vec<u32> = []
-    let cov_classes: Vec<u8> = Vec.filled(coag.cov.EDGE_SLOTS, 0u8)
+    let cov_classes: Vec<u8> = Vec.zeroed_u8(coag.cov.EDGE_SLOTS)
     let novel_slots: Vec<u32> = []
+    let round_cidx: Vec<u64> = []
+    let round_energy: Vec<u32> = []
+    let round_pslot: Vec<u64> = []
+    let parents: Vec<PickParent> = []
     let class_seen: u64 = 0u64
     let no_tags: Vec<u64> = []
     while !round_done && !cancel_tok.is_cancelled() && !budget_exceeded {
@@ -874,13 +847,12 @@ pub fn coag.campaign.run<T: Target>(
         }
         if options.max_execs > 0u64 && remaining == 0u64 { break }
         let batch: u64 = coag.campaign.round_picks(store, round_no)
-        let pick_cap: u64 = if options.max_execs > 0u64 && remaining < batch { remaining } else { batch }
-        let round_cidx: Vec<u64> = Vec.with_capacity(pick_cap)
-        let round_energy: Vec<u32> = Vec.with_capacity(pick_cap)
-        let round_pslot: Vec<u64> = Vec.with_capacity(pick_cap)
+        round_cidx.clear()
+        round_energy.clear()
+        round_pslot.clear()
+        parents.clear()
         let round_cids: Vec<coag.corpus.Id> = coag.corpus.Store.ids(store)
         let hit_by_idx: Vec<u64> = Vec.filled(round_cids.len(), 0u64)
-        let parents: Vec<PickParent> = Vec.with_capacity(pick_cap)
         let cap_hint: u64 = if options.max_execs > 0u64 && remaining < batch * 4u64 { remaining } else { batch * 4u64 }
         let specs: Vec<TrialSpec> = Vec.with_capacity(if workers > 1u64 { cap_hint } else { 0u64 })
         let parent_lookup: Vec<u64> = Vec.filled(round_cids.len(), std.u64.MAX)
@@ -1000,41 +972,37 @@ pub fn coag.campaign.run<T: Target>(
                     let r_rej: bool = cov.rejected
                     let r_failed: bool = cov.failure is .Some
                     let nov_edges: u64 = 0u64
-                    if cov.edges.len() <= SMALL_EDGE_LIST {
-                        if cov.edges.len() == 0u64 {
-                            // no edges: nothing to commit
-                        } else {
+                    let edge_n: u64 = cov.edges.len()
+                    if edge_n <= SMALL_EDGE_LIST {
+                        if edge_n > 0u64 {
                             let first_b: u8 = cov.edges[0u64].bucket
                             let stored_b: u8 = if first_b > 8u8 { 8u8 } else { first_b }
                             let uniform: bool = true
-                            let rose: u64 = 0u64
-                            let old_slot: [u32; 8] = [0u32; 8]
-                            let old_cls: [u8; 8] = [0u8; 8]
-                            let n_old: u64 = 0u64
-                            for e in cov.edges {
+                            let rises: bool = false
+                            let ci: u64 = 0u64
+                            while ci < edge_n {
+                                let e: coag.corpus.EdgeBucket = cov.edges[ci]
                                 if e.bucket != first_b { uniform = false; break }
                                 if first_b > 0u8 {
                                     let eidx: u64 = e.slot.to_u64()
-                                    if eidx < coag.cov.EDGE_SLOTS && stored_b > cov_cls[eidx] {
-                                        old_slot[n_old] = e.slot
-                                        old_cls[n_old] = cov_cls[eidx]
-                                        n_old += 1u64
-                                        cov_cls[eidx] = stored_b
-                                        rose += 1u64
-                                    }
+                                    if eidx < coag.cov.EDGE_SLOTS && stored_b > cov_cls[eidx] { rises = true }
                                 }
+                                ci += 1u64
                             }
                             if !uniform {
-                                let rj: u64 = 0u64
-                                while rj < n_old {
-                                    let kk: u64 = n_old - 1u64 - rj
-                                    cov_cls[old_slot[kk].to_u64()] = old_cls[kk]
-                                    rj += 1u64
-                                }
                                 let committed: (u64, u64) = coag.campaign.shadow_commit_mixed(cov.edges.view_of(), mut cov_cls, mut em, mut novel_slots)
                                 nov_edges = committed.0
                                 class_seen = class_seen | committed.1
-                            } else if rose > 0u64 {
+                            } else if rises {
+                                let si: u64 = 0u64
+                                while si < edge_n {
+                                    let e: coag.corpus.EdgeBucket = cov.edges[si]
+                                    if first_b > 0u8 {
+                                        let eidx: u64 = e.slot.to_u64()
+                                        if eidx < coag.cov.EDGE_SLOTS && stored_b > cov_cls[eidx] { cov_cls[eidx] = stored_b }
+                                    }
+                                    si += 1u64
+                                }
                                 novel_slots.clear()
                                 let committed: (u64, u64) = em.commit_edges(cov.edges.view_of(), mut novel_slots)
                                 nov_edges = committed.0
@@ -1092,7 +1060,6 @@ pub fn coag.campaign.run<T: Target>(
                     cancel_tok,
                 )
             })
-            let cov_cls: [u8] = cov_classes.view_of_mut()
             for si in 0..slices.len() {
                 let slice: TrialSlice = slices[si]
                 stats.overlapped += slice.overlapped
@@ -1111,7 +1078,6 @@ pub fn coag.campaign.run<T: Target>(
                         results[ri].edges.view_of(),
                         mut edge_marks,
                         mut edge_touched,
-                        mut cov_cls,
                         mut novel_slots,
                     )
                     let nov_edges: u64 = committed.0

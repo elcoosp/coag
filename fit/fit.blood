@@ -485,11 +485,12 @@ pub fn coag.fit.plan_round(
         cidx_out.push(idx)
         energy_out.push(e)
         let muts: u32 = if e == 0u32 { 1u32 } else { e }
-        let j: u64 = 0u64
-        while j < muts.to_u64() {
-            if has_cap && planned >= remaining { break }
-            planned += 1u64
-            j += 1u64
+        let want: u64 = muts.to_u64()
+        if has_cap {
+            let left: u64 = if remaining > planned { remaining - planned } else { 0u64 }
+            planned += if want > left { left } else { want }
+        } else {
+            planned += want
         }
         k += 1u64
     }

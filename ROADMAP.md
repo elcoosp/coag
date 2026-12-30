@@ -57,6 +57,7 @@ rows:
   - id: R43 status: done gate: G43 deps: [R2, R5, R35, R40, R42]  est_agent_days: 0.5  lane: campaign  # second coordinator overhead pass (SOTA-informed)
   - id: R44 status: done gate: G44 deps: [R2, R5, R35, R40, R42, R43]  est_agent_days: 0.5  lane: campaign  # third coordinator overhead pass and coverage floor baseline
   - id: R45 status: done gate: G45 deps: [R2, R39]  est_agent_days: 0.5  lane: docs  # README/top-level docs refresh and doc-drift gate
+  - id: R46 status: done gate: G46 deps: [R2, R5, R35, R40, R42, R43, R44]  est_agent_days: 0.5  lane: campaign  # fourth coordinator overhead pass and setup-cost cut
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -863,3 +864,27 @@ counts, STATUS invariant count vs inv.json, STATUS `.blood` file count, the READ
 badge vs workspace.blood, the README headline performance numbers vs the docs/BENCHMARKS.md
 headline table, and the README quickstart gate range all match the tree. Numbers and raw output
 are in `evidence/G45.md`.
+
+
+## R46 — fourth coordinator overhead pass and setup-cost cut
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44. **Est:** 0.5 agent-day. **Lane:** campaign
+(`campaign/campaign.blood`, `cov/cov.blood`, `corpus/corpus.blood`, `fit/fit.blood`,
+`gates/g46.blood`, `evidence/G46.md`).
+
+R44 left the 1-worker corpus-on campaign at 1,786,910 exec/s. R46's profile found the largest
+remaining cuttable chunk was not the steady-state loop but fixed campaign setup: two 64 KiB
+`EdgeMap.new` maps were filled byte-by-byte and a third 64 KiB shadow class buffer did the
+same, costing ~340 µs before the first trial. The maps and shadow buffer now use
+`Vec.zeroed_u8`; the coverage commit pre-scans uniform short candidates read-only and only
+commits on a rise; `Fit.plan_round` advances the planned count arithmetically instead of an
+inner per-mutation loop; round pick buffers are hoisted; and `Store.put_many` encodes through
+one reusable buffer while the sorted/hash store indices binary-search and shift with
+`std.slice.copy_within`. All public signatures, `@budget` contracts, gate thresholds, 37 novel
+edges / 25 entries and 1/4/8-worker determinism are unchanged.
+
+**Gate G46** — `blood test -k 'gate G46'`: the 1-worker corpus-on `BenchTarget` cell reaches
+>= 2,000,000 exec/s (best of 7 interleaved reps) with >= 37 novel edges and a non-empty corpus;
+`EdgeMap.new`/`commit_edges` fast paths, sorted store indices and capped `plan_round` stay
+exact. It skips only under the documented >= 120% host spread. Numbers, ABBA pairs, load and
+the updated floor analysis are in `evidence/G46.md`.
