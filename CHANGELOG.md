@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.1 — 2026-12-30
+
+Blood **0.0.28** toolchain migration.
+
+### Changed
+
+- `workspace.blood` pin 0.0.28; `blood pkg update` refreshed config/toml/verify to the 0.0.28 store.
+- `coag.report.fit_end` returns an owned slice (`s[0..end].clone()`): 0.0.28 refuses returning a
+  view of a read parameter.
+- `coag.cov` bucket-class masks clamp the class to `1..=8` before shifting (`class_bit`), fixing a
+  `shift_out_of_bounds` trap in `EdgeMap.commit_edges` when a target reports a bucket class > 63.
+- README/ARCHITECTURE/ROADMAP/STATUS/BENCHMARKS/issue template moved to the 0.0.28 pin.
+
 ## v0.2.0 — 2026-12-29
 
 Pins **Blood 0.0.26** (`toolchain: "0.0.26"` in `workspace.blood`) and follows its dependency rules.

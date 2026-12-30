@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-30 · release: **v0.2.0** · toolchain: **Blood 0.0.26**
+Updated: 2026-12-30 · release: **v0.2.0** · toolchain: **Blood 0.0.28**
 
 | | |
 | --- | --- |

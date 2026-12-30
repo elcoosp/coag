@@ -1,6 +1,6 @@
 # Benchmarks — the campaign, a plain native driver, and `blood test --fuzz`
 
-Date: 2026-12-30 · Code commit: `e12a849` (R44) · Toolchain: `blood 0.0.26 (#26b18274, store vintage #33f2e756)`
+Date: 2026-12-30 · Code commit: `e12a849` (R44) · Toolchain: `blood 0.0.28 (#43475fb3, store vintage #b6a0044a)`
 
 Host: Mac mini, **Apple M4**, **10 logical CPUs** (`sysctl -n machdep.cpu.brand_string` / `hw.ncpu`), macOS arm64.
 The machine is shared. Every comparative number here is an **ABBA-interleaved** pair sequence
@@ -169,7 +169,7 @@ in-memory candidate corpus; it is single-threaded and has no persistent record s
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood --version                       # must print 0.0.26
+blood --version                       # must print 0.0.28
 
 # R44 coordinator-overhead gate + coverage floor baseline (best of 7 interleaved cells, fresh store)
 blood --db /tmp/g44fresh load .

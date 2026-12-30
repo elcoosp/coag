@@ -1,7 +1,7 @@
 # coag — architecture
 
 Status: shipped contract, synced to the merged lanes and ADR-001..011 by R17 · originally owned by R0
-Toolchain pin: Blood **v0.0.26** (`workspace.blood` `toolchain: "0.0.26"`)
+Toolchain pin: Blood **v0.0.28** (`workspace.blood` `toolchain: "0.0.28"`)
 Upstream reference: [anomalyco/blood](https://github.com/anomalyco/blood), branch `dev`
 
 Sections below state what is shipped in this tree. Deferred work (native coverage pass, WASM, native
