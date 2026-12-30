@@ -207,3 +207,18 @@ test "coag.tape warm replay draws and used_into allocate nothing" {
     assert out.len() == 3u64
     assert h > 0u64
 }
+
+test "adopt_used leaves the tape as a shrink replay past the adopted draws" {
+    let t: Tape = Tape.fresh(42u64)
+    let _drawn: u64 = t.uint_span(0u64, 1000u64)
+    t.adopt_used([3u64, 2u64, 1u64])
+    let fresh: Tape = Tape.replaying([3u64, 2u64, 1u64])
+    let _s0: u64 = fresh.pick_any()
+    let _s1: u64 = fresh.pick_any()
+    let _s2: u64 = fresh.pick_any()
+    let x: u64 = t.uint_span(0u64, 1_000_000u64)
+    let y: u64 = fresh.uint_span(0u64, 1_000_000u64)
+    assert x == y
+    assert t.used_draws() == fresh.used_draws()
+}
+

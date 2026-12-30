@@ -513,6 +513,12 @@ pub fn Tape.adopt_used(mut t: Tape, used: Vec<u64>) {
     t.dlen = used.len()
     t.spans.clear()
     t.at = t.dlen
+    t.depth = 0u64
+    t.rejected = false
+    t.rng_state = 0u64
     t.mode = Mode.ShrinkCandidate
     t.bad = Option.None
+    t.max_draws = 0u64
+    t.draw_limit_triggered = false
+    t.zeros_only = false
 }
