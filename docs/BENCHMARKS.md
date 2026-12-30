@@ -24,7 +24,9 @@ load **33.3 → 36.9**; evidence/G43.md): the same base `81260ce` (the R42 headl
 measured **1,018,567** exec/s in that window and `eb3197b` measured **1,550,286** (1.52×). R42
 had moved the base from 476,720 to 1,016,324 in its own loaded window (2.13×, evidence/G42.md).
 The ratio is the price of what coag adds, not a score for either side; the post-R43 1-worker
-corpus-on gate pass measured **1,543,458** exec/s at load ~37 (bare ratio 74%).
+corpus-on gate pass measured **1,543,458** exec/s at load ~37 (bare ratio 74%). After the blind-review
+fix restored the preallocated `EdgeMap` buffers (a `@budget(max_heap_allocs: 0)` contract), the same gate
+measured **1,503,241** exec/s with 37 edges at load 42.5 — inside the noise of the ABBA median.
 
 `blood test --fuzz` runs the same property in the VM interpreter (it refuses native, `--engine vm`),
 so its exec/s is recorded below for reference only and is **not** the headline comparison.
