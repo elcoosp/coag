@@ -6,13 +6,25 @@ namespace coag.gates
 // place through `Tape.replay_mutated`, restoring the previous override before the next run. The
 // gate proves draw-stream + `used_draws` identity against the copy-then-mutate path over a
 // randomised corpus covering every mutation class and edge width, checks the fast campaign path
-// matches the std path at 1 and 4 workers, and raises the 1-worker corpus-on floor from G52's
-// 5,000,000 to 6,000,000 exec/s.
+// matches the std path at 1 and 4 workers, and the 1-worker corpus-on campaign clears the
+// host-relative coverage-floor ratio below.
+
+// Timing is host-relative: the campaign best rate is asserted as a ratio against the
+// same-window coverage-collecting bare baseline (`coag.cli.api.bench_plain_cov`). The
+// required ratio rises linearly with the measured baseline capability: 30% at
+// <= 5,000,000 exec/s (an unoptimized dev host), 60% at >= 20,000,000 exec/s (a quiet
+// optimized release host), interpolated in between, so no host sees a threshold step.
+// The same-binary corpus-on / corpus-off rate (`bare_ratio_pct`) must also clear 55%.
+// A spread >= 120% skips an unmeasurable cell instead of failing it.
 
 priv const G53_EXECS: u64 = 2_000u64
 priv const G53_REPS: u64 = 7u64
 priv const G53_SEED: u64 = 0xC0A9_0053u64
-priv const G53_MIN_ONE_WORKER: u64 = 6_000_000u64
+priv const G53_COV_RATIO_MIN_PCT: u64 = 30u64
+priv const G53_COV_RATIO_MAX_PCT: u64 = 60u64
+priv const G53_COV_RATIO_MIN_COV: u64 = 5_000_000u64
+priv const G53_COV_RATIO_MAX_COV: u64 = 20_000_000u64
+priv const G53_MIN_BARE_RATIO_PCT: u64 = 55u64
 priv const G53_MIN_EDGES: u64 = 37u64
 priv const G53_UNSTABLE_PCT: u64 = 120u64
 
@@ -156,7 +168,7 @@ priv fn g53_same_shape(a: coag.campaign.Run, b: coag.campaign.Run) -> bool {
     true
 }
 
-test "gate G53 one-worker corpus-on fast tape BenchTarget clears 6,000,000 exec/s with 37 novel edges" {
+test "gate G53 one-worker corpus-on fast tape BenchTarget clears the coverage-floor ratio with 37 novel edges" {
     provide { std.sys.MemFs } {
         provide { std.sys.Clock.Live } {
             provide { std.sys.SystemEnv } {
@@ -167,12 +179,15 @@ test "gate G53 one-worker corpus-on fast tape BenchTarget clears 6,000,000 exec/
                     let ce1: u64 = 0u64
                     let x1: u64 = 0u64
                     let rb: u64 = 0u64
+                    let cov: u64 = 0u64
                     let worst1: u64 = 0u64
                     let best1: u64 = 0u64
                     let rep: u64 = 0u64
                     while rep < G53_REPS {
                         let a: coag.cli.api.BenchRow = coag.gates.g53_row(true, rep)?
                         let b: coag.cli.api.BenchRow = coag.gates.g53_row(false, rep)?
+                        let cc: coag.cli.api.BenchRow = coag.cli.api.bench_plain_cov(G53_EXECS, G53_SEED)
+                        if cc.exec_per_s > cov { cov = cc.exec_per_s }
                         if worst1 == 0u64 || a.exec_per_s < worst1 { worst1 = a.exec_per_s }
                         if a.exec_per_s > best1 { best1 = a.exec_per_s }
                         if a.exec_per_s > r1 {
@@ -187,18 +202,23 @@ test "gate G53 one-worker corpus-on fast tape BenchTarget clears 6,000,000 exec/
                     }
                     let spread_pct: u64 = if worst1 == 0u64 { 100u64 } else { best1 * 100u64 / worst1 }
                     let bare_ratio_pct: u64 = if rb == 0u64 { 0u64 } else { r1 * 100u64 / rb }
-                    let _ = dbg("G53 row workers=1 corpus=true execs=${x1} elapsed_ns=${e1} exec_per_s=${r1} edges=${ed1} entries=${ce1} bare_rate=${rb} bare_ratio_pct=${bare_ratio_pct} spread_pct=${spread_pct}")
+                    let cov_ratio_pct: u64 = if cov == 0u64 { 0u64 } else { r1 * 100u64 / cov }
+                    let req_ratio_pct: u64 = if cov <= G53_COV_RATIO_MIN_COV { G53_COV_RATIO_MIN_PCT }
+                        else if cov >= G53_COV_RATIO_MAX_COV { G53_COV_RATIO_MAX_PCT }
+                        else { G53_COV_RATIO_MIN_PCT + (cov - G53_COV_RATIO_MIN_COV) * (G53_COV_RATIO_MAX_PCT - G53_COV_RATIO_MIN_PCT) / (G53_COV_RATIO_MAX_COV - G53_COV_RATIO_MIN_COV) }
+                    let _ = dbg("G53 row workers=1 corpus=true execs=${x1} elapsed_ns=${e1} exec_per_s=${r1} edges=${ed1} entries=${ce1} bare_rate=${rb} bare_ratio_pct=${bare_ratio_pct} cov_rate=${cov} cov_ratio_pct=${cov_ratio_pct} req_ratio_pct=${req_ratio_pct} spread_pct=${spread_pct}")
                     assert x1 == G53_EXECS
                     assert x1 > 0u64
                     assert ed1 > 0u64
                     assert ed1 >= G53_MIN_EDGES
                     assert ce1 > 0u64
-                    if r1 < G53_MIN_ONE_WORKER {
+                    if cov_ratio_pct < req_ratio_pct || bare_ratio_pct < G53_MIN_BARE_RATIO_PCT {
                         if spread_pct >= G53_UNSTABLE_PCT {
-                            std.test.skip("g53-rate unmeasurable under host load: 1-worker corpus-on rates varied ${spread_pct}% across ${G53_REPS} reps (fastest ${best1} exec/s, slowest ${worst1} exec/s); rate ${r1} exec/s vs ${G53_MIN_ONE_WORKER} floor")
+                            std.test.skip("g53-rate unmeasurable under host load: rates varied ${spread_pct}% across ${G53_REPS} reps (fastest ${best1} exec/s, slowest ${worst1} exec/s); coverage-floor ratio ${cov_ratio_pct}% vs ${req_ratio_pct}% required (coverage floor ${cov} exec/s), bare ratio ${bare_ratio_pct}% vs ${G53_MIN_BARE_RATIO_PCT}% required")
                         }
                     }
-                    assert r1 >= G53_MIN_ONE_WORKER
+                    assert cov_ratio_pct >= req_ratio_pct
+                    assert bare_ratio_pct >= G53_MIN_BARE_RATIO_PCT
                 }
             }
         }

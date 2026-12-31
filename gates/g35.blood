@@ -7,14 +7,28 @@ namespace coag.gates
 // alike), and asserts the 8-worker best rate no longer falls below 1 worker while same-seed
 // coverage and corpus size stay worker-invariant.
 
+// Timing is host-relative: the campaign best rate is asserted as a ratio against the
+// same-window coverage-collecting bare baseline (`coag.cli.api.bench_plain_cov`). The
+// required ratio rises linearly with the measured baseline capability: 30% at
+// <= 5,000,000 exec/s (an unoptimized dev host), 60% at >= 20,000,000 exec/s (a quiet
+// optimized release host), interpolated in between, so no host sees a threshold step.
+// The same-binary corpus-on / corpus-off rate (`bare_ratio_pct`) must also clear 55%.
+// A spread >= 120% skips an unmeasurable cell instead of failing it.
+
 priv const G35_EXECS: u64 = 2_000u64
 priv const G35_REPS: u64 = 5u64
 priv const G35_SEED: u64 = 0xC0A9_0035u64
-priv const G35_MIN_ONE_WORKER: u64 = 100_000u64
+priv const G35_COV_RATIO_MIN_PCT: u64 = 30u64
+priv const G35_COV_RATIO_MAX_PCT: u64 = 60u64
+priv const G35_COV_RATIO_MIN_COV: u64 = 5_000_000u64
+priv const G35_COV_RATIO_MAX_COV: u64 = 20_000_000u64
+priv const G35_MIN_BARE_RATIO_PCT: u64 = 55u64
 priv const G35_MIN_SCALE_PCT: u64 = 100u64
 priv const G35_UNSTABLE_PCT: u64 = 120u64
 
-priv fn g35_row(workers: u64, rep: u64) -> coag.cli.api.BenchRow needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+priv fn g35_row(workers: u64, corpus_on: bool, rep: u64) -> coag.cli.api.BenchRow needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+    let cap: u64 = if corpus_on { 256u64 } else { 0u64 }
+    let label: str = if corpus_on { "on" } else { "off" }
     let opts: coag.campaign.Options = coag.campaign.Options {
         name: "bench-json",
         seed: G35_SEED,
@@ -22,7 +36,7 @@ priv fn g35_row(workers: u64, rep: u64) -> coag.cli.api.BenchRow needs { std.tas
         max_execs: G35_EXECS,
         max_secs: 0u64,
         stop_on_failure: false,
-        corpus: coag.corpus.Options { dir: "/g35-${workers}-${rep}", max_entries: 256u64 },
+        corpus: coag.corpus.Options { dir: "/g35-${workers}-${label}-${rep}", max_entries: cap },
         exec_timeout_ns: 60_000_000_000u64,
     }
     coag.cli.api.bench<coag.cli.api.BenchTarget>(opts)?
@@ -43,10 +57,16 @@ test "gate G35 corpus-on 8 workers scales over 1 worker with the same coverage" 
                     let ce8: u64 = 0u64
                     let worst1: u64 = 0u64
                     let best1: u64 = 0u64
+                    let cov: u64 = 0u64
+                    let rb: u64 = 0u64
                     let rep: u64 = 0u64
                     while rep < G35_REPS {
-                        let a: coag.cli.api.BenchRow = coag.gates.g35_row(1u64, rep)?
-                        let b: coag.cli.api.BenchRow = coag.gates.g35_row(8u64, rep)?
+                        let a: coag.cli.api.BenchRow = coag.gates.g35_row(1u64, true, rep)?
+                        let b: coag.cli.api.BenchRow = coag.gates.g35_row(8u64, true, rep)?
+                        let d: coag.cli.api.BenchRow = coag.gates.g35_row(1u64, false, rep)?
+                        let cc: coag.cli.api.BenchRow = coag.cli.api.bench_plain_cov(G35_EXECS, G35_SEED)
+                        if cc.exec_per_s > cov { cov = cc.exec_per_s }
+                        if d.exec_per_s > rb { rb = d.exec_per_s }
                         if worst1 == 0u64 || a.exec_per_s < worst1 { worst1 = a.exec_per_s }
                         if a.exec_per_s > best1 { best1 = a.exec_per_s }
                         if a.exec_per_s > r1 {
@@ -65,13 +85,25 @@ test "gate G35 corpus-on 8 workers scales over 1 worker with the same coverage" 
                     }
                     let scale_pct: u64 = r8 * 100u64 / r1
                     let spread_pct: u64 = if worst1 == 0u64 { 100u64 } else { best1 * 100u64 / worst1 }
+                    let bare_ratio_pct: u64 = if rb == 0u64 { 0u64 } else { r1 * 100u64 / rb }
+                    let cov_ratio_pct: u64 = if cov == 0u64 { 0u64 } else { r1 * 100u64 / cov }
+                    let req_ratio_pct: u64 = if cov <= G35_COV_RATIO_MIN_COV { G35_COV_RATIO_MIN_PCT }
+                        else if cov >= G35_COV_RATIO_MAX_COV { G35_COV_RATIO_MAX_PCT }
+                        else { G35_COV_RATIO_MIN_PCT + (cov - G35_COV_RATIO_MIN_COV) * (G35_COV_RATIO_MAX_PCT - G35_COV_RATIO_MIN_PCT) / (G35_COV_RATIO_MAX_COV - G35_COV_RATIO_MIN_COV) }
                     let width: u64 = std.tasks.Tasks.width()
                     let _ = dbg("G35 row workers=1 corpus=true execs=${G35_EXECS} elapsed_ns=${e1} exec_per_s=${r1} edges=${ed1} entries=${ce1}")
                     let _ = dbg("G35 row workers=8 corpus=true execs=${G35_EXECS} elapsed_ns=${e8} exec_per_s=${r8} edges=${ed8} entries=${ce8}")
-                    let _ = dbg("G35 scale_pct=${scale_pct} spread_pct=${spread_pct} width=${width}")
+                    let _ = dbg("G35 row workers=1 corpus=false exec_per_s=${rb} bare_ratio_pct=${bare_ratio_pct}")
+                    let _ = dbg("G35 scale_pct=${scale_pct} cov_rate=${cov} cov_ratio_pct=${cov_ratio_pct} req_ratio_pct=${req_ratio_pct} spread_pct=${spread_pct} width=${width}")
                     assert ed1 == ed8
                     assert ce1 == ce8
-                    assert r1 >= G35_MIN_ONE_WORKER
+                    if cov_ratio_pct < req_ratio_pct || bare_ratio_pct < G35_MIN_BARE_RATIO_PCT {
+                        if spread_pct >= G35_UNSTABLE_PCT {
+                            std.test.skip("g35-rate unmeasurable under host load: rates varied ${spread_pct}% across ${G35_REPS} reps (fastest ${best1} exec/s, slowest ${worst1} exec/s); coverage-floor ratio ${cov_ratio_pct}% vs ${req_ratio_pct}% required (coverage floor ${cov} exec/s), bare ratio ${bare_ratio_pct}% vs ${G35_MIN_BARE_RATIO_PCT}% required")
+                        }
+                    }
+                    assert cov_ratio_pct >= req_ratio_pct
+                    assert bare_ratio_pct >= G35_MIN_BARE_RATIO_PCT
                     if scale_pct < G35_MIN_SCALE_PCT {
                         if width < 8u64 {
                             std.test.skip("g35-scale unmeasurable: host exposes ${width} runnable workers, the 8-worker ratio needs >= 8 (threshold ${G35_MIN_SCALE_PCT}% unchanged)")

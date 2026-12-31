@@ -5,8 +5,16 @@ namespace coag.gates
 // 37 -> 33, evidence/G35.md). The campaign now ramps on the round number and store length: an
 // 8-pick seed on an empty store, a 128-pick warm-up round, then the steady-state 1024-pick
 // batch. This gate measures the G30 harness cells interleaved
-// (best of 5), asserts the pre-R35 novel-edge count is recovered without dropping below the G35
-// throughput floor, and asserts the ramp keeps 1/4/8-worker campaigns identical.
+// (best of 5), asserts the pre-R35 novel-edge count is recovered while clearing the host-relative
+// coverage-floor ratio, and asserts the ramp keeps 1/4/8-worker campaigns identical.
+
+// Timing is host-relative: the campaign best rate is asserted as a ratio against the
+// same-window coverage-collecting bare baseline (`coag.cli.api.bench_plain_cov`). The
+// required ratio rises linearly with the measured baseline capability: 30% at
+// <= 5,000,000 exec/s (an unoptimized dev host), 60% at >= 20,000,000 exec/s (a quiet
+// optimized release host), interpolated in between, so no host sees a threshold step.
+// The same-binary corpus-on / corpus-off rate (`bare_ratio_pct`) must also clear 55%.
+// A spread >= 120% skips an unmeasurable cell instead of failing it.
 
 priv const G37_EXECS: u64 = 2_000u64
 priv const G37_EARLY_EXECS: u64 = 256u64
@@ -14,13 +22,19 @@ priv const G37_REPS: u64 = 5u64
 priv const G37_SEED: u64 = 0xC0A9_0030u64
 priv const G37_MIN_EDGES: u64 = 37u64
 priv const G37_MIN_EARLY_EDGES: u64 = 32u64
-priv const G37_MIN_ONE_WORKER: u64 = 100_000u64
+priv const G37_COV_RATIO_MIN_PCT: u64 = 30u64
+priv const G37_COV_RATIO_MAX_PCT: u64 = 60u64
+priv const G37_COV_RATIO_MIN_COV: u64 = 5_000_000u64
+priv const G37_COV_RATIO_MAX_COV: u64 = 20_000_000u64
+priv const G37_MIN_BARE_RATIO_PCT: u64 = 55u64
 priv const G37_MIN_SCALE_PCT: u64 = 100u64
 priv const G37_UNSTABLE_PCT: u64 = 120u64
 priv const G37_DET_EXECS: u64 = 512u64
 priv const G37_DET_SEED: u64 = 0xC0A9_0037u64
 
-priv fn g37_row(workers: u64, rep: u64, execs: u64, seed: u64) -> coag.cli.api.BenchRow needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+priv fn g37_row(workers: u64, corpus_on: bool, rep: u64, execs: u64, seed: u64) -> coag.cli.api.BenchRow needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+    let cap: u64 = if corpus_on { 256u64 } else { 0u64 }
+    let label: str = if corpus_on { "on" } else { "off" }
     let opts: coag.campaign.Options = coag.campaign.Options {
         name: "bench-json",
         seed: seed,
@@ -28,7 +42,7 @@ priv fn g37_row(workers: u64, rep: u64, execs: u64, seed: u64) -> coag.cli.api.B
         max_execs: execs,
         max_secs: 0u64,
         stop_on_failure: false,
-        corpus: coag.corpus.Options { dir: "/g37-${workers}-${rep}-${execs}", max_entries: 256u64 },
+        corpus: coag.corpus.Options { dir: "/g37-${workers}-${label}-${rep}-${execs}", max_entries: cap },
         exec_timeout_ns: 60_000_000_000u64,
     }
     coag.cli.api.bench<coag.cli.api.BenchTarget>(opts)?
@@ -39,7 +53,7 @@ test "gate G37 adaptive ramp recovers early novel edges and keeps steady-state t
         provide { std.sys.Clock.Live } {
             provide { std.sys.SystemEnv } {
                 provide { std.tasks.Tasks = std.tasks.PoolTasks } {
-                    let early: coag.cli.api.BenchRow = coag.gates.g37_row(1u64, 9u64, G37_EARLY_EXECS, G37_SEED)?
+                    let early: coag.cli.api.BenchRow = coag.gates.g37_row(1u64, true, 9u64, G37_EARLY_EXECS, G37_SEED)?
                     let _ = dbg("G37 early workers=1 corpus=true execs=${early.execs} edges=${early.edges} entries=${early.corpus_entries}")
                     assert early.execs == G37_EARLY_EXECS
                     assert early.edges >= G37_MIN_EARLY_EDGES
@@ -55,10 +69,16 @@ test "gate G37 adaptive ramp recovers early novel edges and keeps steady-state t
                     let x8: u64 = 0u64
                     let worst1: u64 = 0u64
                     let best1: u64 = 0u64
+                    let cov: u64 = 0u64
+                    let rb: u64 = 0u64
                     let rep: u64 = 0u64
                     while rep < G37_REPS {
-                        let a: coag.cli.api.BenchRow = coag.gates.g37_row(1u64, rep, G37_EXECS, G37_SEED)?
-                        let b: coag.cli.api.BenchRow = coag.gates.g37_row(8u64, rep, G37_EXECS, G37_SEED)?
+                        let a: coag.cli.api.BenchRow = coag.gates.g37_row(1u64, true, rep, G37_EXECS, G37_SEED)?
+                        let b: coag.cli.api.BenchRow = coag.gates.g37_row(8u64, true, rep, G37_EXECS, G37_SEED)?
+                        let d: coag.cli.api.BenchRow = coag.gates.g37_row(1u64, false, rep, G37_EXECS, G37_SEED)?
+                        let cc: coag.cli.api.BenchRow = coag.cli.api.bench_plain_cov(G37_EXECS, G37_SEED)
+                        if cc.exec_per_s > cov { cov = cc.exec_per_s }
+                        if d.exec_per_s > rb { rb = d.exec_per_s }
                         if worst1 == 0u64 || a.exec_per_s < worst1 { worst1 = a.exec_per_s }
                         if a.exec_per_s > best1 { best1 = a.exec_per_s }
                         if a.exec_per_s > r1 {
@@ -79,16 +99,28 @@ test "gate G37 adaptive ramp recovers early novel edges and keeps steady-state t
                     }
                     let scale_pct: u64 = r8 * 100u64 / r1
                     let spread_pct: u64 = if worst1 == 0u64 { 100u64 } else { best1 * 100u64 / worst1 }
+                    let bare_ratio_pct: u64 = if rb == 0u64 { 0u64 } else { r1 * 100u64 / rb }
+                    let cov_ratio_pct: u64 = if cov == 0u64 { 0u64 } else { r1 * 100u64 / cov }
+                    let req_ratio_pct: u64 = if cov <= G37_COV_RATIO_MIN_COV { G37_COV_RATIO_MIN_PCT }
+                        else if cov >= G37_COV_RATIO_MAX_COV { G37_COV_RATIO_MAX_PCT }
+                        else { G37_COV_RATIO_MIN_PCT + (cov - G37_COV_RATIO_MIN_COV) * (G37_COV_RATIO_MAX_PCT - G37_COV_RATIO_MIN_PCT) / (G37_COV_RATIO_MAX_COV - G37_COV_RATIO_MIN_COV) }
                     let width: u64 = std.tasks.Tasks.width()
                     let _ = dbg("G37 row workers=1 corpus=true execs=${x1} elapsed_ns=${e1} exec_per_s=${r1} edges=${ed1} entries=${ce1}")
                     let _ = dbg("G37 row workers=8 corpus=true execs=${x8} elapsed_ns=${e8} exec_per_s=${r8} edges=${ed8} entries=${ce8}")
-                    let _ = dbg("G37 scale_pct=${scale_pct} spread_pct=${spread_pct} width=${width}")
+                    let _ = dbg("G37 row workers=1 corpus=false exec_per_s=${rb} bare_ratio_pct=${bare_ratio_pct}")
+                    let _ = dbg("G37 scale_pct=${scale_pct} cov_rate=${cov} cov_ratio_pct=${cov_ratio_pct} req_ratio_pct=${req_ratio_pct} spread_pct=${spread_pct} width=${width}")
                     assert x1 == G37_EXECS
                     assert x8 == G37_EXECS
                     assert ed1 == ed8
                     assert ce1 == ce8
                     assert ed1 >= G37_MIN_EDGES
-                    assert r1 >= G37_MIN_ONE_WORKER
+                    if cov_ratio_pct < req_ratio_pct || bare_ratio_pct < G37_MIN_BARE_RATIO_PCT {
+                        if spread_pct >= G37_UNSTABLE_PCT {
+                            std.test.skip("g37-rate unmeasurable under host load: rates varied ${spread_pct}% across ${G37_REPS} reps (fastest ${best1} exec/s, slowest ${worst1} exec/s); coverage-floor ratio ${cov_ratio_pct}% vs ${req_ratio_pct}% required (coverage floor ${cov} exec/s), bare ratio ${bare_ratio_pct}% vs ${G37_MIN_BARE_RATIO_PCT}% required")
+                        }
+                    }
+                    assert cov_ratio_pct >= req_ratio_pct
+                    assert bare_ratio_pct >= G37_MIN_BARE_RATIO_PCT
                     if scale_pct < G37_MIN_SCALE_PCT {
                         if width < 8u64 {
                             std.test.skip("g37-scale unmeasurable: host exposes ${width} runnable workers, the 8-worker ratio needs >= 8 (threshold ${G37_MIN_SCALE_PCT}% unchanged)")
