@@ -1,0 +1,20 @@
+// DRAFT — generated from a TLC counterexample by tools/tla/trace2blood.py.
+// Not compiled: a regression-test skeleton mapping each modelled action to its
+// Blood call (see the map file); fill in fixtures and assertions before using it.
+// Model: specs/coag_campaign.tla  Config: specs/coag_campaign-mutant-skip-last-merge.cfg  Violated: invariant MergeSeesFailure
+test "tla trace coag-skip-last-merge" {
+    // step 1: Start(w=1)
+    // worker 1: worker_slice loop top starts the next trial index of its slice (lo = w*n/workers, hi = (w+1)*n/workers)
+    // step 2: Finish(w=1)
+    // worker 1: result appended; saw_cancel sampled after the trial; a failing trial raises the shared cancel token
+    // step 3: Start(w=1)
+    // worker 1: worker_slice loop top starts the next trial index of its slice (lo = w*n/workers, hi = (w+1)*n/workers)
+    // step 4: Finish(w=1)
+    // worker 1: result appended; saw_cancel sampled after the trial; a failing trial raises the shared cancel token
+    // step 5: LoopExit(w=0)
+    // worker 0: while loop break - slice exhausted, or stop_on_failure and cancel.is_cancelled()
+    // step 6: LoopExit(w=1)
+    // worker 1: while loop break - slice exhausted, or stop_on_failure and cancel.is_cancelled()
+    // step 7: Merge()
+    // campaign.run after run_workers joins: slices merged in worker order, handle_failure records the witnessed failures
+}

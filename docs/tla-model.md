@@ -21,6 +21,10 @@ TLC (sTLA+ v1.14.0, no JVM).
 | `specs/coag_campaign-mutant-drop-failing.cfg` | mutant: `KeepFailing = FALSE` — the failing result is not appended → `MergeSeesFailure` violated |
 | `specs/coag_campaign-mutant-skip-last-merge.cfg` | mutant: `SkipLastMerge = TRUE` — the highest worker's slice never reaches the merge (`FailAt = {3}`) → `MergeSeesFailure` violated |
 | `specs/tla.runs` | manifest: 2 `ok` runs and 6 mutant `violation` runs |
+| `specs/trace.map` | maps each model action to the Blood step it stands for (`Action<TAB>template with {param}`) |
+| `specs/traces/coag-skip-last-merge.trace.md` | worked example: the `mutant-skip-last-merge` counterexample as a step table |
+| `specs/traces/coag-skip-last-merge_test.blood` | draft Blood test skeleton replayed from that trace (not compiled) |
+| `tools/tla/trace.sh`, `tools/tla/trace2blood.py` | counterexample → trace table (+ draft test) converter |
 | `tools/tla/tlc.sh` | pinned sTLA+ v1.14.0 runner (downloads once into `STLA_HOME`, checks sha256 for macOS arm64 and Linux x86_64/arm64) |
 | `tools/tla/gate.sh` | gate: runs every `specs/tla.runs` line, fails on zero work, requires a passing `ok` run and a failing `violation` run, writes `--json gates/TLA1.json` |
 | `gates/TLA1.json` | gate record |
@@ -97,3 +101,25 @@ A mutant trace is short: `Start(0)`, `Finish(0)`, `Start(0)`, `Finish(0)` for
 shows worker 1 finishing indices 2 and 3 with `overlaps[1] = 2`. `tools/tla/trace.sh` in the
 kit can turn a saved TLC trace into a `docs` step list and a `_test.blood` draft when a
 mutant regression needs a replayable pin.
+
+## Replaying a counterexample
+
+The `mutant-skip-last-merge` counterexample is committed as a step table: worker 1 runs
+trial 2 (passes), trial 3 (fails and raises the token), both workers leave the loop, the
+merge runs and `MergeSeesFailure` is violated because the mutant skipped the highest
+worker's slice. Regenerate it with:
+
+```sh
+tools/tla/trace.sh specs/coag_campaign.tla specs/coag_campaign-mutant-skip-last-merge.cfg \
+  --map specs/trace.map --save
+```
+
+`trace.sh` runs the pinned TLC with `-dumpTrace json` in a scratch copy (nothing is
+written into the repo), then `trace2blood.py` writes into `specs/traces/`:
+
+- `coag-skip-last-merge.trace.md` — one row per step (`#`, action, parameters, the
+  variables that changed before -> after) plus the violated invariant;
+- `coag-skip-last-merge_test.blood` — a draft test skeleton: `test "tla trace
+  coag-skip-last-merge"`, one `// step i: Action(args)` per step with the mapped Blood
+  call from `specs/trace.map` (a comment here: the round's steps are `worker_slice` /
+  `run` internals, not standalone calls). It is not compiled.

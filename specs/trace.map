@@ -1,0 +1,10 @@
+# specs/trace.map — maps specs/coag_campaign.tla actions to Blood call templates for
+# tools/tla/trace.sh --map. One mapping per line: Action<TAB>template; {param} is
+# substituted from the TLA+ action's parameters (e.g. Finish(w) -> {w}).
+# The model's actions are the campaign round's protocol steps in campaign/campaign.blood;
+# the templates name the function and the step they stand for.
+
+Start	// worker {w}: worker_slice loop top starts the next trial index of its slice (lo = w*n/workers, hi = (w+1)*n/workers)
+Finish	// worker {w}: result appended; saw_cancel sampled after the trial; a failing trial raises the shared cancel token
+LoopExit	// worker {w}: while loop break - slice exhausted, or stop_on_failure and cancel.is_cancelled()
+Merge	// campaign.run after run_workers joins: slices merged in worker order, handle_failure records the witnessed failures
