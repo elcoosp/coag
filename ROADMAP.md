@@ -60,6 +60,8 @@ rows:
   - id: R46 status: done gate: G46 deps: [R2, R5, R35, R40, R42, R43, R44]  est_agent_days: 0.5  lane: campaign  # fourth coordinator overhead pass and setup-cost cut
   - id: R47 status: gated gate: G47 deps: [R2, R5, R35, R40, R42, R43, R44, R46]  est_agent_days: 0.5  lane: campaign  # fifth coordinator overhead pass: clock sampling and per-exec front-end
   - id: R48 status: gated gate: G48 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47]  est_agent_days: 0.5  lane: campaign  # pooled Target contract: reuse tape and edge buffers
+  - id: R49 status: gated gate: G49 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48]  est_agent_days: 1  lane: campaign  # experiment: coag-owned fast tape behind additive Target opt-in (branch exp-fast-tape, not merged)
+  - id: R50 status: gated gate: G50 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49]  est_agent_days: 0.5  lane: campaign  # fast-path cost cut: sorted Id lookups and short edge-scan trim
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -937,3 +939,45 @@ the pooled target produces the same edges as the unpooled `run` path, and the ca
 serially replayable. It skips only under the documented >= 120% host spread and fails on zero
 work. Numbers, ABBA pairs against both baselines, load and the floor analysis are in
 `evidence/G48.md`.
+
+## R49 — experiment: coag-owned fast tape to beat the stdlib tape (branch `exp-fast-tape`)
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47, R48. **Est:** 1 agent-day. **Lane:** campaign
+(`tape/tape.blood`, `campaign/campaign.blood`, `cli/api/bench.blood`, `gates/g49.blood`,
+`evidence/G49.md`). Experiment branch only; not merged to `main`.
+
+`coag.tape.Tape` owns its draw buffer, exposes the same draw surface as `std.Tape` through the
+`coag.tape.Source` trait, resets/replays in place (`reset_fresh`, `replay_into`, `replay_swap`,
+`replay_strict_into`), and returns its consumed prefix without allocating (`used_view`, `used_into`).
+The additive `Target.fast_tape` / `run_fast` / `run_pooled_fast` hook defaults to `false`, so every
+existing target keeps the `std.Tape` contract; `BenchTarget` opts in and the single-worker campaign
+loop reuses one tape per round. Differential evidence against `std.Tape` (seeds, operation shapes,
+clamping, strict drift sentences, used draws) is in `tape/tape_tests.blood` and gate G49.
+
+**Gate G49** — `blood test --release -k 'gate G49'`: the fast-tape 1-worker corpus-on campaign
+reaches >= 3,000,000 exec/s with >= 37 novel edges and a non-empty corpus; the fast tape matches
+`std.Tape` draw for draw, and fast-path witnesses/FailureIds/strict replays match the std path at
+1/4/8 workers. The timing cell skips only under the documented >= 120% host spread. The gate's
+timing floor is run in release mode because dev builds compile coag unoptimized while the stdlib
+store is precompiled optimized (evidence/G49.md records both modes).
+
+## R50 — fast-path cost cut: Id-sorted lookups and the short edge scan
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49. **Est:** 0.5 agent-day. **Lane:** campaign
+(`campaign/campaign.blood`, `fit/fit.blood`, `gates/g50.blood`, `evidence/G50.md`). Branch
+`exp-fast-tape-r51` off `exp-fast-tape`; no tag, no push to `main`.
+
+The R49 fast tape removed the tape clone and per-record allocation, but release profiling of the
+1-worker corpus-on loop still put a large share of time in `Id` equality: `fit.bump_hit` scanned
+`f.hits` and `f.ids_cache` linearly, `sync_cache` called `hits_of` per id, and the coordinator's
+parent-slot lookup scanned `parent_ids` per picked id. R50 keeps `f.hits` sorted by `Id` and
+queries it with a private binary search, binary-searches the Id-sorted `ids_cache`, stores parent
+references in an Id-sorted table looked up by binary search, and trims the fast loop's short
+uniform edge scan to read the pooled edge slice once. Draws, mutations, selection sequence,
+coverage commits, corpus trajectory and witness replay are unchanged.
+
+**Gate G50** — `blood test --release -k 'gate G50'`: the fast-tape 1-worker corpus-on campaign
+reaches >= 4,000,000 exec/s (raised from G49's 3,000,000) with >= 37 novel edges and a non-empty
+corpus, the mixed-bucket and >8-edge commit branches match the std path at 1 and 4 workers, and
+the timing cell skips only under the documented >= 120% host spread. ABBA numbers against both
+baselines and the profiled before/after are in `evidence/G50.md`.

@@ -851,6 +851,51 @@
       "apis": [
         "coag.VERSION"
       ]
+    },
+    {
+      "id": "TAPE-01",
+      "statement": "coag.tape.Tape is draw-for-draw equivalent to std.Tape on the shared draw surface: same draw sequence and width clamping for a seed or replay record, same strict-replay drift sentences, same used-draw prefix, and in-place reset/replay-into reuses its buffer with identical results.",
+      "tier": "T4",
+      "target": "T2",
+      "mechanism": "black-box differential corpus against std.Tape over seeds, operation sequences, clamping and strict replay, plus in-place reset equivalence and a zero-allocation warm-path budget wrapper",
+      "artifact": "gates/g49.blood",
+      "gate": "G49",
+      "status": "enforced",
+      "justification": "A tape's draw stream is an unbounded sequence and the stdlib source is only reachable through its public API; equivalence is checked by a bounded differential corpus over seeds and operation shapes, and T2 would need an exhaustive small-domain model of the draw state machine.",
+      "apis": [
+        "coag.tape.Mode",
+        "coag.tape.Tape",
+        "coag.tape.Source",
+        "coag.tape.Tape.fresh",
+        "coag.tape.Tape.replaying",
+        "coag.tape.Tape.replaying_strict",
+        "coag.tape.Tape.reset_fresh",
+        "coag.tape.Tape.replay_into",
+        "coag.tape.Tape.replay_swap",
+        "coag.tape.Tape.replay_strict_into",
+        "coag.tape.Tape.used_view",
+        "coag.tape.Tape.used_draws",
+        "coag.tape.Tape.used_into",
+        "coag.tape.Tape.exact",
+        "coag.tape.Tape.check_exact",
+        "coag.tape.Tape.drift",
+        "coag.tape.Tape.pick",
+        "coag.tape.Tape.pick_any",
+        "coag.tape.Tape.uint_span",
+        "coag.tape.Tape.int_span",
+        "coag.tape.Tape.bool",
+        "coag.tape.Tape.enter",
+        "coag.tape.Tape.leave",
+        "coag.tape.Tape.assume",
+        "coag.tape.Tape.reject",
+        "coag.tape.Tape.rejected",
+        "coag.tape.Tape.mark",
+        "coag.tape.Tape.step_in",
+        "coag.tape.Tape.set_draw_limit",
+        "coag.tape.Tape.draw_limit_hit",
+        "coag.tape.Tape.materialise",
+        "coag.tape.Tape.adopt_used"
+      ]
     }
   ]
 }

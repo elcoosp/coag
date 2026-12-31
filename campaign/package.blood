@@ -8,6 +8,7 @@ Package {
         Dep { name: "coag.cov", caps: [.Fs] },
         Dep { name: "coag.fit", caps: [.Fs] },
         Dep { name: "coag.report", caps: [.Fs] },
+        Dep { name: "coag.tape" },
         Dep { name: "verify", source: .Blood },
     ]
 }

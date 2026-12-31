@@ -25,7 +25,7 @@ property is guaranteed at the lowest tier it can be had at; tests are the explic
 - **Tape** — `std.Tape`, the single source of nondeterminism in the whole library.
 
 Public packages: `coag` (facade constant), `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`
-(including the differential), `coag.fit`, `coag.gram`, `coag.report`, `coag.cli.api`, `coag.cli`.
+(including the differential), `coag.fit`, `coag.gram`, `coag.report`, `coag.tape`, `coag.cli.api`, `coag.cli`.
 
 ---
 
@@ -144,6 +144,13 @@ kinds `1` and `3` remain reserved wire values.
    `ExecPool`, whose `edges` and `scratch` the driver clears before each execution. Its default
    delegates to `run`, and a pooled target must agree with `run` on the same tape; the tape is still
    the only nondeterminism.
+9. **Fast-tape execution is semantics-preserving (R49 experiment).** `coag.tape.Tape` implements the
+   same draw surface and produces the same draw stream, width clamping, strict-replay drift sentence
+   and used-draw prefix as `std.Tape`. The additive `Target.fast_tape` / `run_fast` /
+   `run_pooled_fast` hook defaults to `false` so every existing `Target` keeps the `std.Tape`
+   contract; a target that opts in must return the same edges, decisions and witnesses on the same
+   seed, and strict serial replay still uses `std.Tape.replaying_strict` and reproduces the same
+   `FailureId`.
 
 ---
 
@@ -272,7 +279,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 45 invariants (7 T0, 1 T2, 37 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 46 invariants (7 T0, 1 T2, 38 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -327,3 +334,4 @@ match.
 | CLI-03 | subcommand outputs and exit codes | T4 | T2 |
 | CLI-04 | hostile argv never traps, help stable | T4 | T4 |
 | CLI-05 | benchmark harness table matches evidence | T4 | T4 |
+| TAPE-01 | fast tape draw-for-draw equivalence with `std.Tape` | T4 | T2 |

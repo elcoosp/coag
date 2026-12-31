@@ -38,6 +38,21 @@ therefore **`inv.json`**, parsed with `std.json.decode` as `@derive(std.Json)` s
 The schema is the doctrine's: one `[[inv]]` table → one object in `invariants[]`, same fields, tier
 strings `T0..T4`, T4 justification required. No heavy YAML and no new `.sh`/`.py` were added.
 
+## 3b. Fast-tape experiment exclusions (R49, branch `exp-fast-tape`)
+
+`coag.tape.Tape` is a coag-owned tape used only behind the additive `Target.fast_tape` opt-in
+(ADR-022). It is a differential-tested mirror of the `std.Tape` draw surface, not a general
+replacement, and the following `std.Tape` facilities are deliberately excluded from it (a target that
+needs them keeps `fast_tape() == false` and the `std.Tape` contract):
+
+- witness tracing (`std.Tape.set_tracing` / `show` / `trace`) — excluded; no fast-path target uses it;
+- boundary-biased fresh streams (`std.tape.fresh_biased` / `explore_boundary_*`) and `std.tape.zeros`;
+- shrink spans are recorded (`mark`) but not exposed through a shrink-cursor API.
+
+The equivalence itself is T4 differential residue (`TAPE-01`, gate G49) because the stdlib draw
+behaviour is a black-box public API; strict serial replay of witnesses stays on
+`std.Tape.replaying_strict` and is unchanged.
+
 ## 4. Upstream assumptions (pinned, not re-proved in coag)
 
 Every assumption below is owned by an upstream package and is pinned by version/tag in `workspace.blood`
@@ -45,7 +60,7 @@ Every assumption below is owned by an upstream package and is pinned by version/
 
 | id | assumption | owner | pin |
 |---|---|---|---|
-| U-1 | `std.Tape` draw stream, `bt1_` token codec, `replaying_strict` and `check_exact` semantics | `std/tape.blood` | Blood 0.0.26 |
+| U-1 | `std.Tape` draw stream, `bt1_` token codec, `replaying_strict` and `check_exact` semantics (mirrored by `coag.tape.Tape` behind TAPE-01 for the fast path) | `std/tape.blood` | Blood 0.0.28 |
 | U-2 | `ShrinkCursor.for_frames` frame deletion semantics and ShortLex minimality | `std/tape/shrink.blood` | Blood 0.0.26 |
 | U-3 | SplitMix64 seed algebra (`seeded`, `splitmix_word`, `splitmix_mix`) | `std/rand.blood` | Blood 0.0.26 |
 | U-4 | `std.hash.blake3` and `std.hash.crc32c` correctness; BLAKE3 is **unaudited for cryptographic use** (non-cryptographic content addressing here) | `std/hash.blood` | Blood 0.0.26 |
