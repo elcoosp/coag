@@ -1,0 +1,12 @@
+# specs/tla.runs — name  model  config  expect(ok|violation)
+# Main configs prove the round protocol; each mutant config weakens one guard
+# and must produce a counterexample (sensitivity proof).  See docs/tla-model.md.
+
+main                            specs/coag_campaign.tla  specs/coag_campaign.cfg                              ok
+nostop                          specs/coag_campaign.tla  specs/coag_campaign-nostop.cfg                       ok
+mutant-slice-repeat             specs/coag_campaign.tla  specs/coag_campaign-mutant-slice-repeat.cfg          violation
+mutant-cancel-pass              specs/coag_campaign.tla  specs/coag_campaign-mutant-cancel-pass.cfg           violation
+mutant-no-share                 specs/coag_campaign.tla  specs/coag_campaign-mutant-no-share.cfg              violation
+mutant-loop-ignores-cancel      specs/coag_campaign.tla  specs/coag_campaign-mutant-loop-ignores-cancel.cfg   violation
+mutant-drop-failing             specs/coag_campaign.tla  specs/coag_campaign-mutant-drop-failing.cfg          violation
+mutant-skip-last-merge          specs/coag_campaign.tla  specs/coag_campaign-mutant-skip-last-merge.cfg       violation

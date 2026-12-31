@@ -1,0 +1,19 @@
+{
+  "gate": "TLA",
+  "date": "2026-12-31",
+  "tool": "sTLA+ 21.0.13",
+  "manifest": "specs/tla.runs",
+  "runs": [
+    { "name": "main", "model": "specs/coag_campaign.tla", "config": "specs/coag_campaign.cfg", "expect": "ok", "states_generated": 97, "distinct_states": 53, "status": "passed" },
+    { "name": "nostop", "model": "specs/coag_campaign.tla", "config": "specs/coag_campaign-nostop.cfg", "expect": "ok", "states_generated": 63, "distinct_states": 37, "status": "passed" },
+    { "name": "mutant-slice-repeat", "model": "specs/coag_campaign.tla", "config": "specs/coag_campaign-mutant-slice-repeat.cfg", "expect": "violation", "states_generated": 41, "distinct_states": 27, "status": "passed" },
+    { "name": "mutant-cancel-pass", "model": "specs/coag_campaign.tla", "config": "specs/coag_campaign-mutant-cancel-pass.cfg", "expect": "violation", "states_generated": 5, "distinct_states": 5, "status": "passed" },
+    { "name": "mutant-no-share", "model": "specs/coag_campaign.tla", "config": "specs/coag_campaign-mutant-no-share.cfg", "expect": "violation", "states_generated": 19, "distinct_states": 14, "status": "passed" },
+    { "name": "mutant-loop-ignores-cancel", "model": "specs/coag_campaign.tla", "config": "specs/coag_campaign-mutant-loop-ignores-cancel.cfg", "expect": "violation", "states_generated": 52, "distinct_states": 34, "status": "passed" },
+    { "name": "mutant-drop-failing", "model": "specs/coag_campaign.tla", "config": "specs/coag_campaign-mutant-drop-failing.cfg", "expect": "violation", "states_generated": 58, "distinct_states": 37, "status": "passed" },
+    { "name": "mutant-skip-last-merge", "model": "specs/coag_campaign.tla", "config": "specs/coag_campaign-mutant-skip-last-merge.cfg", "expect": "violation", "states_generated": 58, "distinct_states": 37, "status": "passed" }
+  ],
+  "ok_runs": 2,
+  "violation_runs": 6,
+  "status": "green"
+}
