@@ -181,7 +181,7 @@ pub struct MutationPlan {
 /// The mutation operator's decision for `base`: byte sweep (60%), bit-flip (10%), byte-havoc
 /// (10%), arithmetic ±1..16 (12%), splice from `other` (5%), trim/extend on a tape target
 /// (rest), all width-masked. Allocation-free and copy-free; `coag.fit.mutate_draws` materialises
-/// its result and `coag.tape.Tape.replay_mutate` applies it as an in-place override.
+/// its result and `coag.tape.Tape.replay_mutated` applies it as an in-place override.
 @inline(always)
 pub fn coag.fit.mutate_plan(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64]) -> MutationPlan {
     let n: u64 = base.len()

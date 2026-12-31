@@ -241,18 +241,19 @@ pub fn Tape.replay_strict_into(mut t: Tape, draws: [u64]) {
 }
 
 /// The draws the run actually read (`0..min(at, dlen)`) as a borrowed slice. In arena replay
-/// mode an override or appended tail is materialised into the tape's own buffer first.
+/// mode an override or appended tail is materialised into the tape's own buffer first (which
+/// allocates once); the tape stays usable for further draws afterwards.
 @inline(always)
 pub fn Tape.used_view(mut t: Tape) -> [u64] {
     let n: u64 = if t.at < t.dlen { t.at } else { t.dlen }
-    if t.base_len == 0u64 {
+    if t.base_len == 0u64 && t.ov_at == std.u64.MAX && n <= t.draws.len() {
         return t.draws.view_of()[0..n]
     }
     if n <= t.base_len && t.ov_at >= n && t.draws.len() == 0u64 {
         return t.base.view_of()[t.base_off .. t.base_off + n]
     }
-    let out: Vec<u64> = Vec.with_capacity<u64>(n)
-    for i in 0..n { out.push(tape_get(t, i)) }
+    let out: Vec<u64> = Vec.with_capacity<u64>(t.dlen)
+    for i in 0..t.dlen { out.push(tape_get(t, i)) }
     t.draws = out
     t.app_base = 0u64
     t.base_len = 0u64

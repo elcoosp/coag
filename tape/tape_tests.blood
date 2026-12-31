@@ -472,3 +472,29 @@ test "coag.tape adopt_used clears stale rejection, limit, depth and drift state"
     assert t.check_exact() is .None
     assert std.slice.to_vec(Tape.used_view(mut t)) == [11u64, 12u64, 13u64]
 }
+
+test "used_view materialisation leaves the tape drawable" {
+    let t: Tape = Tape.fresh(7u64)
+    let arena: Vec<u64> = [11u64, 12u64, 13u64, 14u64, 15u64]
+    t.replay_arena(arena)
+    t.replay_mutated(0u64, 5u64, 5u64, 1u64, 99u64)
+    let _a: u64 = t.pick_any()
+    let _b: u64 = t.pick_any()
+    let v: [u64] = t.used_view()
+    assert v.len() == 2u64
+    let _c: u64 = t.pick_any()
+    let v2: [u64] = t.used_view()
+    assert v2.len() == 3u64
+}
+
+test "replay_mutated appends over an empty base record" {
+    let t: Tape = Tape.fresh(1u64)
+    let arena: Vec<u64> = []
+    t.replay_arena(arena)
+    t.replay_mutated(0u64, 0u64, 1u64, 0u64, 42u64)
+    let x: u64 = t.pick_any()
+    assert x == 42u64
+    let v: [u64] = t.used_view()
+    assert v.len() == 1u64
+}
+
