@@ -708,13 +708,13 @@
     {
       "id": "RPT-04",
       "statement": "The ratchet compares (edges, edge_buckets, milestones) lexicographically on the last non-empty line (or the given line index): equal coverage is Pass (exit 0), a drop is Regress { field, baseline, current } (exit 1), and hostile ledger lines fail cleanly.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "equal/drop ratchet tests, explicit-line ratchet, hostile ledger line failures and exit-code mapping",
+      "mechanism": "exhaustive 729-case lexicographic comparator model over {0,1,2}^3 x {0,1,2}^3 (every order-relation pattern) with exit-code mapping, plus seeded ledger and hostile-line tests",
       "artifact": "gates/g7.blood",
       "gate": "G7",
       "status": "enforced",
-      "justification": "Ledger files are external text of unbounded size; the residue is the seeded equal/drop/hostile corpus, and T2 is an exhaustive model over the three compared scalars.",
+      "justification": "",
       "apis": [
         "coag.report.Verdict",
         "coag.report.Verdict.exit_code",
@@ -727,13 +727,13 @@
     {
       "id": "RPT-05",
       "statement": "render emits a deterministic 16-row frame matching the golden snapshot, and Frame.text truncates multibyte strings without trapping.",
-      "tier": "T4",
-      "target": "T4",
-      "mechanism": "golden frame snapshot comparison and multibyte truncation test",
+      "tier": "T2",
+      "target": "T2",
+      "mechanism": "exhaustive width-boundary sweep (77 widths x 4 UTF-8 char widths = 308 cases), failure-count branch sweep (9 cases) and Frame.text line-sequence sweep (85 cases), plus golden frame snapshot",
       "artifact": "gates/g7.blood",
       "gate": "G7",
       "status": "enforced",
-      "justification": "Frame text is a golden conformance snapshot owned by the plain-text report contract; the golden corpus is the legitimate T4 residue.",
+      "justification": "",
       "apis": [
         "coag.report.Frame",
         "coag.report.Frame.text",
@@ -814,7 +814,7 @@
       "artifact": "gates/g34.blood",
       "gate": "G34",
       "status": "enforced",
-      "justification": "argv is arbitrary external input parsed by the upstream aorte owner; hostile-input residue is irreducible and stays T4.",
+      "justification": "argv is an unbounded token language parsed by the upstream aorte owner; the 25 hostile vectors plus 256 deterministic fuzz vectors are counterexample search over a bounded sample, not an exhaustive domain, so T2 would need a symbolic/abstract proof over the parser and the residue stays T4.",
       "apis": [
         "coag.cli.main",
         "coag.cli.ext"
