@@ -20,7 +20,9 @@ TLC (sTLA+ v1.14.0, no JVM).
 | `specs/coag_campaign-mutant-loop-ignores-cancel.cfg` | mutant: `LoopStops = FALSE` — the loop top ignores the token and the worker walks its whole slice → `OverlapBounded` violated |
 | `specs/coag_campaign-mutant-drop-failing.cfg` | mutant: `KeepFailing = FALSE` — the failing result is not appended → `MergeSeesFailure` violated |
 | `specs/coag_campaign-mutant-skip-last-merge.cfg` | mutant: `SkipLastMerge = TRUE` — the highest worker's slice never reaches the merge (`FailAt = {3}`) → `MergeSeesFailure` violated |
-| `specs/tla.runs` | manifest: 2 `ok` runs and 6 mutant `violation` runs |
+| `specs/coag_campaign-live.cfg` | liveness: `SPECIFICATION LiveSpec` (weak fairness on every enabled step) + `PROPERTY Terminated` (`<>merged`) |
+| `specs/coag_campaign-mutant-live-stalled.cfg` | liveness mutant: `ExitEnabled = FALSE` — the workers finish their slices but never leave the loop, so `Merge` is never enabled → `Terminated` violated |
+| `specs/tla.runs` | manifest: 3 `ok` runs and 7 mutant `violation` runs |
 | `specs/trace.map` | maps each model action to the Blood step it stands for (`Action<TAB>template with {param}`) |
 | `specs/traces/coag-skip-last-merge.trace.md` | worked example: the `mutant-skip-last-merge` counterexample as a step table |
 | `specs/traces/coag-skip-last-merge_test.blood` | draft Blood test skeleton replayed from that trace (not compiled) |
@@ -84,6 +86,15 @@ planned index), `merged`, `mergedFailures`.
 `CAM-03` (same seed and options give the same failure set at any worker count) and `CAM-07`
 (recorded witnesses replay to the same FailureId) get bounded T2 evidence from the two `ok`
 configs plus the mutant pins; neither INV entry changes tier here.
+
+## Liveness
+
+`LiveSpec` is `Init /\ [][Next]_vars` plus weak fairness on the four enabled steps
+(`StartStep`, `FinishStep`, `ExitStep`, `Merge`); `Terminated == <>merged`. The `live`
+config holds: under a fair schedule every worker leaves its slice (cancelled or finished)
+and the merge runs. The `mutant-live-stalled` config sets `ExitEnabled = FALSE` so the
+loop never exits and `Merge` is never enabled; TLC reports `Temporal property Terminated
+was violated` — the merge cannot be starved by a worker that stops making progress.
 
 ## What is not modelled
 

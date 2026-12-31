@@ -43,6 +43,13 @@
                         keeps executing its whole slice after cancellation).
     SkipLastMerge TRUE: the merge reads every worker's slice (mutant: the
                         highest worker's slice is not merged).
+    ExitEnabled   TRUE: a finished or cancelled worker leaves the loop (mutant:
+                        the worker never becomes done, so the merge never runs).
+
+  Liveness: LiveSpec adds weak fairness for every enabled step; Terminated
+  (<>merged) is checked in the `live` config, and the `mutant-live-stalled`
+  config (ExitEnabled = FALSE) starves the merge: the workers finish their
+  slices but never leave the loop, so Merge is never enabled.
 
   Invariants: Partition (each planned index executes at most once),
   SlicesContain (a worker only executes indices of its own slice),
@@ -64,7 +71,8 @@ CONSTANTS
   CancelOnPass,   \* FALSE: only a failing trial raises the token
   ShareCancel,    \* TRUE: a failure sets the shared cancel token
   LoopStops,      \* TRUE: the loop top honours the cancel token
-  SkipLastMerge   \* TRUE: the merge reads every worker's slice
+  SkipLastMerge,  \* TRUE: the merge reads every worker's slice
+  ExitEnabled     \* TRUE: a worker leaves its slice when done or cancelled
 
 W == Cardinality(Workers)
 Lo(w) == (w * N) \div W
@@ -145,6 +153,7 @@ Finish(w) ==
      /\ UNCHANGED <<cur, merged, mergedFailures>>
 
 LoopExit(w) ==
+  /\ ExitEnabled
   /\ phase[w] = "idle"
   /\ (next[w] >= Hi(w) \/ (StopOnFailure /\ LoopStops /\ cancelled))
   /\ phase' = [phase EXCEPT ![w] = "done"]
@@ -168,6 +177,20 @@ Next ==
   \/ merged /\ UNCHANGED vars
 
 Spec == Init /\ [][Next]_vars
+
+StartStep == \E w \in Workers : Start(w)
+FinishStep == \E w \in Workers : Finish(w)
+ExitStep == \E w \in Workers : LoopExit(w)
+
+Fairness ==
+  /\ WF_vars(StartStep)
+  /\ WF_vars(FinishStep)
+  /\ WF_vars(ExitStep)
+  /\ WF_vars(Merge)
+
+LiveSpec == Init /\ [][Next]_vars /\ Fairness
+
+Terminated == <>merged
 
 Partition == \A i \in Idx : times[i] <= 1
 
