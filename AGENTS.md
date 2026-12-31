@@ -158,9 +158,9 @@ Rules:
 
 ## 8. Forbidden
 
-- Writing `.sh`, `.py`, or CI YAML to do what a Blood test can do. Exception: `tools/tla/*.sh` is the TLA
-  gate kit (tlc runner + TLC mutation gate), shell by design across Blood repos; it ships no build,
-  test or tooling logic a Blood test covers.
+- Writing `.sh`, `.py`, or CI YAML to do what a Blood test can do. Exception: `tools/tla/` is the TLA
+  gate kit (tlc runner, TLC mutation gate, `trace2blood.py`), shipped verbatim across Blood repos;
+  it ships no build, test or tooling logic a Blood test covers.
 - Reading another lane's private types or reaching into its `priv` items.
 - Adding a flag, env var, or config knob that does not exist yet (or advertising an unimplemented one).
 - Editing the toolchain locally to make a gate pass; the compiler change is the PR in R4, nothing else.
