@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.3.2 — 2026-01-01
+
+R58: two invariants re-discharged at tier T2 with exhaustive proofs.
+
+### Changed
+
+- RPT-04 (ratchet comparator) and RPT-05 (render frame / `Frame.text` truncation) move T4 -> T2:
+  729-case exhaustive comparator model over `{0,1,2}^3 x {0,1,2}^3`, 308-case width/char-width sweep,
+  9-case failure-count sweep and 85-case `Frame.text` line enumeration against independent
+  references (gates/g7.blood).
+- Registry distribution is now 7 T0 / 3 T2 / 36 T4; CLI-04, TAPE-01 and COV-02 stay T4 with
+  updated justifications.
+
 ## v0.3.1 — 2026-12-31
 
 Clears the two lint advices the 0.0.29 toolchain introduced.
