@@ -63,6 +63,7 @@ rows:
   - id: R49 status: done gate: G49 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48]  est_agent_days: 1  lane: campaign  # coag-owned fast tape behind additive Target opt-in (merged in v0.2.8)
   - id: R50 status: done gate: G50 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49]  est_agent_days: 0.5  lane: campaign  # fast-path cost cut: sorted Id lookups and short edge-scan trim
   - id: R52 status: gated gate: G52 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50]  est_agent_days: 0.5  lane: campaign  # mutation operator cost audit: inline-always, bit-identical differential guard
+  - id: R53 status: gated gate: G53 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52]  est_agent_days: 0.5  lane: campaign  # override-in-place fast replay: parent arena + read-time mutation override
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1008,3 +1009,25 @@ matches a verbatim copy of the previous implementation on 24,000 randomised inpu
 0..96, widths including 0/1/powers of two/`u64.MAX`, every mutation class, both tape modes,
 empty/matching/mismatching `other`, empty and prefilled output buffers), asserting identical
 buffers and swept flags.
+
+
+## R53 — override-in-place fast replay: parent arena and read-time mutation override
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52. **Est:** 0.5 agent-day.
+**Lane:** campaign (`fit/fit.blood`, `tape/tape.blood`, `campaign/campaign.blood`, `gates/g53.blood`,
+`evidence/G53.md`).
+
+R52 measured the per-exec mutation path at ~31 instructions but ~65 cycles, latency-bound on the
+parent-draw copy loop (a 2–5 draw parent costs ~21 cycles just to copy) plus the SplitMix/modulo
+ladder. R53 removes the per-exec copy: the 1-worker fast loop builds a per-round arena of all parent
+draws once, `coag.fit.mutate_plan` computes the mutation's single-slot override (or trim/extend
+length) without touching a buffer, and `coag.tape.Tape.replay_arena` +
+`coag.tape.Tape.replay_mutated` set a read-time override on the arena record per execution. The draw
+stream and `used_draws` are identical to the copy-then-mutate path; the multi-worker fast slice path
+keeps the copy path, and the std path is untouched.
+
+**Gate G53** — `blood test --release -k 'gate G53'`: the fast-tape 1-worker corpus-on campaign
+reaches >= 6,000,000 exec/s (raised from G52's 5,000,000) with >= 37 novel edges and a non-empty
+corpus, the timing cell skips only under the documented >= 120% host spread, the override path
+matches `mutate_draws` + replay on a 16,000-case randomised corpus across every mutation class and
+width, and the fast campaign matches the std path at 1 and 4 workers.

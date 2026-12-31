@@ -38,6 +38,12 @@ pub struct Tape {
     priv max_draws: u64,
     priv draw_limit_triggered: bool,
     priv zeros_only: bool,
+    priv base: Vec<u64>,
+    priv base_off: u64,
+    priv base_len: u64,
+    priv app_base: u64,
+    priv ov_at: u64,
+    priv ov_val: u64,
 }
 
 /// Captures the zero snapshot of a tape's fields for `repr`-free construction.
@@ -56,6 +62,12 @@ priv fn empty_tape() -> Tape {
         max_draws: 0u64,
         draw_limit_triggered: false,
         zeros_only: false,
+        base: [],
+        base_off: 0u64,
+        base_len: 0u64,
+        app_base: 0u64,
+        ov_at: std.u64.MAX,
+        ov_val: 0u64,
     }
 }
 
@@ -104,6 +116,11 @@ pub fn Tape.reset_fresh(mut t: Tape, seed: u64) {
     t.max_draws = 0u64
     t.draw_limit_triggered = false
     t.zeros_only = false
+    t.base_off = 0u64
+    t.base_len = 0u64
+    t.app_base = 0u64
+    t.ov_at = std.u64.MAX
+    t.ov_val = 0u64
 }
 
 /// Resets `t` in place to replay `draws` as a shrink candidate, copying the draws into its kept
@@ -124,6 +141,53 @@ pub fn Tape.replay_into(mut t: Tape, draws: [u64]) {
     t.max_draws = 0u64
     t.draw_limit_triggered = false
     t.zeros_only = false
+    t.base_off = 0u64
+    t.base_len = 0u64
+    t.app_base = 0u64
+    t.ov_at = std.u64.MAX
+    t.ov_val = 0u64
+}
+
+/// Loads the parent draw arena a mutated trial replays from (R53): one owned copy of every
+/// parent record for the round, queried by offset in `replay_mutated` with no per-exec copy.
+@inline(always)
+pub fn Tape.replay_arena(mut t: Tape, move arena: Vec<u64>) {
+    t.base = arena
+}
+
+/// Resets `t` in place to replay the base record `base[off .. off + n]` with a single-slot
+/// mutation override `(len, at, value)` applied as a read-time override (R53). `at == u64.MAX`
+/// changes only the length; `at == n` appends `value`. The base arena is immutable, so repeated
+/// runs need no restore, and draws a run appends past the record live in the tape's own buffer
+/// from `len` on.
+@inline(always)
+pub fn Tape.replay_mutated(mut t: Tape, off: u64, n: u64, len: u64, at: u64, value: u64) {
+    t.base_off = off
+    t.base_len = n
+    t.app_base = len
+    t.ov_at = at
+    t.ov_val = value
+    t.draws.clear()
+    t.dlen = len
+    t.spans.clear()
+    t.at = 0u64
+    t.depth = 0u64
+    t.rejected = false
+    t.rng_state = 0u64
+    t.mode = Mode.ShrinkCandidate
+    t.bad = Option.None
+    t.max_draws = 0u64
+    t.draw_limit_triggered = false
+    t.zeros_only = false
+}
+
+/// Reads logical draw `i` of `t`: the override slot, the base arena prefix, or a draw appended
+/// by the current run.
+@inline(always)
+priv fn tape_get(t: Tape, i: u64) -> u64 {
+    if i == t.ov_at { return t.ov_val }
+    if i < t.app_base { return t.base[t.base_off + i] }
+    t.draws[i - t.app_base]
 }
 
 /// Resets `t` in place to replay `draws` as a shrink candidate, taking ownership of `draws` as
@@ -144,6 +208,11 @@ pub fn Tape.replay_swap(mut t: Tape, move draws: Vec<u64>) -> Vec<u64> {
     t.max_draws = 0u64
     t.draw_limit_triggered = false
     t.zeros_only = false
+    t.base_off = 0u64
+    t.base_len = 0u64
+    t.app_base = 0u64
+    t.ov_at = std.u64.MAX
+    t.ov_val = 0u64
     old
 }
 
@@ -164,12 +233,30 @@ pub fn Tape.replay_strict_into(mut t: Tape, draws: [u64]) {
     t.max_draws = 0u64
     t.draw_limit_triggered = false
     t.zeros_only = false
+    t.base_off = 0u64
+    t.base_len = 0u64
+    t.app_base = 0u64
+    t.ov_at = std.u64.MAX
+    t.ov_val = 0u64
 }
 
-/// The draws the run actually read (`0..min(at, draws.len())`) as a borrowed slice, no copy.
+/// The draws the run actually read (`0..min(at, dlen)`) as a borrowed slice. In arena replay
+/// mode an override or appended tail is materialised into the tape's own buffer first.
 @inline(always)
-pub fn Tape.used_view(t: Tape) -> [u64] {
+pub fn Tape.used_view(mut t: Tape) -> [u64] {
     let n: u64 = if t.at < t.dlen { t.at } else { t.dlen }
+    if t.base_len == 0u64 {
+        return t.draws.view_of()[0..n]
+    }
+    if n <= t.base_len && t.ov_at >= n && t.draws.len() == 0u64 {
+        return t.base.view_of()[t.base_off .. t.base_off + n]
+    }
+    let out: Vec<u64> = Vec.with_capacity<u64>(n)
+    for i in 0..n { out.push(tape_get(t, i)) }
+    t.draws = out
+    t.app_base = 0u64
+    t.base_len = 0u64
+    t.ov_at = std.u64.MAX
     t.draws.view_of()[0..n]
 }
 
@@ -177,7 +264,7 @@ pub fn Tape.used_view(t: Tape) -> [u64] {
 pub fn Tape.used_draws(t: Tape) -> Vec<u64> {
     let n: u64 = if t.at < t.dlen { t.at } else { t.dlen }
     let out: Vec<u64> = Vec.with_capacity<u64>(n)
-    for i in 0..n { out.push(t.draws[i]) }
+    for i in 0..n { out.push(tape_get(t, i)) }
     out
 }
 
@@ -185,7 +272,7 @@ pub fn Tape.used_draws(t: Tape) -> Vec<u64> {
 pub fn Tape.used_into(t: Tape, mut out: Vec<u64>) {
     out.clear()
     let n: u64 = if t.at < t.dlen { t.at } else { t.dlen }
-    for i in 0..n { out.push(t.draws[i]) }
+    for i in 0..n { out.push(tape_get(t, i)) }
 }
 
 /// Whether `t` was read exactly: no strict drift and the cursor consumed the whole record.
@@ -235,7 +322,7 @@ pub fn Tape.drift(mut t: Tape, width: u64) {
 @inline(always)
 pub fn Tape.pick(mut t: Tape, n: u64) -> u64 requires n >= 1 {
     if t.at < t.dlen {
-        let old: u64 = t.draws[t.at]
+        let old: u64 = tape_get(t, t.at)
         if old < n {
             t.at = t.at + 1u64
             return old
@@ -262,7 +349,7 @@ pub fn Tape.pick(mut t: Tape, n: u64) -> u64 requires n >= 1 {
 @inline(always)
 pub fn Tape.pick_any(mut t: Tape) -> u64 {
     let v: u64 = if t.at < t.dlen {
-        t.draws[t.at]
+        tape_get(t, t.at)
     } else if t.mode is Mode.StrictReplay {
         t.drift(0u64)
         if t.max_draws == 0u64 || t.dlen < t.max_draws { t.draws.push(0u64); t.dlen = t.dlen + 1u64 }
@@ -282,7 +369,7 @@ pub fn Tape.pick_any(mut t: Tape) -> u64 {
 pub fn Tape.uint_span(mut t: Tape, lo: u64, hi: u64) -> u64 requires lo <= hi {
     let span: u64 = hi - lo
     if span != std.u64.MAX && t.at < t.dlen {
-        let old: u64 = t.draws[t.at]
+        let old: u64 = tape_get(t, t.at)
         if old < span + 1u64 {
             t.at = t.at + 1u64
             return lo + old
@@ -293,7 +380,7 @@ pub fn Tape.uint_span(mut t: Tape, lo: u64, hi: u64) -> u64 requires lo <= hi {
     }
     let off: u64 = if span == std.u64.MAX {
         let v: u64 = if t.at < t.dlen {
-            t.draws[t.at]
+            tape_get(t, t.at)
         } else if t.mode is Mode.StrictReplay {
             t.drift(0u64)
             if t.max_draws == 0u64 || t.dlen < t.max_draws { t.draws.push(0u64); t.dlen = t.dlen + 1u64 }
@@ -497,9 +584,13 @@ impl Source for coag.tape.Tape {
 /// fresh Explore tape keeps its seed, a shrink/strict replay keeps its draws.
 pub fn Tape.materialise(t: Tape) -> std.Tape {
     if t.mode is Mode.StrictReplay {
-        std.Tape.replaying_strict(t.draws)
+        let ds: Vec<u64> = []
+        for i in 0..t.dlen { ds.push(tape_get(t, i)) }
+        std.Tape.replaying_strict(ds)
     } else if t.mode is Mode.ShrinkCandidate {
-        std.Tape.replaying(t.draws)
+        let ds: Vec<u64> = []
+        for i in 0..t.dlen { ds.push(tape_get(t, i)) }
+        std.Tape.replaying(ds)
     } else {
         std.tape.fresh(t.rng_state)
     }
@@ -521,4 +612,9 @@ pub fn Tape.adopt_used(mut t: Tape, used: Vec<u64>) {
     t.max_draws = 0u64
     t.draw_limit_triggered = false
     t.zeros_only = false
+    t.base_off = 0u64
+    t.base_len = 0u64
+    t.app_base = 0u64
+    t.ov_at = std.u64.MAX
+    t.ov_val = 0u64
 }

@@ -194,7 +194,7 @@ test "coag.tape fresh tape matches std.Tape draw for draw across seeds and opera
         let hb: u64 = drive(mut b, seed, 96u64, 0u64)
         assert ha == hb
         assert std.Tape.used_draws(a) == Tape.used_draws(b)
-        assert std.Tape.used_draws(a) == std.slice.to_vec(Tape.used_view(b))
+        assert std.Tape.used_draws(a) == std.slice.to_vec(Tape.used_view(mut b))
         assert a.pick(3u64) == b.pick(3u64)
         assert std.Tape.used_draws(a) == Tape.used_draws(b)
         seed += 1u64
@@ -261,7 +261,7 @@ test "coag.tape used_into reuses its output buffer and matches used_draws" {
     let out: Vec<u64> = Vec.with_capacity(8u64)
     t.used_into(mut out)
     assert out.len() == 2u64
-    assert out[0u64] == Tape.used_view(t)[0u64]
+    assert out[0u64] == Tape.used_view(mut t)[0u64]
     let cap: u64 = out.cap()
     t.reset_fresh(100u64)
     let _ = t.pick(5u64)
@@ -470,5 +470,5 @@ test "coag.tape adopt_used clears stale rejection, limit, depth and drift state"
     assert !t.draw_limit_hit()
     assert t.exact()
     assert t.check_exact() is .None
-    assert std.slice.to_vec(Tape.used_view(t)) == [11u64, 12u64, 13u64]
+    assert std.slice.to_vec(Tape.used_view(mut t)) == [11u64, 12u64, 13u64]
 }

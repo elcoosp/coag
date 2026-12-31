@@ -526,6 +526,8 @@ pub fn coag.fit.score(s: Schedule, novelty: Novelty) -> f64
 pub fn coag.fit.energy(s: Schedule, hits: u64, raw_score: f64) -> u32
 pub fn coag.fit.semantic_delta(novelty: Novelty) -> f64
 pub fn coag.fit.mutate(...) -> Mutation
+pub struct coag.fit.MutationPlan { pub swept: bool, pub len: u64, pub at: u64, pub value: u64 }
+pub fn coag.fit.mutate_plan(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64]) -> MutationPlan
 pub fn coag.fit.width_mask(widths: [u64], idx: u64) -> u64
 
 score(r) = s.edges * |novelty edges(r)| + s.semantic * Σ_s Δ_s     // Δ_s ∈ {0,1} (ADR-003)
@@ -543,6 +545,10 @@ energy(p) = clamp(1 + floor(score), 1, max_energy) / (1 + hits(p)) ^ (mode == .F
   schedule order.
 - Mutation operators are the VM runner's (`sweep`, bit-flip, byte-havoc, arith ±1..16, splice, trim, extend),
   applied to the draw sequence and width-masked to the tape's used width. They are lifted, not rewritten.
+- The fast tape path (R53) builds a per-round arena of parent draws once, computes a `MutationPlan`
+  without copying the parent draws, and sets a read-time override through
+  `coag.tape.Tape.replay_arena` + `coag.tape.Tape.replay_mutated` per execution; the draw stream and
+  `used_draws` equal the copy-then-mutate replay.
 - Gate G5: on a fixed budget and seed, `.Fast` covers strictly more buckets than `.Explore` round-robin on
   the two reference targets, measured by the ledger (not by assertion).
 

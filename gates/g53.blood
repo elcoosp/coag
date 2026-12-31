@@ -1,0 +1,419 @@
+namespace coag.gates
+
+// Gate G53 — the R53 override-in-place fast replay. The mutated trial no longer copies the
+// parent's draws into a scratch buffer per execution and mutates the copy; the fast tape keeps
+// the parent record and applies the mutation's single-slot override (or trim/extend length) in
+// place through `Tape.replay_mutated`, restoring the previous override before the next run. The
+// gate proves draw-stream + `used_draws` identity against the copy-then-mutate path over a
+// randomised corpus covering every mutation class and edge width, checks the fast campaign path
+// matches the std path at 1 and 4 workers, and raises the 1-worker corpus-on floor from G52's
+// 5,000,000 to 6,000,000 exec/s.
+
+priv const G53_EXECS: u64 = 2_000u64
+priv const G53_REPS: u64 = 7u64
+priv const G53_SEED: u64 = 0xC0A9_0053u64
+priv const G53_MIN_ONE_WORKER: u64 = 6_000_000u64
+priv const G53_MIN_EDGES: u64 = 37u64
+priv const G53_UNSTABLE_PCT: u64 = 120u64
+
+priv fn g53_row(corpus_on: bool, rep: u64) -> coag.cli.api.BenchRow needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+    let cap: u64 = if corpus_on { 256u64 } else { 0u64 }
+    let label: str = if corpus_on { "on" } else { "off" }
+    let opts: coag.campaign.Options = coag.campaign.Options {
+        name: "bench-json",
+        seed: G53_SEED,
+        workers: 1u64,
+        max_execs: G53_EXECS,
+        max_secs: 0u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: "/g53-${label}-${rep}", max_entries: cap },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+    coag.cli.api.bench<coag.cli.api.BenchTarget>(opts)?
+}
+
+
+priv fn g53_mix(a: u64, b: u64) -> u64 {
+    a.wrapping_mul(0x9E37_79B9_7F4A_7C15u64).wrapping_add(b)
+}
+
+priv fn g53_drive<T: coag.tape.Source>(mut t: T, seed: u64, ops: u64) -> u64 {
+    let h: u64 = 0x2468_ACE0_1357_9BDFu64
+    let k: u64 = 0u64
+    while k < ops {
+        let r1: u64 = std.rand.splitmix_word(seed ^ 0xA5A5_5A5Au64, k * 3u64 + 1u64)
+        let r2: u64 = std.rand.splitmix_word(seed ^ 0xA5A5_5A5Au64, k * 3u64 + 2u64)
+        let op: u64 = r1 % 12u64
+        if op == 0u64 {
+            h = g53_mix(h, t.pick(1u64 + (r2 % 12u64)))
+        } else if op == 1u64 {
+            h = g53_mix(h, t.uint_span(r2 % 5u64, (r2 % 5u64) + 1u64 + (r2 % 37u64)))
+        } else if op == 2u64 {
+            let lo: i64 = -1i64 - (r2 % 50u64).to_i64()
+            h = g53_mix(h, t.int_span(lo, lo + 17i64).to_u64())
+        } else if op == 3u64 {
+            h = g53_mix(h, if t.bool() { 1u64 } else { 0u64 })
+        } else if op == 4u64 {
+            h = g53_mix(h, t.pick_any())
+        } else if op == 5u64 {
+            let go: bool = t.enter()
+            if go { t.leave() }
+            h = g53_mix(h, if go { 1u64 } else { 0u64 })
+        } else if op == 6u64 {
+            t.mark(k, k)
+            h = g53_mix(h, 5u64)
+        } else if op == 7u64 {
+            t.assume((r2 & 3u64) != 0u64)
+            h = g53_mix(h, 7u64)
+        } else if op == 8u64 {
+            t.set_draw_limit(r2 % 4u64)
+            h = g53_mix(h, if t.draw_limit_hit() { 1u64 } else { 0u64 })
+        } else if op == 9u64 {
+            let sel: u64 = r2 % 5u64
+            if sel == 0u64 { h = g53_mix(h, t.uint_span(0u64, 0u64)) }
+            else if sel == 1u64 { h = g53_mix(h, t.uint_span(std.u64.MAX, std.u64.MAX)) }
+            else if sel == 2u64 { h = g53_mix(h, t.uint_span(0u64, std.u64.MAX)) }
+            else if sel == 3u64 { h = g53_mix(h, t.uint_span(std.u64.MAX - 1u64, std.u64.MAX)) }
+            else { h = g53_mix(h, t.uint_span(0u64, std.u64.MAX - 1u64)) }
+        } else if op == 10u64 {
+            let sel: u64 = r2 % 6u64
+            if sel == 0u64 { h = g53_mix(h, t.int_span(std.i64.MIN, std.i64.MAX).to_u64()) }
+            else if sel == 1u64 { h = g53_mix(h, t.int_span(std.i64.MIN, 0i64).to_u64()) }
+            else if sel == 2u64 { h = g53_mix(h, t.int_span(std.i64.MIN, -1i64).to_u64()) }
+            else if sel == 3u64 { h = g53_mix(h, t.int_span(0i64, std.i64.MAX).to_u64()) }
+            else if sel == 4u64 { h = g53_mix(h, t.int_span(std.i64.MAX, std.i64.MAX).to_u64()) }
+            else { h = g53_mix(h, t.int_span(std.i64.MIN, std.i64.MIN).to_u64()) }
+        } else {
+            h = g53_mix(h, t.pick(1u64 << (r2 % 64u64)))
+        }
+        k += 1u64
+    }
+    h
+}
+
+priv fn g53_mixed_into<T: coag.tape.Source>(mut tape: T, mut out: Vec<coag.corpus.EdgeBucket>) -> bool {
+    out.clear()
+    let n: u64 = tape.uint_span(1u64, 12u64)
+    let base: u64 = tape.uint_span(0u64, 63u64)
+    let i: u64 = 0u64
+    while i < n {
+        let cls: u8 = tape.uint_span(1u64, 9u64).to_u8()
+        let slot: u32 = ((base * 13u64 + i * 7u64) % 512u64).to_u32()
+        out.push(coag.corpus.EdgeBucket { slot: slot, bucket: cls })
+        i += 1u64
+    }
+    tape.bool()
+}
+
+@derive(Copy)
+priv struct G53MixedStd {}
+impl coag.campaign.Target for G53MixedStd {
+    fn name() -> str { "g53-mixed" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g53_mixed_into<std.Tape>(mut tape, mut edges)
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g53_mixed_into<std.Tape>(mut tape, mut pool.edges)
+        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+    }
+}
+
+@derive(Copy)
+priv struct G53MixedFast {}
+impl coag.campaign.Target for G53MixedFast {
+    fn name() -> str { "g53-mixed" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g53_mixed_into<std.Tape>(mut tape, mut edges)
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g53_mixed_into<std.Tape>(mut tape, mut pool.edges)
+        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+    }
+    fn fast_tape() -> bool { true }
+    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g53_mixed_into<coag.tape.Tape>(mut tape, mut edges)
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g53_mixed_into<coag.tape.Tape>(mut tape, mut pool.edges)
+        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+    }
+}
+
+priv fn g53_same_shape(a: coag.campaign.Run, b: coag.campaign.Run) -> bool {
+    if a.stats.execs != b.stats.execs { return false }
+    if a.stats.accepted != b.stats.accepted { return false }
+    if a.stats.rejected != b.stats.rejected { return false }
+    if a.stats.novel_edges != b.stats.novel_edges { return false }
+    if a.stats.recorded != b.stats.recorded { return false }
+    if a.ledger.edges != b.ledger.edges { return false }
+    if a.ledger.corpus.entries != b.ledger.corpus.entries { return false }
+    true
+}
+
+test "gate G53 one-worker corpus-on fast tape BenchTarget clears 6,000,000 exec/s with 37 novel edges" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let r1: u64 = 0u64
+                    let e1: u64 = 0u64
+                    let ed1: u64 = 0u64
+                    let ce1: u64 = 0u64
+                    let x1: u64 = 0u64
+                    let rb: u64 = 0u64
+                    let worst1: u64 = 0u64
+                    let best1: u64 = 0u64
+                    let rep: u64 = 0u64
+                    while rep < G53_REPS {
+                        let a: coag.cli.api.BenchRow = coag.gates.g53_row(true, rep)?
+                        let b: coag.cli.api.BenchRow = coag.gates.g53_row(false, rep)?
+                        if worst1 == 0u64 || a.exec_per_s < worst1 { worst1 = a.exec_per_s }
+                        if a.exec_per_s > best1 { best1 = a.exec_per_s }
+                        if a.exec_per_s > r1 {
+                            r1 = a.exec_per_s
+                            e1 = a.elapsed_ns
+                            ed1 = a.edges
+                            ce1 = a.corpus_entries
+                            x1 = a.execs
+                        }
+                        if b.exec_per_s > rb { rb = b.exec_per_s }
+                        rep += 1u64
+                    }
+                    let spread_pct: u64 = if worst1 == 0u64 { 100u64 } else { best1 * 100u64 / worst1 }
+                    let bare_ratio_pct: u64 = if rb == 0u64 { 0u64 } else { r1 * 100u64 / rb }
+                    let _ = dbg("G53 row workers=1 corpus=true execs=${x1} elapsed_ns=${e1} exec_per_s=${r1} edges=${ed1} entries=${ce1} bare_rate=${rb} bare_ratio_pct=${bare_ratio_pct} spread_pct=${spread_pct}")
+                    assert x1 == G53_EXECS
+                    assert x1 > 0u64
+                    assert ed1 > 0u64
+                    assert ed1 >= G53_MIN_EDGES
+                    assert ce1 > 0u64
+                    if r1 < G53_MIN_ONE_WORKER {
+                        if spread_pct >= G53_UNSTABLE_PCT {
+                            std.test.skip("g53-rate unmeasurable under host load: 1-worker corpus-on rates varied ${spread_pct}% across ${G53_REPS} reps (fastest ${best1} exec/s, slowest ${worst1} exec/s); rate ${r1} exec/s vs ${G53_MIN_ONE_WORKER} floor")
+                        }
+                    }
+                    assert r1 >= G53_MIN_ONE_WORKER
+                }
+            }
+        }
+    }
+}
+
+priv fn g53_width_for(seed: u64, k: u64) -> u64 {
+    let wb: u64 = std.rand.splitmix_word(seed, k) % 9u64
+    if wb == 0u64 { 0u64 }
+    else if wb == 1u64 { 1u64 }
+    else if wb == 2u64 { 2u64 }
+    else if wb == 3u64 { 4u64 }
+    else if wb == 4u64 { 16u64 }
+    else if wb == 5u64 { 256u64 }
+    else if wb == 6u64 { 1u64 << (std.rand.splitmix_word(seed, k + 2000u64) % 63u64) }
+    else if wb == 7u64 { std.u64.MAX }
+    else { std.rand.splitmix_word(seed, k + 1000u64) }
+}
+
+test "gate G53 replay_arena replay_mutated matches the mutate_draws copy path on a randomised corpus" {
+    let cases: u64 = 0u64
+    let swept_seen: u64 = 0u64
+    let unswept_seen: u64 = 0u64
+    let empty_seen: u64 = 0u64
+    let long_seen: u64 = 0u64
+    let sweep_seen: u64 = 0u64
+    let bit_seen: u64 = 0u64
+    let byte_seen: u64 = 0u64
+    let arith_seen: u64 = 0u64
+    let splice_seen: u64 = 0u64
+    let trim_seen: u64 = 0u64
+    let extend_seen: u64 = 0u64
+    let std_seen: u64 = 0u64
+    let strict_seen: u64 = 0u64
+    let s: u64 = 0u64
+    while s < 2_000u64 {
+        let seed: u64 = std.rand.splitmix_word(0xC0A9_0053u64, s)
+        let nb: u64 = std.rand.splitmix_word(seed, 0u64) % 12u64
+        let n: u64 = if nb == 0u64 { 0u64 }
+            else if nb == 1u64 { 1u64 }
+            else if nb == 2u64 { 2u64 }
+            else if nb == 3u64 { 4u64 }
+            else if nb == 8u64 { 64u64 }
+            else { (seed % 65u64) }
+        if n == 0u64 { empty_seen += 1u64 }
+        if n >= 32u64 { long_seen += 1u64 }
+        let base: Vec<u64> = []
+        let widths: Vec<u64> = []
+        let i: u64 = 0u64
+        while i < n {
+            base.push(std.rand.splitmix_word(seed, 10u64 + i))
+            widths.push(coag.gates.g53_width_for(seed, 200u64 + i))
+            i += 1u64
+        }
+        let v: u64 = 0u64
+        while v < 8u64 {
+            let state: u64 = std.rand.splitmix_word(seed, 900u64 + v)
+            let slot: u64 = std.rand.splitmix_word(seed, 950u64 + v) % (n + 2u64)
+            let sweep: u64 = std.rand.splitmix_word(seed, 970u64 + v)
+            let has_tape: bool = v % 2u64 == 1u64
+            let other: Vec<u64> = []
+            let olen_mode: u64 = v % 4u64
+            let olen: u64 = if olen_mode == 0u64 { 0u64 } else if olen_mode == 1u64 { n } else if olen_mode == 2u64 { n + 3u64 } else { if n > 0u64 { n - 1u64 } else { 0u64 } }
+            let j: u64 = 0u64
+            while j < olen {
+                other.push(std.rand.splitmix_word(seed, 1200u64 + v * 100u64 + j))
+                j += 1u64
+            }
+            let mutated: Vec<u64> = []
+            let old_sw: bool = coag.fit.mutate_draws(base.view_of(), widths.view_of(), has_tape, state, slot, sweep, other.view_of(), mut mutated)
+            let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(base.view_of(), widths.view_of(), has_tape, state, slot, sweep, other.view_of())
+            assert plan.swept == old_sw
+            let roll: u64 = std.rand.splitmix_word(state, 0u64) % 100u64
+            if n > 0u64 {
+                if roll < 60u64 || !has_tape && roll >= 97u64 { sweep_seen += 1u64 }
+                else if roll < 70u64 { bit_seen += 1u64 }
+                else if roll < 80u64 { byte_seen += 1u64 }
+                else if roll < 92u64 { arith_seen += 1u64 }
+                else if roll < 97u64 && other.len() == n { splice_seen += 1u64 }
+                else if has_tape {
+                    if std.rand.splitmix_word(state, 1u64) % 2u64 == 0u64 { trim_seen += 1u64 } else { extend_seen += 1u64 }
+                } else { sweep_seen += 1u64 }
+            }
+            // Old path: copy-then-mutate into a fresh replay tape (the R52 fast path).
+            let old_tape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+            old_tape.replay_into(mutated.view_of())
+            // New path: base arena owned once, then the override view set per execution.
+            let arena: Vec<u64> = []
+            let an: u64 = base.len()
+            for bi in 0..an { arena.push(base[bi]) }
+            for bi in 0..an { arena.push(base[bi]) }
+            let off: u64 = if v % 2u64 == 0u64 { 0u64 } else { an }
+            let new_tape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+            new_tape.replay_arena(move arena)
+            new_tape.replay_mutated(off, an, plan.len, plan.at, plan.value)
+            let ops: u64 = 24u64 + (std.rand.splitmix_word(seed, 5000u64 + v) % 48u64)
+            let ho: u64 = g53_drive<coag.tape.Tape>(mut old_tape, seed ^ (v * 97u64), ops)
+            let hn: u64 = g53_drive<coag.tape.Tape>(mut new_tape, seed ^ (v * 97u64), ops)
+            if ho != hn {
+                let _ = dbg("G53 stream mismatch seed=${seed} v=${v} n=${n} state=${state}")
+                assert false
+            }
+            let uo: Vec<u64> = coag.tape.Tape.used_draws(old_tape)
+            let un: Vec<u64> = coag.tape.Tape.used_draws(new_tape)
+            if uo != un {
+                let _ = dbg("G53 used mismatch seed=${seed} v=${v} n=${n} state=${state} mutated=${mutated.len()} planlen=${plan.len} planat=${plan.at} uo=${uo.len()} un=${un.len()}")
+                let _ = dbg("G53 arrays uo=${uo} un=${un} mutated=${mutated} base=${base}")
+                assert false
+            }
+            // Both tape modes: the std replay tape sees the same stream and used draws.
+            let std_tape: std.Tape = std.Tape.replaying(std.slice.to_vec(mutated.view_of()))
+            let hs: u64 = g53_drive<std.Tape>(mut std_tape, seed ^ (v * 97u64), ops)
+            assert hs == hn
+            assert std.Tape.used_draws(std_tape) == coag.tape.Tape.used_draws(new_tape)
+            if v == 7u64 {
+                let used_new: Vec<u64> = coag.tape.Tape.used_draws(new_tape)
+                let strict_new: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+                strict_new.replay_strict_into(used_new.view_of())
+                let strict_std: std.Tape = std.Tape.replaying_strict(std.slice.to_vec(used_new.view_of()))
+                let hsn: u64 = g53_drive<coag.tape.Tape>(mut strict_new, seed ^ (v * 97u64), 32u64)
+                let hss: u64 = g53_drive<std.Tape>(mut strict_std, seed ^ (v * 97u64), 32u64)
+                assert hsn == hss
+                assert coag.tape.Tape.check_exact(strict_new) == std.tape.check_exact(strict_std)
+                strict_seen += 1u64
+            }
+            std_seen += 1u64
+            if old_sw { swept_seen += 1u64 } else { unswept_seen += 1u64 }
+            cases += 1u64
+            v += 1u64
+        }
+        s += 1u64
+    }
+    let _ = dbg("G53 differential cases=${cases} swept=${swept_seen} unswept=${unswept_seen} empty=${empty_seen} long=${long_seen} sweep=${sweep_seen} bit=${bit_seen} byte=${byte_seen} arith=${arith_seen} splice=${splice_seen} trim=${trim_seen} extend=${extend_seen} std=${std_seen} strict=${strict_seen}")
+    assert cases == 16_000u64
+    assert swept_seen > 0u64
+    assert unswept_seen > 0u64
+    assert empty_seen > 0u64
+    assert long_seen > 0u64
+    assert sweep_seen > 0u64
+    assert bit_seen > 0u64
+    assert byte_seen > 0u64
+    assert arith_seen > 0u64
+    assert splice_seen > 0u64
+    assert trim_seen > 0u64
+    assert extend_seen > 0u64
+    assert strict_seen > 0u64
+}
+
+test "gate G53 reused arena tape resets overrides and appended tails across repeated runs" {
+    let seed: u64 = 0x51F3_0053u64
+    let t: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+    let base: Vec<u64> = [11u64, 22u64, 33u64, 44u64, 55u64]
+    let widths: Vec<u64> = [16u64, 16u64, 16u64, 16u64, 16u64]
+    let arena: Vec<u64> = []
+    for x in base.view_of() { arena.push(x) }
+    t.replay_arena(move arena)
+    let i: u64 = 0u64
+    while i < 400u64 {
+        let state: u64 = std.rand.splitmix_word(seed, i)
+        let slot: u64 = i % 7u64
+        let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(base.view_of(), widths.view_of(), true, state, slot, i, [])
+        let mutated: Vec<u64> = []
+        let _sw: bool = coag.fit.mutate_draws(base.view_of(), widths.view_of(), true, state, slot, i, [], mut mutated)
+        t.replay_mutated(0u64, 5u64, plan.len, plan.at, plan.value)
+        let h: u64 = g53_drive<coag.tape.Tape>(mut t, seed ^ i, 96u64)
+        let r: coag.tape.Tape = coag.tape.Tape.replaying(mutated)
+        let hr: u64 = g53_drive<coag.tape.Tape>(mut r, seed ^ i, 96u64)
+        assert h == hr
+        assert coag.tape.Tape.used_draws(t) == coag.tape.Tape.used_draws(r)
+        i += 1u64
+    }
+}
+
+priv fn g53_mixed_opts(workers: u64, dir: str) -> coag.campaign.Options {
+    coag.campaign.Options {
+        name: "g53-mixed",
+        seed: 0xC0A9_0053u64,
+        workers: workers,
+        max_execs: 400u64,
+        max_secs: 0u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 128u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+}
+
+test "gate G53 fast campaign path matches the std path at 1 and 4 workers" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let s1: coag.campaign.Run = coag.campaign.run<G53MixedStd>(coag.gates.g53_mixed_opts(1u64, "/g53-m-s1"))?
+                    let f1: coag.campaign.Run = coag.campaign.run<G53MixedFast>(coag.gates.g53_mixed_opts(1u64, "/g53-m-f1"))?
+                    assert s1.stats.execs == 400u64
+                    assert s1.stats.novel_edges > 0u64
+                    assert g53_same_shape(s1, f1)
+                    let s4: coag.campaign.Run = coag.campaign.run<G53MixedStd>(coag.gates.g53_mixed_opts(4u64, "/g53-m-s4"))?
+                    let f4: coag.campaign.Run = coag.campaign.run<G53MixedFast>(coag.gates.g53_mixed_opts(4u64, "/g53-m-f4"))?
+                    assert g53_same_shape(s4, f4)
+                    assert s1.stats.novel_edges == s4.stats.novel_edges
+                }
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn g53_hot_plan(base: [u64], widths: [u64], state: u64) -> coag.fit.MutationPlan {
+    coag.fit.mutate_plan(base, widths, true, state, 1u64, 2u64, [])
+}
+
+test "gate G53 mutate_plan is allocation-free" {
+    let base: Vec<u64> = [5u64, 6u64, 7u64, 8u64]
+    let widths: Vec<u64> = [16u64, 16u64, 16u64, 16u64]
+    let plan: coag.fit.MutationPlan = g53_hot_plan(base.view_of(), widths.view_of(), 12345u64)
+    assert plan.len >= 4u64
+    assert plan.at != std.u64.MAX
+}
