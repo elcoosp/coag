@@ -1,6 +1,6 @@
-# ADR-022 — coag-owned fast tape behind an additive `Target` opt-in (R49 experiment)
+# ADR-022 — coag-owned fast tape behind an additive `Target` opt-in (R49-R51)
 
-- Status: experiment (branch `exp-fast-tape`, not merged)
+- Status: accepted (merged on `main` in v0.2.8)
 - Row: R49 (campaign, experiment authorised by Louis)
 - Date: 2026-12-30
 - Consumers: `coag.tape` (new package), `coag.campaign.Target` (additive methods with defaults),

@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.2.8 — 2026-12-31
+
+R49-R51: the coag-owned fast tape, hardened, audited and merged.
+
+### Added
+
+- `coag.tape.Tape` (new package `tape/`): an owned reusable choice tape mirroring the `std.Tape`
+  draw surface (`pick`, `pick_any`, `uint_span`, `int_span`, `bool`, `enter`/`leave`, `assume`,
+  `reject`, `mark`, `step_in`, `drift`, draw limits, `used_view`/`used_into`, `check_exact`),
+  with in-place `reset_fresh` / `replay_into` / `replay_strict_into` / `replay_swap`.
+- `coag.campaign.Target` gains additive `fast_tape() -> bool`, `run_fast`, `run_pooled_fast`
+  (defaults delegate through `std.Tape`); `BenchTarget` opts in.
+- ADR-022, inv.json TAPE-01, gates G49/G50, evidence G49/G50.
+
+### Changed
+
+- The single-worker loop and every worker slice reuse one fast tape per worker.
+- Fit hits and the corpus id cache are Id-sorted with binary search; the coordinator parent cache
+  is an Id-sorted `ParentRef` table; the short edge scan reads the pool view once.
+
+### Measured
+
+- Adversarial differential of `coag.tape.Tape` against `std.Tape`: ~522k cases, ~6.8M operations,
+  zero divergences.
+- Release ABBA: 31,372,549 exec/s (R50) vs the plain native driver 34,164,090 (0.92x) and the
+  coverage-collecting bare baseline 24,328,532 (1.29x).
+
 ## v0.2.7 — 2026-12-30
 
 R48 pooled Target contract (ADR-021) plus the R47 review fix.

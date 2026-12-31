@@ -60,8 +60,8 @@ rows:
   - id: R46 status: done gate: G46 deps: [R2, R5, R35, R40, R42, R43, R44]  est_agent_days: 0.5  lane: campaign  # fourth coordinator overhead pass and setup-cost cut
   - id: R47 status: gated gate: G47 deps: [R2, R5, R35, R40, R42, R43, R44, R46]  est_agent_days: 0.5  lane: campaign  # fifth coordinator overhead pass: clock sampling and per-exec front-end
   - id: R48 status: gated gate: G48 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47]  est_agent_days: 0.5  lane: campaign  # pooled Target contract: reuse tape and edge buffers
-  - id: R49 status: gated gate: G49 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48]  est_agent_days: 1  lane: campaign  # experiment: coag-owned fast tape behind additive Target opt-in (branch exp-fast-tape, not merged)
-  - id: R50 status: gated gate: G50 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49]  est_agent_days: 0.5  lane: campaign  # fast-path cost cut: sorted Id lookups and short edge-scan trim
+  - id: R49 status: done gate: G49 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48]  est_agent_days: 1  lane: campaign  # coag-owned fast tape behind additive Target opt-in (merged in v0.2.8)
+  - id: R50 status: done gate: G50 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49]  est_agent_days: 0.5  lane: campaign  # fast-path cost cut: sorted Id lookups and short edge-scan trim
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -940,11 +940,11 @@ serially replayable. It skips only under the documented >= 120% host spread and 
 work. Numbers, ABBA pairs against both baselines, load and the floor analysis are in
 `evidence/G48.md`.
 
-## R49 — experiment: coag-owned fast tape to beat the stdlib tape (branch `exp-fast-tape`)
+## R49 — experiment: coag-owned fast tape to beat the stdlib tape
 
 **Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47, R48. **Est:** 1 agent-day. **Lane:** campaign
 (`tape/tape.blood`, `campaign/campaign.blood`, `cli/api/bench.blood`, `gates/g49.blood`,
-`evidence/G49.md`). Experiment branch only; not merged to `main`.
+`evidence/G49.md`). Merged to `main` in v0.2.8 after blind audit, hardening and adversarial fuzz.
 
 `coag.tape.Tape` owns its draw buffer, exposes the same draw surface as `std.Tape` through the
 `coag.tape.Source` trait, resets/replays in place (`reset_fresh`, `replay_into`, `replay_swap`,
@@ -965,7 +965,7 @@ store is precompiled optimized (evidence/G49.md records both modes).
 
 **Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49. **Est:** 0.5 agent-day. **Lane:** campaign
 (`campaign/campaign.blood`, `fit/fit.blood`, `gates/g50.blood`, `evidence/G50.md`). Branch
-`exp-fast-tape-r51` off `exp-fast-tape`; no tag, no push to `main`.
+`exp-fast-tape-r51` off `exp-fast-tape`; merged in v0.2.8.
 
 The R49 fast tape removed the tape clone and per-record allocation, but release profiling of the
 1-worker corpus-on loop still put a large share of time in `Id` equality: `fit.bump_hit` scanned

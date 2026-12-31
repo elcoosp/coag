@@ -1,6 +1,6 @@
 Package {
     name: "coag.cli"
-    version: "0.2.7"
+    version: "0.2.8"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [

@@ -14,7 +14,7 @@ Updated: 2026-12-30 · release: **v0.2.0** · toolchain: **Blood 0.0.28**
 
 ## Open rows
 
-R49 is an experiment branch (`exp-fast-tape), not merged: `coag.tape.Tape` behind the additive `Target.fast_tape` hook, gate G49 ([evidence/G49.md](../evidence/G49.md)).
+R49-R51 are merged (v0.2.8): `coag.tape.Tape` behind the additive `Target.fast_tape` hook, gates G49/G50 ([evidence/G49.md](../evidence/G49.md), [evidence/G50.md](../evidence/G50.md)).
 
 R28 is done: `coag.cli` renders its typed `coag.cli.api.Error` variants through thrombin `v0.2.0`
 ([evidence/G28.md](../evidence/G28.md)); R27 is done: argv parsing through aorte v0.1.2

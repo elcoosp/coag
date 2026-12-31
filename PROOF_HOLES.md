@@ -38,7 +38,7 @@ therefore **`inv.json`**, parsed with `std.json.decode` as `@derive(std.Json)` s
 The schema is the doctrine's: one `[[inv]]` table → one object in `invariants[]`, same fields, tier
 strings `T0..T4`, T4 justification required. No heavy YAML and no new `.sh`/`.py` were added.
 
-## 3b. Fast-tape experiment exclusions (R49, branch `exp-fast-tape`)
+## 3b. Fast-tape exclusions (R49-R51, merged in v0.2.8)
 
 `coag.tape.Tape` is a coag-owned tape used only behind the additive `Target.fast_tape` opt-in
 (ADR-022). It is a differential-tested mirror of the `std.Tape` draw surface, not a general
@@ -93,7 +93,7 @@ Every assumption below is owned by an upstream package and is pinned by version/
 |---|---|---|
 | F-01 | `encode`/`encode_into` silently truncate counts past the COG1 field widths; only `Store.put` validates widths | COR-01 (statement scoped to in-width records) |
 | F-02 | `decode` accepts any `kind`/`flags` byte and unsorted `tags`/`edges`, so "canonical record" is an encoder property only | COR-02, COR-01 (documented as H-NC-1..3) |
-| F-03 | T4 rows are 37 of 45 invariants; the strongest current enforcement is targeted tests, not model-checking or SMT. Tiers are honest, not aspirational. | all T4 rows |
+| F-03 | T4 rows are 37 of 46 invariants; the strongest current enforcement is targeted tests, not model-checking or SMT. Tiers are honest, not aspirational. | all T4 rows |
 
 No invariant in `inv.json` is asserted false by the current tree; the three findings above are
 over-claims that the audit narrowed rather than failures of a checked invariant (see
