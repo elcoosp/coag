@@ -559,7 +559,7 @@ priv fn worker_slice<T: Target>(
     let hi: u64 = if workers == 0u64 { 0u64 } else { (worker + 1u64) * n / workers }
     let results: Vec<TrialResult> = Vec.with_capacity(hi - lo)
     let slice_edges: Vec<coag.corpus.EdgeBucket> = Vec.with_capacity((hi - lo) * 4u64)
-    let mut_buf: Vec<u64> = Vec.with_capacity(8u64)
+    let mut_buf: Vec<u64> = []
     let ftape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
     let poff: Vec<u64> = Vec.with_capacity(parents.len())
     let arena: Vec<u64> = []
