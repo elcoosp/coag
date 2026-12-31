@@ -119,12 +119,12 @@ pub fn coag.sched.race_replay<A: std.Clone + std.Copy>(
     let result: Vec<verify.Call<A>> = []
     let exact: bool = false
     if plan.mode == Mode.Pct {
-        let (res, out) = run_core<Vec<verify.Call<A>>>(tape, plan, body, false, false, [], epoch)
+        let (res, out) = run_core<Vec<verify.Call<A>>>(tape, plan, body, RunMode.Quiet, [], epoch)
         let rep: Report = report_of(out, 0u64)
         result = res
         exact = !rep.drifted
     } else {
-        let (res, out) = run_core<Vec<verify.Call<A>>>(tape, plan, body, true, true, schedule, epoch)
+        let (res, out) = run_core<Vec<verify.Call<A>>>(tape, plan, body, RunMode.Dpor, schedule, epoch)
         let drift: Option<str> = std.tape.check_exact(out.tape)
         result = res
         exact = drift is Option.None
@@ -265,7 +265,7 @@ pub fn coag.sched.race_campaign<A: std.Clone + std.Copy>(
                         let cd: Vec<u64> = cand2.draws.clone()
                         let ct: std.Tape = std.Tape.replaying_strict(cd)
                         epoch += 1u64
-                        let (calls2, out2) = run_core<Vec<verify.Call<A>>>(ct, plan, body, false, false, [], epoch)
+                        let (calls2, out2) = run_core<Vec<verify.Call<A>>>(ct, plan, body, RunMode.Quiet, [], epoch)
                         let rep2: Report = report_of(out2, 0u64)
                         let same: bool = match oracle(calls2.clone()) {
                             Option.Some { value: id2 } => verify.FailureId.text(id2) == idt,

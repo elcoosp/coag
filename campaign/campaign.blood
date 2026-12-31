@@ -839,21 +839,28 @@ priv fn make_entry(
     }
 }
 
+/// One observed failure handed to `handle_failure`: the run's suite and workspace seed, the
+/// trial's position and energy, the observed edge buckets, the canonical draws to replay, and the
+/// failure itself.
+priv struct FailureCase {
+    priv suite: str,
+    priv plan_ws: u64,
+    priv trial_index: u64,
+    priv pick_energy: u32,
+    priv edges: [coag.corpus.EdgeBucket],
+    priv canon: Vec<u64>,
+    priv fail: Failure,
+}
+
 /// Replays one observed failure strictly and serially, records its witness and flushes the
 /// pending passing records first. Shared by the single-worker inline path and the multi-worker
 /// fold so both record the identical witness, stats and corpus state.
 priv fn handle_failure<T: Target>(
-    suite: str,
+    mut trial: FailureCase,
     mut store: coag.corpus.Store,
     mut stats: Stats,
     mut witnesses: Vec<Witness>,
     mut pending: Vec<coag.corpus.Record>,
-    plan_ws: u64,
-    trial_index: u64,
-    pick_energy: u32,
-    edges: [coag.corpus.EdgeBucket],
-    move canon: Vec<u64>,
-    move fail: Failure,
     mut novel_slots: Vec<u32>,
 ) needs { std.sys.Fs } {
     if pending.len() > 0u64 {
@@ -864,28 +871,28 @@ priv fn handle_failure<T: Target>(
     let novel_eb: Vec<coag.corpus.EdgeBucket> = []
     for ni in 0..novel_slots.len() {
         let ns: u32 = novel_slots[ni]
-        novel_eb.push(coag.corpus.EdgeBucket { slot: ns, bucket: coag.campaign.bucket_for_slot(edges, ns) })
+        novel_eb.push(coag.corpus.EdgeBucket { slot: ns, bucket: coag.campaign.bucket_for_slot(trial.edges, ns) })
     }
     stats.failures += 1u64
     stats.replayed += 1u64
-    let spec_seed: u64 = std.rand.splitmix_word(plan_ws, trial_index + 1u64)
-    let rctx: Ctx = Ctx { worker: 0u64, iteration: trial_index, seed: spec_seed }
+    let spec_seed: u64 = std.rand.splitmix_word(trial.plan_ws, trial.trial_index + 1u64)
+    let rctx: Ctx = Ctx { worker: 0u64, iteration: trial.trial_index, seed: spec_seed }
     let same: bool = false
     let pass: u64 = 0u64
-    while pass <= canon.len() {
-        let rt: std.Tape = std.Tape.replaying_strict(canon)
+    while pass <= trial.canon.len() {
+        let rt: std.Tape = std.Tape.replaying_strict(trial.canon)
         let rcov: Coverage = T.run(mut rt, mut rctx)
         let exact: Option<str> = std.tape.check_exact(rt)
         let again_ok: bool = match rcov.failure {
-            .Some(again) => again.id == fail.id,
+            .Some(again) => again.id == trial.fail.id,
             .None => false,
         }
         match exact {
             .None => { same = again_ok; break }
             .Some(why) => match coag.campaign.drift_slot(why) {
                 .Some(at) => {
-                    if at < canon.len() && canon[at] != 0u64 {
-                        canon[at] = 0u64
+                    if at < trial.canon.len() && trial.canon[at] != 0u64 {
+                        trial.canon[at] = 0u64
                     } else {
                         break
                     }
@@ -900,22 +907,22 @@ priv fn handle_failure<T: Target>(
     } else {
         let put: PutResult = coag.campaign.put_failure(
             mut store,
-            move canon.clone(),
+            trial.canon.clone(),
             [],
-            move coag.campaign.buckets_from_candidate(edges),
-            coag.campaign.failure_key(fail.id),
-            pick_energy,
+            move coag.campaign.buckets_from_candidate(trial.edges),
+            coag.campaign.failure_key(trial.fail.id),
+            trial.pick_energy,
         )
         stats.recorded += 1u64
-        let token: str = std.tape.replay_token(suite, spec_seed, canon)
+        let token: str = std.tape.replay_token(trial.suite, spec_seed, trial.canon)
         witnesses.push(Witness {
-            id: fail.id,
-            detail: fail.detail,
+            id: trial.fail.id.clone(),
+            detail: trial.fail.detail.clone(),
             token: token,
             seed: spec_seed,
-            draws: canon,
+            draws: trial.canon.clone(),
             worker: 0u64,
-            iteration: trial_index,
+            iteration: trial.trial_index,
             edges: novel_eb.clone(),
             record: put.id,
         })
@@ -1194,9 +1201,12 @@ pub fn coag.campaign.run<T: Target>(
                     if r_failed {
                         if nov_edges == 0u64 { novel_slots.clear() }
                         let fail: Failure = match cov.failure { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
+                        let trial: FailureCase = FailureCase {
+                            suite: suite.clone(), plan_ws: plan_ws, trial_index: idx, pick_energy: energy,
+                            edges: es, canon: move ftape.used_draws(), fail: move fail,
+                        }
                         coag.campaign.handle_failure<T>(
-                            suite, mut store, mut stats, mut witnesses, mut pending,
-                            plan_ws, idx, energy, es, move ftape.used_draws(), move fail, mut novel_slots,
+                            mut trial, mut store, mut stats, mut witnesses, mut pending, mut novel_slots,
                         )
                         if stop_fail && !saw_cancel { cancel_tok.cancel() }
                     } else if !r_rej && nov_edges > 0u64 {
@@ -1342,9 +1352,12 @@ pub fn coag.campaign.run<T: Target>(
                     round_novel += nov_edges
                     if r_failed {
                         let fail: Failure = match cov.failure { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
+                        let trial: FailureCase = FailureCase {
+                            suite: suite.clone(), plan_ws: plan_ws, trial_index: idx, pick_energy: energy,
+                            edges: pool.edges.view_of(), canon: move std.Tape.used_draws(tape), fail: move fail,
+                        }
                         coag.campaign.handle_failure<T>(
-                            suite, mut store, mut stats, mut witnesses, mut pending,
-                            plan_ws, idx, energy, pool.edges.view_of(), move std.Tape.used_draws(tape), move fail, mut novel_slots,
+                            mut trial, mut store, mut stats, mut witnesses, mut pending, mut novel_slots,
                         )
                         if stop_fail && !saw_cancel { cancel_tok.cancel() }
                     } else if !r_rej && nov_edges > 0u64 {
@@ -1421,9 +1434,12 @@ pub fn coag.campaign.run<T: Target>(
                     let pick_energy: u32 = if r_pick < round_energy.len() { round_energy[r_pick] } else { 1u32 }
                     if r_failed {
                         let fail: Failure = match results[ri].failure { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
+                        let trial: FailureCase = FailureCase {
+                            suite: suite.clone(), plan_ws: plan_ws, trial_index: r_index, pick_energy: pick_energy,
+                            edges: r_edges, canon: results[ri].used.clone(), fail: move fail,
+                        }
                         coag.campaign.handle_failure<T>(
-                            suite, mut store, mut stats, mut witnesses, mut pending,
-                            plan_ws, r_index, pick_energy, r_edges, results[ri].used.clone(), move fail, mut novel_slots,
+                            mut trial, mut store, mut stats, mut witnesses, mut pending, mut novel_slots,
                         )
                     } else if !r_rej && nov_edges > 0u64 {
                         pending.push(coag.campaign.make_record(

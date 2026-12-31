@@ -690,9 +690,17 @@ pub fn Lock.unlock(l: Lock, s: Sched) {
 
 // ---- run / replay ----
 
+/// How `run_core` drives the scheduler: `.Quiet` replays one tape with no trace and no DPOR;
+/// `.Pct` records the choice trace for a PCT exploration run; `.Dpor` records the choice trace and
+/// access sets and walks the sleep-set search.
+@derive(Copy, Eq)
+priv enum RunMode { Quiet, Pct, Dpor }
+
 priv fn run_core<R>(
-    t: std.Tape, plan: Plan, body: |Sched| -> R, dpor: bool, trace: bool, forced: Vec<u64>, epoch: u64,
+    t: std.Tape, plan: Plan, body: |Sched| -> R, mode: RunMode, forced: Vec<u64>, epoch: u64,
 ) -> (R, Core) {
+    let dpor: bool = mode is RunMode.Dpor
+    let trace: bool = mode is RunMode.Dpor || mode is RunMode.Pct
     let core = Core {
         tape: t.clone(), plan: plan, threads: [], perm: [], changes_left: 0u64, next_change: std.u64.MAX,
         step: 0u64, planned: 0u64, frames: 0u64, focus: 1u64, cur_tid: 1u64,
@@ -752,7 +760,7 @@ priv fn report_of(move out: Core, seed: u64) -> Report {
 }
 
 priv fn run_inner<R>(t: std.Tape, plan: Plan, body: |Sched| -> R) -> (R, Report, Option<str>) {
-    let (result, out) = run_core<R>(t, plan, body, false, false, [], 0u64)
+    let (result, out) = run_core<R>(t, plan, body, RunMode.Quiet, [], 0u64)
     let draws: Vec<u64> = out.tape.used_draws()
     let token: str = std.tape.replay_token("coag.sched", 0u64, draws)
     let spans: Vec<std.tape.Span> = out.tape.spans.clone()
@@ -926,7 +934,7 @@ priv fn pct_explore<R>(
         st.epoch += 1u64
         let seed: u64 = if seeded { std.rand.splitmix_word(base_seed, index + 1u64) } else { index }
         let tape = std.tape.fresh(seed)
-        let (res, out) = run_core<R>(tape, plan, body, false, true, [], st.epoch)
+        let (res, out) = run_core<R>(tape, plan, body, RunMode.Pct, [], st.epoch)
         let tr: Trace = Trace.of(out)
         let quiescent: bool = out.quiescent
         let steps: u64 = out.step
@@ -967,7 +975,7 @@ priv fn dpor_node<R>(
     if st.runs >= MAX_EXPLORE_RUNS { return false }
     let d: u64 = prefix.len()
     st.epoch += 1u64
-    let (res, out) = run_core<R>(std.tape.fresh(data_seed), plan, body, true, true, prefix.clone(), st.epoch)
+    let (res, out) = run_core<R>(std.tape.fresh(data_seed), plan, body, RunMode.Dpor, prefix.clone(), st.epoch)
     let tr: Trace = Trace.of(out)
     let steps: u64 = out.step
     let draws: Vec<u64> = out.tape.used_draws()
@@ -1001,7 +1009,7 @@ priv fn dpor_node<R>(
             let p2: Vec<u64> = prefix.clone()
             p2.push(u)
             st.epoch += 1u64
-            let (_r, out2) = run_core<R>(std.tape.fresh(data_seed), plan, body, true, true, p2, st.epoch)
+            let (_r, out2) = run_core<R>(std.tape.fresh(data_seed), plan, body, RunMode.Dpor, p2, st.epoch)
             let steps2: u64 = out2.step
             let tr2: Trace = Trace.of(out2)
             st.runs += 1u64
