@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3.1 — 2026-12-31
+
+Clears the two lint advices the 0.0.29 toolchain introduced.
+
+### Changed
+
+- `coag.campaign.handle_failure` takes a private `FailureCase` struct instead of six separate
+  parameters (12 -> 6).
+- `coag.sched.run_core` takes a private `RunMode { Quiet, Pct, Dpor }` enum instead of two
+  boolean flags.
+- No public API moved; `blood lint` is back to the single pre-existing `Ctx` naming advice.
+
 ## v0.3.0 — 2026-12-31
 
 Blood **0.0.29** toolchain migration, and the first TLA model of the campaign round.
