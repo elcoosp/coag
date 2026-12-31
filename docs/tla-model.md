@@ -111,7 +111,7 @@ worker's slice. Regenerate it with:
 
 ```sh
 tools/tla/trace.sh specs/coag_campaign.tla specs/coag_campaign-mutant-skip-last-merge.cfg \
-  --map specs/trace.map --save
+  --map specs/trace.map --name coag-skip-last-merge --save
 ```
 
 `trace.sh` runs the pinned TLC with `-dumpTrace json` in a scratch copy (nothing is
