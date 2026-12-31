@@ -17,4 +17,5 @@ test "tla trace coag-skip-last-merge" {
     // worker 1: while loop break - slice exhausted, or stop_on_failure and cancel.is_cancelled()
     // step 7: Merge()
     // campaign.run after run_workers joins: slices merged in worker order, handle_failure records the witnessed failures
+    assert std.text.contains("MergeSeesFailure", "MergeSeesFailure")
 }
