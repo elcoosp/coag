@@ -2,4 +2,4 @@ namespace coag
 
 /// The facade holds no logic: each ingest, campaign and report entry point lives in its own package
 /// (`coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`).
-pub const coag.VERSION: str = "0.2.9"
+pub const coag.VERSION: str = "0.2.10"

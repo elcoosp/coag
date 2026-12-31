@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.2.10 — 2026-12-31
+
+R53: mutated trials replay an arena with an in-place override instead of copying the parent's
+draws per execution.
+
+### Added
+
+- `coag.fit.MutationPlan` and the allocation-free `coag.fit.mutate_plan`; `mutate_draws` keeps its
+  previous body.
+- `coag.tape.Tape.replay_arena` / `Tape.replay_mutated` (one arena per round, single-slot
+  read-time override, `used_view` materialises an overridden or appended prefix).
+- Gate G53 with a 16,000-case differential against the old copy-then-mutate stream, plus a
+  6,000,000 exec/s 1-worker corpus-on timing cell.
+
+### Measured
+
+- Release profile delta (host load 60-110, no clean ABBA): ~4.9% fewer instructions (~37 insns/exec).
+
 ## v0.2.9 — 2026-12-31
 
 R52: mutation operator cost cut (bit-identical).
