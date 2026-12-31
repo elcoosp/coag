@@ -170,7 +170,7 @@ pub fn coag.fit.width_mask(widths: [u64], idx: u64) -> u64 {
 /// byte sweep (60%), bit-flip (10%), byte-havoc (10%), arithmetic ±1..16 (12%), splice from
 /// `other` (5%), trim/extend on a tape target (rest), all width-masked. `state` is the
 /// per-attempt SplitMix64 word, `slot` the round-robin draw index, `sweep` the sweep value.
-@inline
+@inline(always)
 pub fn coag.fit.mutate_draws(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64], mut out: Vec<u64>) -> bool {
     let n: u64 = base.len()
     if n == 0u64 { return false }

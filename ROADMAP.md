@@ -62,6 +62,7 @@ rows:
   - id: R48 status: gated gate: G48 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47]  est_agent_days: 0.5  lane: campaign  # pooled Target contract: reuse tape and edge buffers
   - id: R49 status: done gate: G49 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48]  est_agent_days: 1  lane: campaign  # coag-owned fast tape behind additive Target opt-in (merged in v0.2.8)
   - id: R50 status: done gate: G50 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49]  est_agent_days: 0.5  lane: campaign  # fast-path cost cut: sorted Id lookups and short edge-scan trim
+  - id: R52 status: gated gate: G52 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50]  est_agent_days: 0.5  lane: campaign  # mutation operator cost audit: inline-always, bit-identical differential guard
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -981,3 +982,29 @@ reaches >= 4,000,000 exec/s (raised from G49's 3,000,000) with >= 37 novel edges
 corpus, the mixed-bucket and >8-edge commit branches match the std path at 1 and 4 workers, and
 the timing cell skips only under the documented >= 120% host spread. ABBA numbers against both
 baselines and the profiled before/after are in `evidence/G50.md`.
+
+## R52 — mutation operator cost audit: inline-always and the bit-identical guard
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50. **Est:** 0.5 agent-day.
+**Lane:** campaign (`fit/fit.blood`, `gates/g52.blood`, `evidence/G52.md`).
+
+Release profiling of the 1-worker corpus-on fast loop put `coag.fit.mutate_draws` at ~22–25% of
+samples. Stubbing the operator out of the same 6M-exec profile run shows where the cost is: the
+operator accounts for ~187M instructions and ~0.39B cycles per 6M execs (its own 73.6
+instructions / 34 cycles per call on a fixed 8-draw parent), of which the parent-draw copy loop
+is ~9M instructions but ~129M cycles because the push chain serialises on the vector length.
+Every bit-identical rewrite of the copy loop (reserve + indexed write, bulk `slice.copy_from`
+into a reusable scratch buffer, branchless mutation ladder, unrolled push loop) measured neutral
+or worse in the real campaign, because the corpus' parent records are only 2–5 draws long where
+the generic slice-copy loop setup does not beat the push loop (`evidence/G52.md` has the
+numbers). What ships is `@inline(always)` on `coag.fit.mutate_draws`, which keeps the operator
+body in the single-worker fast loop (4.52B -> 4.45B instructions and ~1.18B -> ~1.12B cycles for
+the same 6M-exec release run). The operator's output is unchanged bit for bit.
+
+**Gate G52** — `blood test --release -k 'gate G52'`: the fast-tape 1-worker corpus-on campaign
+reaches >= 5,000,000 exec/s (raised from G50's 4,000,000) with >= 37 novel edges and a non-empty
+corpus, the timing cell skips only under the documented >= 120% host spread, and the operator
+matches a verbatim copy of the previous implementation on 24,000 randomised inputs (lengths
+0..96, widths including 0/1/powers of two/`u64.MAX`, every mutation class, both tape modes,
+empty/matching/mismatching `other`, empty and prefilled output buffers), asserting identical
+buffers and swept flags.
