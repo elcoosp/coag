@@ -10,3 +10,5 @@ mutant-no-share                 specs/coag_campaign.tla  specs/coag_campaign-mut
 mutant-loop-ignores-cancel      specs/coag_campaign.tla  specs/coag_campaign-mutant-loop-ignores-cancel.cfg   violation
 mutant-drop-failing             specs/coag_campaign.tla  specs/coag_campaign-mutant-drop-failing.cfg          violation
 mutant-skip-last-merge          specs/coag_campaign.tla  specs/coag_campaign-mutant-skip-last-merge.cfg       violation
+live                            specs/coag_campaign.tla  specs/coag_campaign-live.cfg                         ok
+mutant-live-stalled             specs/coag_campaign.tla  specs/coag_campaign-mutant-live-stalled.cfg          violation

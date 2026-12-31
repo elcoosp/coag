@@ -4,3 +4,7 @@ out/
 
 /coag
 ledger.jsonl
+
+# TLC scratch (direct tools/tla/tlc.sh runs)
+states/
+*_TTrace_*
