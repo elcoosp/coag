@@ -512,30 +512,26 @@ priv fn slice_trial_std<T: Target>(
     (cov, std.Tape.used_draws(tape))
 }
 
-/// One worker trial on the fast tape path, reusing the worker's tape and mutation buffer.
+/// One worker trial on the fast tape path, replaying the slice's immutable parent arena with a
+/// read-time mutation override (R54), mirroring the 1-worker fast loop.
 priv fn slice_trial_fast<T: Target>(
     spec: TrialSpec,
     parents: [PickParent],
+    poff: [u64],
     plan_ws: u64,
     mut ftape: coag.tape.Tape,
-    mut mut_buf: Vec<u64>,
     mut pool: ExecPool,
 ) -> (PooledCoverage, Vec<u64>) {
     let seed: u64 = std.rand.splitmix_word(plan_ws, spec.index + 1u64)
     if spec.parent_slot < parents.len() && parents[spec.parent_slot].has_parent {
         let state: u64 = std.rand.splitmix_word(seed ^ MUT_SEED_SALT, spec.index + 1u64)
-        mut_buf.clear()
-        let _swept: bool = coag.fit.mutate_draws(
-            parents[spec.parent_slot].draws.view_of(),
-            parents[spec.parent_slot].widths.view_of(),
-            true,
-            state,
-            spec.index % 4u64,
-            spec.index / 4u64,
-            [],
-            mut mut_buf,
+        let pdraws: [u64] = parents[spec.parent_slot].draws.view_of()
+        let pwidths: [u64] = parents[spec.parent_slot].widths.view_of()
+        let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(
+            pdraws, pwidths, true, state, spec.index % 4u64, spec.index / 4u64, [],
         )
-        mut_buf = ftape.replay_swap(move mut_buf)
+        let off: u64 = poff[spec.parent_slot]
+        ftape.replay_mutated(off, pdraws.len(), plan.len, plan.at, plan.value)
     } else {
         ftape.reset_fresh(seed)
     }
@@ -565,6 +561,17 @@ priv fn worker_slice<T: Target>(
     let slice_edges: Vec<coag.corpus.EdgeBucket> = Vec.with_capacity((hi - lo) * 4u64)
     let mut_buf: Vec<u64> = Vec.with_capacity(8u64)
     let ftape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+    let poff: Vec<u64> = Vec.with_capacity(parents.len())
+    let arena: Vec<u64> = []
+    if T.fast_tape() {
+        for pi in 0..parents.len() {
+            poff.push(arena.len())
+            if parents[pi].has_parent {
+                for x in parents[pi].draws.view_of() { arena.push(x) }
+            }
+        }
+    }
+    ftape.replay_arena(move arena)
     let pool: ExecPool = ExecPool { edges: [], scratch: [] }
     let overlapped: u64 = 0u64
     let budget_exceeded: bool = false
@@ -582,7 +589,7 @@ priv fn worker_slice<T: Target>(
         let spec = specs[i]
         let started: u64 = if clock_every == 1u64 { timer.elapsed_ns() } else { 0u64 }
         let r: (PooledCoverage, Vec<u64>) = if T.fast_tape() {
-            coag.campaign.slice_trial_fast<T>(spec, parents, plan_ws, mut ftape, mut mut_buf, mut pool)
+            coag.campaign.slice_trial_fast<T>(spec, parents, poff.view_of(), plan_ws, mut ftape, mut pool)
         } else {
             coag.campaign.slice_trial_std<T>(spec, parents, plan_ws, mut mut_buf, mut pool)
         }
