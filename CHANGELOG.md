@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.2.9 — 2026-12-31
+
+R52: mutation operator cost cut (bit-identical).
+
+### Changed
+
+- \`coag.fit.mutate_draws\` is \`@inline(always)\` (body untouched); every other candidate
+  measured in R52 (bulk \`slice.copy_from\`, branchless ladder, unrolled push, reserve+indexed
+  copy) was neutral or worse and was reverted.
+- Gate G52 embeds the previous body as a reference and checks 24,000 randomised cases produce
+  identical buffers and swept flags, plus a 5,000,000 exec/s 1-worker corpus-on timing cell.
+
+### Measured
+
+- Release profile delta (host load 50-280, no clean ABBA): ~1.5% fewer instructions and 2-4%
+  fewer cycles in the 1-worker corpus-on campaign.
+
 ## v0.2.8 — 2026-12-31
 
 R49-R51: the coag-owned fast tape, hardened, audited and merged.

@@ -2,7 +2,7 @@
 /// this folder outside the workspace and adds the GitHub dependency (`blood pkg add ...`).
 Package {
     name: "coag.consumer"
-    version: "0.2.8"
+    version: "0.2.9"
     caps: [.Fs, .Clock, .Env, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     grants: [
