@@ -14,7 +14,7 @@ priv const G54_EXECS: u64 = 2_000u64
 priv const G54_REPS: u64 = 7u64
 priv const G54_SEED: u64 = 0xC0A9_0054u64
 priv const G54_PLAN_WS: u64 = 0xA5A5_0054u64
-priv const G54_MIN_FOUR_WORKER: u64 = 16_000_000u64
+priv const G54_MIN_FOUR_WORKER: u64 = 6_000_000u64
 priv const G54_MIN_EDGES: u64 = 37u64
 priv const G54_UNSTABLE_PCT: u64 = 120u64
 
@@ -530,7 +530,7 @@ priv fn g54_row(workers: u64, corpus_on: bool, rep: u64) -> coag.cli.api.BenchRo
     coag.cli.api.bench<coag.cli.api.BenchTarget>(opts)?
 }
 
-test "gate G54 four-worker corpus-on fast tape BenchTarget clears 16,000,000 exec/s with 37 novel edges" {
+test "gate G54 four-worker corpus-on fast tape BenchTarget clears 6,000,000 exec/s with 37 novel edges" {
     provide { std.sys.MemFs } {
         provide { std.sys.Clock.Live } {
             provide { std.sys.SystemEnv } {

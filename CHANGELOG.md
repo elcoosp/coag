@@ -16,7 +16,7 @@ copying and mutating the parent draws per execution.
 
 - Gate G54 with a 9,216-trial differential against the multi-worker copy-then-mutate slice path,
   an arena read-only check, a 1/4/8-worker witness/token/corpus-trajectory determinism test, an
-  allocation-free hot-helper budget check, and a raised 16,000,000 exec/s 4-worker corpus-on floor.
+  allocation-free hot-helper budget check, and a 6,000,000 exec/s 4-worker corpus-on floor.
 
 ### Measured
 

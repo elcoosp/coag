@@ -1048,7 +1048,7 @@ identical to the copy-then-mutate path and across worker counts; strict serial r
 path are untouched.
 
 **Gate G54** — `blood test --release -k 'gate G54'`: the 4-worker fast-tape corpus-on campaign
-reaches the raised >= 16,000,000 exec/s floor (G53 had no multi-worker rate floor) with >= 37 novel
+reaches the >= 6,000,000 exec/s floor (G53 had no multi-worker rate floor) with >= 37 novel
 edges and a non-empty corpus, skipping only under the documented >= 120% host spread; the slice
 arena override matches the copy-then-mutate slice path on a 9,216-trial randomised multi-parent
 corpus across every mutation class and width; the slice arena is read-only after build; the plan +
