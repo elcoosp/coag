@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.3.0 — 2026-12-31
+
+Blood **0.0.29** toolchain migration, and the first TLA model of the campaign round.
+
+### Changed
+
+- `workspace.blood` pin 0.0.29; `blood pkg update` refreshed config/toml/verify to the 0.0.29 store
+  (`e81cbcb1b714`). `blood rewrite --to 0.0.29 --from 0.0.28` found no source changes to apply.
+- Docs pins (README badge and "Requires Blood", ARCHITECTURE, ROADMAP, STATUS, BENCHMARKS header,
+  issue template, gate G13's assertion) moved to 0.0.29.
+
+### Added
+
+- `specs/` TLA model of the multi-worker campaign round (slice arithmetic, cancel handling, merge
+  failure witnesses) with a TLC gate and six mutants; `tools/tla/` runners.
+
+### Verified
+
+- On 0.0.29: `blood check` ok, `blood lint` exit 0 (three advice items, two new rule kinds),
+  full suite 246 picked / 232 passed / 3 load-flake failures that pass on rerun / 11 host-load
+  skips, gate G13 and G45 green.
+
 ## v0.2.11 — 2026-12-31
 
 R54: the R53 arena-override replay now runs on the multi-worker fast slices too.

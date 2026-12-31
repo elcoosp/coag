@@ -1,6 +1,6 @@
 Package {
     name: "coag.corpus"
-    version: "0.2.11"
+    version: "0.3.0"
     caps: [.Fs]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
 }
