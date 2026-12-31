@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased — 2026-12-31
+
+R54: the multi-worker fast slices replay the parent arena with a read-time override instead of
+copying and mutating the parent draws per execution.
+
+### Changed
+
+- `campaign/campaign.blood`: each `worker_slice<T>` builds its own immutable arena of the round's
+  parent records once and `slice_trial_fast` applies the mutation through
+  `coag.fit.mutate_plan` + `coag.tape.Tape.replay_mutated`, matching the R53 1-worker fast loop.
+  No public API change; the std path and strict serial replay are untouched.
+
+### Added
+
+- Gate G54 with a 9,216-trial differential against the multi-worker copy-then-mutate slice path,
+  an arena read-only check, a 1/4/8-worker witness/token/corpus-trajectory determinism test, an
+  allocation-free hot-helper budget check, and a 6,000,000 exec/s 4-worker corpus-on floor.
+
+### Measured
+
+- Release profile delta (host load 78-92, no clean ABBA): ~1.5-1.8% fewer instructions (~25
+  insns/exec); cycles inconclusive under load.
+
 ## v0.2.10 — 2026-12-31
 
 R53: mutated trials replay an arena with an in-place override instead of copying the parent's

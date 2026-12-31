@@ -64,6 +64,7 @@ rows:
   - id: R50 status: done gate: G50 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49]  est_agent_days: 0.5  lane: campaign  # fast-path cost cut: sorted Id lookups and short edge-scan trim
   - id: R52 status: gated gate: G52 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50]  est_agent_days: 0.5  lane: campaign  # mutation operator cost audit: inline-always, bit-identical differential guard
   - id: R53 status: gated gate: G53 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52]  est_agent_days: 0.5  lane: campaign  # override-in-place fast replay: parent arena + read-time mutation override
+  - id: R54 status: gated gate: G54 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53]  est_agent_days: 0.5  lane: campaign  # arena override on the multi-worker fast slices
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1031,3 +1032,25 @@ reaches >= 6,000,000 exec/s (raised from G52's 5,000,000) with >= 37 novel edges
 corpus, the timing cell skips only under the documented >= 120% host spread, the override path
 matches `mutate_draws` + replay on a 16,000-case randomised corpus across every mutation class and
 width, and the fast campaign matches the std path at 1 and 4 workers.
+
+## R54 — arena override on the multi-worker fast slices
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53. **Est:** 0.5 agent-day.
+**Lane:** campaign (`campaign/campaign.blood`, `gates/g54.blood`, `evidence/G54.md`).
+
+R53 gave the 1-worker fast loop the immutable parent arena and the read-time mutation override, but
+the multi-worker `worker_slice<T>` fast path still copied the parent draws and mutated a fresh `Vec`
+per execution. R54 builds each worker slice's own arena of the round's parent records once (workers
+never share mutable state), computes the mutation plan and calls
+`coag.tape.Tape.replay_mutated` per trial, so 4/8-worker campaigns get the same per-exec copy removal.
+The tape stream, `used_draws`, witnesses, `FailureId`s, `bt1_` tokens and corpus trajectory stay
+identical to the copy-then-mutate path and across worker counts; strict serial replay and the std
+path are untouched.
+
+**Gate G54** — `blood test --release -k 'gate G54'`: the 4-worker fast-tape corpus-on campaign
+reaches the >= 6,000,000 exec/s floor (G53 had no multi-worker rate floor) with >= 37 novel
+edges and a non-empty corpus, skipping only under the documented >= 120% host spread; the slice
+arena override matches the copy-then-mutate slice path on a 9,216-trial randomised multi-parent
+corpus across every mutation class and width; the slice arena is read-only after build; the plan +
+override helper is allocation-free; and witnesses, `FailureId`s, `bt1_` tokens and corpus trajectory
+match at 1/4/8 workers.
