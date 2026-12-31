@@ -1067,9 +1067,17 @@ pub fn coag.campaign.run<T: Target>(
         if workers == 1u64 {
             if T.fast_tape() {
             let timer: std.time.Timer = std.time.Timer.start()
-            let mut_buf: Vec<u64> = Vec.with_capacity(8u64)
             let pool: ExecPool = ExecPool { edges: [], scratch: [] }
             let ftape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+            let arena: Vec<u64> = []
+            let poff: Vec<u64> = Vec.with_capacity(parents.len())
+            for pi in 0..parents.len() {
+                poff.push(arena.len())
+                if parents[pi].has_parent {
+                    for x in parents[pi].draws.view_of() { arena.push(x) }
+                }
+            }
+            ftape.replay_arena(move arena)
             let cov_cls: [u8] = cov_classes.view_of_mut()
             let last_ns: u64 = timer.elapsed_ns()
             let done: u64 = 0u64
@@ -1087,7 +1095,6 @@ pub fn coag.campaign.run<T: Target>(
                 if done + take > planned { take = planned - done }
                 let pslot: u64 = round_pslot[pj]
                 let has_parent: bool = pslot < parents.len() && parents[pslot].has_parent
-                let pdraws: [u64] = if has_parent { parents[pslot].draws.view_of() } else { [] }
                 let pwidths: [u64] = if has_parent { parents[pslot].widths.view_of() } else { [] }
                 let jj: u64 = 0u64
                 let done_before: u64 = done
@@ -1102,18 +1109,10 @@ pub fn coag.campaign.run<T: Target>(
                     let seed: u64 = std.rand.splitmix_word(plan_ws, idx + 1u64)
                     if has_parent {
                         let state: u64 = std.rand.splitmix_word(seed ^ MUT_SEED_SALT, idx + 1u64)
-                        mut_buf.clear()
-                        let _swept: bool = coag.fit.mutate_draws(
-                            pdraws,
-                            pwidths,
-                            true,
-                            state,
-                            idx % 4u64,
-                            idx / 4u64,
-                            [],
-                            mut mut_buf,
-                        )
-                        mut_buf = ftape.replay_swap(move mut_buf)
+                        let pdraws: [u64] = parents[pslot].draws.view_of()
+                        let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(pdraws, pwidths, true, state, idx % 4u64, idx / 4u64, [])
+                        let off: u64 = poff[pslot]
+                        ftape.replay_mutated(off, pdraws.len(), plan.len, plan.at, plan.value)
                     } else {
                         ftape.reset_fresh(seed)
                     }

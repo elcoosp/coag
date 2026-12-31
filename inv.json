@@ -552,7 +552,7 @@
     },
     {
       "id": "FIT-03",
-      "statement": "score is allocation-free (0 heap allocations) and mutate stays width-masked to the tape's used width across every mutation operator.",
+      "statement": "score and the copy-free mutation plan are allocation-free (0 heap allocations), mutate stays width-masked to the tape's used width across every mutation operator, and the plan's single-slot override reproduces the mutate_draws result.",
       "tier": "T4",
       "target": "T0",
       "mechanism": "@budget(max_heap_allocs: 0) wrapper on score and width-masked mutation tests",
@@ -563,7 +563,9 @@
       "apis": [
         "coag.fit.mutate",
         "coag.fit.width_mask",
-        "coag.fit.mutate_draws"
+        "coag.fit.mutate_draws",
+        "coag.fit.mutate_plan",
+        "coag.fit.MutationPlan"
       ]
     },
     {
@@ -854,7 +856,7 @@
     },
     {
       "id": "TAPE-01",
-      "statement": "coag.tape.Tape is draw-for-draw equivalent to std.Tape on the shared draw surface: same draw sequence and width clamping for a seed or replay record, same strict-replay drift sentences, same used-draw prefix, and in-place reset/replay-into reuses its buffer with identical results.",
+      "statement": "coag.tape.Tape is draw-for-draw equivalent to std.Tape on the shared draw surface: same draw sequence and width clamping for a seed or replay record, same strict-replay drift sentences, same used-draw prefix, in-place reset/replay-into reuses its buffer with identical results, and replaying a single-slot mutation override over a parent arena produces the same draw stream and used draws as replaying a mutated copy.",
       "tier": "T4",
       "target": "T2",
       "mechanism": "black-box differential corpus against std.Tape over seeds, operation sequences, clamping and strict replay, plus in-place reset equivalence and a zero-allocation warm-path budget wrapper",
@@ -894,7 +896,9 @@
         "coag.tape.Tape.set_draw_limit",
         "coag.tape.Tape.draw_limit_hit",
         "coag.tape.Tape.materialise",
-        "coag.tape.Tape.adopt_used"
+        "coag.tape.Tape.adopt_used",
+        "coag.tape.Tape.replay_arena",
+        "coag.tape.Tape.replay_mutated"
       ]
     }
   ]

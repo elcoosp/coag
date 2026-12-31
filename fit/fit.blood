@@ -166,6 +166,66 @@ pub fn coag.fit.width_mask(widths: [u64], idx: u64) -> u64 {
     if w == std.u64.MAX { std.u64.MAX } else { w.saturating_sub(1) }
 }
 
+/// The single-slot override a mutation applies to a parent draw vector, computed without
+/// copying the parent: the resulting length (`len`), the overridden index (`at`, or `u64.MAX`
+/// when the mutation only changes the length) and the value written there (or appended when
+/// `at` equals the parent length).
+@derive(Copy, Eq, Show)
+pub struct MutationPlan {
+    pub swept: bool,
+    pub len: u64,
+    pub at: u64,
+    pub value: u64,
+}
+
+/// The mutation operator's decision for `base`: byte sweep (60%), bit-flip (10%), byte-havoc
+/// (10%), arithmetic ±1..16 (12%), splice from `other` (5%), trim/extend on a tape target
+/// (rest), all width-masked. Allocation-free and copy-free; `coag.fit.mutate_draws` materialises
+/// its result and `coag.tape.Tape.replay_mutated` applies it as an in-place override.
+@inline(always)
+pub fn coag.fit.mutate_plan(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64]) -> MutationPlan {
+    let n: u64 = base.len()
+    if n == 0u64 { return MutationPlan { swept: false, len: 0u64, at: std.u64.MAX, value: 0u64 } }
+    let at: u64 = if slot < n { slot } else { 0u64 }
+    let w: u64 = if at >= widths.len() { std.u64.MAX } else { widths[at] }
+    let mask: u64 = if w == std.u64.MAX { std.u64.MAX } else { w.saturating_sub(1) }
+    let roll: u64 = std.rand.splitmix_word(state, 0u64) % 100u64
+    if roll < 60u64 {
+        return MutationPlan { swept: true, len: n, at: at, value: sweep & mask }
+    }
+    if roll < 70u64 {
+        let bit: u64 = std.rand.splitmix_word(state, 1u64) % 64u64
+        return MutationPlan { swept: false, len: n, at: at, value: (base[at] ^ (1u64 << bit)) & mask }
+    }
+    if roll < 80u64 {
+        let lane: u64 = std.rand.splitmix_word(state, 1u64) % 8u64
+        let b: u64 = std.rand.splitmix_word(state, 2u64) & 255u64
+        let shift: u64 = lane * 8u64
+        let keep: u64 = std.u64.MAX ^ (255u64 << shift)
+        return MutationPlan { swept: false, len: n, at: at, value: ((base[at] & keep) | (b << shift)) & mask }
+    }
+    if roll < 92u64 {
+        let d: u64 = 1u64 + std.rand.splitmix_word(state, 1u64) % 16u64
+        let down: bool = std.rand.splitmix_word(state, 2u64) % 4u64 == 0u64 && base[at] >= d
+        let v: u64 = if down { base[at] - d } else { base[at].wrapping_add(d) }
+        return MutationPlan { swept: false, len: n, at: at, value: v & mask }
+    }
+    if roll < 97u64 && other.len == n {
+        let from: u64 = std.rand.splitmix_word(state, 1u64) % n
+        return MutationPlan { swept: false, len: n, at: at, value: other[from] & mask }
+    }
+    if has_tape {
+        if std.rand.splitmix_word(state, 1u64) % 2u64 == 0u64 {
+            let cut: u64 = std.rand.splitmix_word(state, 2u64) % n
+            return MutationPlan { swept: false, len: cut, at: std.u64.MAX, value: 0u64 }
+        }
+        let w2: u64 = if n >= widths.len() { std.u64.MAX } else { widths[n] }
+        let mask2: u64 = if w2 == std.u64.MAX { std.u64.MAX } else { w2.saturating_sub(1) }
+        return MutationPlan { swept: false, len: n + 1u64, at: n, value: std.rand.splitmix_word(state, 3u64) & mask2 }
+    }
+    MutationPlan { swept: true, len: n, at: at, value: sweep & mask }
+}
+
 /// One mutated draw sequence from `base`, lifted from `compiler/runner/fuzz.blood`:
 /// byte sweep (60%), bit-flip (10%), byte-havoc (10%), arithmetic ±1..16 (12%), splice from
 /// `other` (5%), trim/extend on a tape target (rest), all width-masked. `state` is the
