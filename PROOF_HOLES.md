@@ -93,7 +93,7 @@ Every assumption below is owned by an upstream package and is pinned by version/
 |---|---|---|
 | F-01 | `encode`/`encode_into` silently truncate counts past the COG1 field widths; only `Store.put` validates widths | COR-01 (statement scoped to in-width records) |
 | F-02 | `decode` accepts any `kind`/`flags` byte and unsorted `tags`/`edges`, so "canonical record" is an encoder property only | COR-02, COR-01 (documented as H-NC-1..3) |
-| F-03 | T4 rows are 37 of 46 invariants; the strongest current enforcement is targeted tests, not model-checking or SMT. Tiers are honest, not aspirational. | all T4 rows |
+| F-03 | T4 rows are 36 of 46 invariants (7 T0, 3 T2, 36 T4 after R58 raised RPT-04/RPT-05 with exhaustive small-domain proofs); the strongest current enforcement is targeted tests, not model-checking or SMT. Tiers are honest, not aspirational. | all T4 rows |
 
 No invariant in `inv.json` is asserted false by the current tree; the three findings above are
 over-claims that the audit narrowed rather than failures of a checked invariant (see

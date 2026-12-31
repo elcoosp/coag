@@ -184,3 +184,165 @@ test "gate G7: rendered 16-row frame matches the golden snapshot" {
     let golden: str = provide { std.sys.Host } { std.sys.Fs.read_text("report/fixtures/frame_golden.txt")? }
     assert got == golden
 }
+
+priv fn g7_triple_entry(edges: u64, edge_buckets: u64, milestones: u64, campaign: str, nfail: u64) -> coag.report.Entry {
+    let failures: Vec<coag.report.Failure> = []
+    for _ in 0..nfail {
+        failures.push(coag.report.Failure {
+            id: "0x9f3a",
+            kind: "Linearizability",
+            token: g7_token("kv-race", 7u64, [1u64, 0u64, 42u64]),
+            minimised: true,
+        })
+    }
+    coag.report.Entry {
+        schema_version: 1u32,
+        campaign: campaign.clone(),
+        run: "2026-12-25T18:00:00Z",
+        execs: 1_048_576u64,
+        exec_per_s: 48_211u64,
+        edges: edges,
+        edge_buckets: edge_buckets,
+        milestones: milestones,
+        corpus: coag.report.CorpusStat { entries: 2_048u64, minimised: 311u64, bytes: 1_884_160u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 4.2f64, explore_ratio: 0.7f64 },
+        verdict: "Sampled",
+        failures: failures,
+    }
+}
+
+priv fn g7_fit_ref(s: str, width: u64) -> str {
+    let lim: u64 = if s.len() < width { s.len() } else { width }
+    let cut: u64 = 0u64
+    for i in 0..=lim {
+        if s.is_char_boundary(i) { cut = i }
+    }
+    let out: str = s[0..cut].clone()
+    if s.len() < width { "${out}${std.text.repeat(" ", width - s.len())}" } else { out }
+}
+
+test "gate G7: RPT-04 ratchet comparator is exhaustive over the 3^6 ordered-triple domain" {
+    let cases: u64 = 0u64
+    let passes: u64 = 0u64
+    let regresses: u64 = 0u64
+    for ae in 0..=2u64 {
+        for ab in 0..=2u64 {
+            for am in 0..=2u64 {
+                for ce in 0..=2u64 {
+                    for cb in 0..=2u64 {
+                        for cm in 0..=2u64 {
+                            let base: coag.report.Entry = g7_triple_entry(ae, ab, am, "base", 0u64)
+                            let cur: coag.report.Entry = g7_triple_entry(ce, cb, cm, "cur", 2u64)
+                            let keep: bool = ce > ae || (ce == ae && (cb > ab || (cb == ab && cm >= am)))
+                            let v = coag.report.compare(base, cur)
+                            let code: u64 = coag.report.Verdict.exit_code(v)
+                            match v {
+                                .Pass => {
+                                    assert keep
+                                    assert code == 0u64
+                                    passes += 1u64
+                                },
+                                .Regress { field, baseline: b, current: c } => {
+                                    assert !keep
+                                    if ce < ae {
+                                        assert field == "edges"
+                                        assert b == ae && c == ce
+                                    } else if cb < ab {
+                                        assert field == "edge_buckets"
+                                        assert b == ab && c == cb
+                                    } else {
+                                        assert cm < am
+                                        assert field == "milestones"
+                                        assert b == am && c == cm
+                                    }
+                                    assert code == 1u64
+                                    regresses += 1u64
+                                },
+                            }
+                            cases += 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert cases == 729u64
+    assert passes + regresses == cases
+    let _ = dbg("G7 RPT-04 comparator cases=${cases} pass=${passes} regress=${regresses}")
+}
+
+test "gate G7: RPT-05 frame truncation is exhaustive over width boundaries and 1..4-byte chars" {
+    let chars: Vec<str> = ["a", "é", "€", "😀"]
+    let cases: u64 = 0u64
+    let truncated: u64 = 0u64
+    for ci in 0..chars.len() {
+        let ch: str = chars[ci].clone()
+        for w in 0..=76u64 {
+            let campaign: str = "${std.text.repeat("a", w)}${ch}"
+            let e: coag.report.Entry = g7_triple_entry(7_181u64, 9u64, 12u64, campaign, 0u64)
+            let f = coag.report.render(e)
+            assert f.lines.len() == 16u64
+            let inner: str = "campaign   ${std.text.repeat("a", w)}${ch}"
+            let want_inner: str = g7_fit_ref(inner, 76u64)
+            let want_row: str = "| ${want_inner} |"
+            assert f.lines[2u64] == want_row
+            for li in 1..15u64 {
+                assert f.lines[li].len() <= 80u64
+                assert f.lines[li].starts_with("| ")
+                assert f.lines[li].ends_with(" |")
+            }
+            if inner.len() > 76u64 { truncated += 1u64 }
+            cases += 1u64
+        }
+    }
+    assert cases == 308u64
+    let _ = dbg("G7 RPT-05 truncation cases=${cases} truncated=${truncated}")
+}
+
+test "gate G7: RPT-05 render row count and failure-slot branches cover counts 0..=8" {
+    let cases: u64 = 0u64
+    for k in 0..=8u64 {
+        let e: coag.report.Entry = g7_triple_entry(7_181u64, 9u64, 12u64, "kv-race", k)
+        let f = coag.report.render(e)
+        assert f.lines.len() == 16u64
+        for li in 0..f.lines.len() { assert f.lines[li].len() <= 80u64 }
+        let t: str = coag.report.Frame.text(f)
+        assert t.ends_with("\n")
+        let nl: u64 = 0u64
+        for i in 0..t.len() {
+            if std.text.byte(t, i) == 10u8 { nl += 1u64 }
+        }
+        assert nl == 16u64
+        cases += 1u64
+    }
+    assert cases == 9u64
+    let _ = dbg("G7 RPT-05 failure_counts cases=${cases}")
+}
+
+test "gate G7: RPT-05 Frame.text is exhaustive over line sequences up to 3 rows" {
+    let toks: Vec<str> = ["", "a", "é", "ab"]
+    let cases: u64 = 0u64
+    for depth in 0..=3u64 {
+        let total: u64 = 1u64
+        for _ in 0..depth { total *= 4u64 }
+        for code in 0..total {
+            let c: u64 = code
+            let lines: Vec<str> = []
+            for _ in 0..depth {
+                lines.push(toks[c % 4u64].clone())
+                c /= 4u64
+            }
+            let want: str = ""
+            for i in 0..lines.len() {
+                if i > 0u64 { want.push_byte('\n') }
+                want.push(lines[i].clone())
+            }
+            want.push_byte('\n')
+            let f: coag.report.Frame = coag.report.Frame { lines: lines }
+            assert coag.report.Frame.text(f) == want
+            cases += 1u64
+        }
+    }
+    assert cases == 85u64
+    let _ = dbg("G7 RPT-05 frame_text cases=${cases}")
+}
