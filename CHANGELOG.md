@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.2.11 — 2026-12-31
+
+R54: the R53 arena-override replay now runs on the multi-worker fast slices too.
+
+### Changed
+
+- \`worker_slice\` builds its own immutable per-slice arena of the round's parent records and
+  replays every trial through \`coag.fit.mutate_plan\` + \`coag.tape.Tape.replay_mutated\`, so the
+  multi-worker fast path no longer copies parent draws per execution.
+- Gate G54: 9,216-trial multi-parent differential against the old copy-then-mutate stream, arena
+  read-only check, allocation-free hot helper and 1/4/8-worker determinism, plus a 6,000,000
+  exec/s 4-worker corpus-on floor (a regression net: 16,000,000 was never observed green under
+  host load).
+
+### Measured
+
+- Release profile delta (host load 78-110, no clean ABBA): ~1.5-1.8% fewer instructions.
+
 ## Unreleased — 2026-12-31
 
 R54: the multi-worker fast slices replay the parent arena with a read-time override instead of
