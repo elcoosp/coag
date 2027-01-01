@@ -1,6 +1,6 @@
 Package {
     name: "coag.gates"
-    version: "0.3.7"
+    version: "0.3.8"
     caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [

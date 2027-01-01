@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.3.8 — 2027-01-01
+
+R68: the pooled execution record gets a failure slot, and the arena append gets faster.
+
+### Changed (pre-1.0 contract break, ADR-023)
+
+- `PooledCoverage` is a `@derive(Copy, Eq)` record of `rejected: bool`; the failure payload moves
+  into a new `ExecPool.failure: Option<Failure>` that the target writes and the driver takes only
+  when set. Every pooled target in the repo is migrated.
+- Slices append edges with one `append_copy` instead of a per-edge push loop, and
+  `Tape.used_append` reads a pure parent-arena prefix directly.
+- Gate G68 covers the failure slot, the used-draw boundary matrix, the allocation-free read path,
+  1/4/8-worker determinism and a host-relative rate cell.
+
+### Measured
+
+- Release profile delta (host load 58-74, no ABBA): 4.260B -> 4.164B instructions (-2.3%),
+  `slice_trial_fast` self time 12.5% -> 7.0%.
+
 ## Unreleased — R68
 
 R68: the pooled failure rides in the caller-owned pool, edges append in bulk, and the used-draw
