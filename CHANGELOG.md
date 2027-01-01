@@ -14,6 +14,12 @@ R62: adversarial campaign soak (gate G55).
 
 ## Unreleased
 
+R64: G55 soak review nits closed. The witness snapshot compares `worker` and `edges`; the
+ledger trajectory compares every worker-invariant `coag.report.Entry` field (only the wall-clock
+`run` and `exec_per_s` are excluded); both wall-clock assertions are host-relative
+(`4 * measured_exec_ns + 2 s`); the hostile target emits 16 explicit edge shapes from the tape
+draw; the smallest exec budget rose 48 -> 80 so the aggregate exec guard stays above 6,000.
+
 R62: adversarial campaign soak across the fast-tape paths (gate G55).
 
 ### Added
