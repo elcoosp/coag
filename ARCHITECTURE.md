@@ -337,16 +337,17 @@ pub struct coag.campaign.Options {
 }
 pub struct coag.campaign.ExecPool {                                // ADR-021 caller-owned buffers
     pub edges: Vec<coag.corpus.EdgeBucket>, pub scratch: Vec<u8>,
+    pub failure: Option<Failure>,                                  // R68: failure rides the pool
 }
 pub struct coag.campaign.PooledCoverage {
-    pub failure: Option<Failure>, pub rejected: bool,
+    pub rejected: bool,                                            // R68: one-byte pooled return
 }
 pub trait coag.campaign.Target {                                   // ADR-008 static dispatch
     fn name() -> str;
     fn run(mut tape: std.Tape, mut ctx: Ctx) -> Coverage;
     fn sim_host() -> bool { false }                                // ADR-012
     fn run_pooled(mut tape: std.Tape, mut ctx: Ctx, mut pool: ExecPool) -> PooledCoverage;
-                                                                    // default: calls run, moves edges (ADR-021)
+                                                                    // default: calls run, moves edges + failure (ADR-021)
 }
 pub struct coag.campaign.Ctx { pub worker: u64, pub iteration: u64, pub seed: u64 }
 pub struct coag.campaign.Coverage {

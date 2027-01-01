@@ -141,7 +141,7 @@ kinds `1` and `3` remain reserved wire values.
    (non-zero exit) and never becomes a silent pass.
 8. **Pooled execution is semantics-preserving.** The additive `Target.run_pooled` hook writes the
    same edge list (order, slot, bucket), rejection flag and optional failure into a caller-owned
-   `ExecPool`, whose `edges` and `scratch` the driver clears before each execution. Its default
+   `ExecPool`, whose `edges`, `scratch` and `failure` slot the driver clears before each execution. Its default
    delegates to `run`, and a pooled target must agree with `run` on the same tape; the tape is still
    the only nondeterminism.
 9. **Fast-tape execution is semantics-preserving (R49 experiment).** `coag.tape.Tape` implements the

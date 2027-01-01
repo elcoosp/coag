@@ -128,7 +128,8 @@ impl coag.campaign.Target for G53MixedStd {
     }
     fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let rej: bool = coag.gates.g53_mixed_into<std.Tape>(mut tape, mut pool.edges)
-        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
     }
 }
 
@@ -143,7 +144,8 @@ impl coag.campaign.Target for G53MixedFast {
     }
     fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let rej: bool = coag.gates.g53_mixed_into<std.Tape>(mut tape, mut pool.edges)
-        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
     }
     fn fast_tape() -> bool { true }
     fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
@@ -153,7 +155,8 @@ impl coag.campaign.Target for G53MixedFast {
     }
     fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let rej: bool = coag.gates.g53_mixed_into<coag.tape.Tape>(mut tape, mut pool.edges)
-        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
     }
 }
 

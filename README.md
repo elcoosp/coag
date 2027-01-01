@@ -9,9 +9,9 @@
     <a href="https://github.com/elcoosp/coag/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/coag?style=flat-square" alt="Latest release"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.29-B3122E?style=flat-square" alt="Blood toolchain 0.0.29"/></a>
-    <a href="docs/STATUS.md"><img src="https://img.shields.io/badge/tests-248%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
+    <a href="docs/STATUS.md"><img src="https://img.shields.io/badge/tests-253%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
     <a href="docs/CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
-    <a href="evidence/"><img src="https://img.shields.io/badge/gates-168%20passing-brightgreen?style=flat-square" alt="Gates passing"/></a>
+    <a href="evidence/"><img src="https://img.shields.io/badge/gates-173%20passing-brightgreen?style=flat-square" alt="Gates passing"/></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> •
@@ -73,7 +73,7 @@ next
 `--color` adds ANSI colour (honours `NO_COLOR`). Then run the gates and the scheduler example:
 
 ```bash
-blood test -k 'gate G'                       # every gate G0..G67 and meta M1..M5
+blood test -k 'gate G'                       # every gate G0..G68 and meta M1..M5
 blood test -k 'quickstart' --show-output     # the campaign + scheduler example
 ```
 
@@ -89,7 +89,7 @@ blood test -k 'quickstart' --show-output     # the campaign + scheduler example
 - **Grammar campaigns.** EBNF derivations are drawn from the tape (one span per repetition, so deleting a repetition is one shrink probe); a seeded parser bug shrank from 715 bytes to 2 ([evidence/G16.md](evidence/G16.md)).
 - **Simulated host per trial.** An optional `Target.sim_host()` hook routes the trial tape through `std.sim.SimHost`, so clock, fs faults, net and random vary with the seed and replay exactly ([evidence/G14.md](evidence/G14.md)).
 - **Benchmarks, measured like-for-like.** On an M4, a plain native driver of the same property (draw a 1..4 digit number, check the JSON-number rule, 2,000 execs)  runs **34,164,090 exec/s** (median) against **31,372,549 exec/s** for the full campaign at 1 worker with the persistent corpus on — **1.09×**, ABBA-interleaved (5 pairs per side), 1-minute load recorded; a coverage-collecting bare baseline (same driver plus the target's edge build and `EdgeMap.commit_edges`) runs **24,328,532 exec/s**, so the campaign is **1.29×** ahead of the coverage floor ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)).
-- **Pooled target execution.** The additive `Target.run_pooled` hook lets a target write its edges into a caller-owned `ExecPool` buffer instead of allocating a fresh `Coverage` edge vector per execution, while the default delegates to `run` so every existing target and the `sim_host` path are unchanged ([ADR-021](docs/decisions/ADR-021-pooled-target-execution.md)).
+- **Pooled target execution.** The additive `Target.run_pooled` hook lets a target write its edges into a caller-owned `ExecPool` buffer instead of allocating a fresh `Coverage` edge vector per execution, while the default delegates to `run` so every existing target and the `sim_host` path are unchanged ([ADR-021](docs/decisions/ADR-021-pooled-target-execution.md), amended by [ADR-023](docs/decisions/ADR-023-pooled-failure-slot.md)).
 - **Ledger, SARIF and a CI ratchet.** Every campaign emits a `schema_version: 1` JSONL row; `ratchet` exits non-zero on any bucket-class, edge-count or milestone drop ([evidence/G7.md](evidence/G7.md)).
 
 ## How it works

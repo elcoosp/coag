@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased — R68
+
+R68: the pooled failure rides in the caller-owned pool, edges append in bulk, and the used-draw
+append reads a pure arena prefix directly.
+
+### Added
+
+- Gate G68: `used_append` vs `used_draws` differential across every override/trim/extend/append
+  boundary, arena read differential, allocation-free helper check, 1/4/8-worker failing-campaign
+  equality, and the host-relative 4-worker rate cell.
+
+### Changed
+
+- `PooledCoverage` is `{ rejected: bool }`; a pooled target writes its failure into the new
+  `ExecPool.failure`, removing the 128-byte per-trial return copy and zero-init.
+- `slice_trial_fast` / `slice_trial_std` append the pool's edges with one `Vec.append_copy`.
+- `Tape.used_append` reads a pure parent-arena prefix directly (override branch only), and is
+  `@inline(always)`.
+- The multi-worker fold no longer re-clears `edge_touched`, and the benchmark target no longer
+  clears the driver-owned pool buffers twice.
+
+### Measured
+
+- Release profile delta (host load ~70, no ABBA): 4.260B -> 4.164B instructions (-2.3%, -24
+  insns/exec); `slice_trial_fast` self time 12.5% -> 7.0% in the sampled profile.
+
 ## v0.3.7 — 2027-01-01
 
 R67: slim the multi-worker trial result and the tape read path.

@@ -38,16 +38,18 @@ pub fn coag.campaign.Coverage.fail(move id: verify.FailureId, move detail: str) 
 
 /// Caller-owned reusable buffers for one worker's pooled executions (ADR-021). The driver clears
 /// `edges` and `scratch` before every execution; a pooled target writes the trial's edge buckets
-/// into `edges` and reuses `scratch` for its own input bytes.
+/// into `edges`, reuses `scratch` for its own input bytes, and writes its `failure` (`.None` on a
+/// pass) there so the per-trial return carries no failure payload.
 pub struct coag.campaign.ExecPool {
     pub edges: Vec<coag.corpus.EdgeBucket>,
     pub scratch: Vec<u8>,
+    pub failure: Option<Failure>,
 }
 
-/// What a pooled execution reported besides its edges, which stay in the pool. The tape is
-/// borrowed in place, so the driver reads the used draws exactly as for `run`.
+/// What a pooled execution reported besides its edges and failure, which stay in the pool. The
+/// tape is borrowed in place, so the driver reads the used draws exactly as for `run`.
+@derive(Copy, Eq)
 pub struct coag.campaign.PooledCoverage {
-    pub failure: Option<Failure>,
     pub rejected: bool,
 }
 
@@ -71,13 +73,15 @@ pub trait coag.campaign.Target {
     /// simulated clock, fs faults, net and random share the tape with the target's data.
     fn sim_host() -> bool { false }
     /// Additive pooled entry point (ADR-021): write the trial's edge buckets into `pool.edges`
-    /// and return only the failure/rejection decision. The driver clears `pool.edges` and
-    /// `pool.scratch` first. The default calls `run` and moves its edges into the pool, so every
-    /// existing target and the `sim_host` path behave identically.
+    /// and its failure (`.None` on a pass) into `pool.failure`, then return the rejection flag.
+    /// The driver clears `pool.edges` and `pool.scratch` first. The default calls `run` and moves
+    /// its edges and failure into the pool, so every existing target and the `sim_host` path
+    /// behave identically.
     fn run_pooled(mut tape: std.Tape, mut ctx: Ctx, mut pool: ExecPool) -> PooledCoverage {
         let cov: Coverage = Self.run(mut tape, mut ctx);
         pool.edges = cov.edges;
-        PooledCoverage { failure: cov.failure, rejected: cov.rejected }
+        pool.failure = cov.failure;
+        PooledCoverage { rejected: cov.rejected }
     }
     /// Additive opt-in (R49 experiment, ADR-022): `true` when the campaign should drive this
     /// target through the coag-owned reusable `coag.tape.Tape` fast path. Every existing target
@@ -95,7 +99,8 @@ pub trait coag.campaign.Target {
     fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: Ctx, mut pool: ExecPool) -> PooledCoverage {
         let cov: Coverage = Self.run_fast(mut tape, mut ctx);
         pool.edges = cov.edges;
-        PooledCoverage { failure: cov.failure, rejected: cov.rejected }
+        pool.failure = cov.failure;
+        PooledCoverage { rejected: cov.rejected }
     }
 }
 
@@ -446,7 +451,6 @@ priv fn commit_candidate(
     mut touched: Vec<u32>,
     mut novel_slots: Vec<u32>,
 ) -> (u64, u64) {
-    touched.clear()
     novel_slots.clear()
     if cand.len() > SMALL_EDGE_LIST {
         coag.campaign.mark_edges(cand, mut marks, mut touched)
@@ -521,14 +525,15 @@ priv fn slice_trial_std<T: Target>(
     let cov: PooledCoverage = T.run_pooled(mut tape, mut ctx, mut pool)
     let edge_lo: u64 = slice_edges.len()
     let edge_len: u64 = pool.edges.len()
-    for e in pool.edges.view_of() { slice_edges.push(e) }
+    slice_edges.append_copy(pool.edges)
     let used_lo: u64 = slice_used.len()
     let ud: Vec<u64> = std.Tape.used_draws(tape)
     for i in 0..ud.len() { slice_used.push(ud[i]) }
     let rejected: bool = cov.rejected
     let fail_at: u64 = std.u64.MAX
-    if cov.failure is .Some {
-        match cov.failure {
+    if pool.failure is .Some {
+        let taken: Option<Failure> = std.Option.take(mut pool.failure)
+        match taken {
             .Some(f) => {
                 failures.push(move f)
                 fail_at = failures.len() - 1u64
@@ -584,13 +589,14 @@ priv fn slice_trial_fast<T: Target>(
     let cov: PooledCoverage = T.run_pooled_fast(mut ftape, mut ctx, mut pool)
     let edge_lo: u64 = slice_edges.len()
     let edge_len: u64 = pool.edges.len()
-    for e in pool.edges.view_of() { slice_edges.push(e) }
+    slice_edges.append_copy(pool.edges)
     let used_lo: u64 = slice_used.len()
     let used_len: u64 = ftape.used_append(mut slice_used)
     let rejected: bool = cov.rejected
     let fail_at: u64 = std.u64.MAX
-    if cov.failure is .Some {
-        match cov.failure {
+    if pool.failure is .Some {
+        let taken: Option<Failure> = std.Option.take(mut pool.failure)
+        match taken {
             .Some(f) => {
                 failures.push(move f)
                 fail_at = failures.len() - 1u64
@@ -643,7 +649,7 @@ priv fn worker_slice<T: Target>(
         }
     }
     ftape.replay_arena(move arena)
-    let pool: ExecPool = ExecPool { edges: [], scratch: [] }
+    let pool: ExecPool = ExecPool { edges: [], scratch: [], failure: Option.None }
     let overlapped: u64 = 0u64
     let budget_exceeded: bool = false
     let timer: std.time.Timer = std.time.Timer.start()
@@ -1134,7 +1140,7 @@ pub fn coag.campaign.run<T: Target>(
         if workers == 1u64 {
             if T.fast_tape() {
             let timer: std.time.Timer = std.time.Timer.start()
-            let pool: ExecPool = ExecPool { edges: [], scratch: [] }
+            let pool: ExecPool = ExecPool { edges: [], scratch: [], failure: Option.None }
             let ftape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
             let arena: Vec<u64> = []
             let poff: Vec<u64> = Vec.with_capacity(parents.len())
@@ -1201,7 +1207,7 @@ pub fn coag.campaign.run<T: Target>(
                         last_ns = now_ns
                     }
                     let r_rej: bool = cov.rejected
-                    let r_failed: bool = cov.failure is .Some
+                    let r_failed: bool = pool.failure is .Some
                     let nov_edges: u64 = 0u64
                     let es: [coag.corpus.EdgeBucket] = pool.edges.view_of()
                     let edge_n: u64 = es.len()
@@ -1253,7 +1259,8 @@ pub fn coag.campaign.run<T: Target>(
                     round_novel += nov_edges
                     if r_failed {
                         if nov_edges == 0u64 { novel_slots.clear() }
-                        let fail: Failure = match cov.failure { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
+                        let taken: Option<Failure> = std.Option.take(mut pool.failure)
+                        let fail: Failure = match taken { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
                         let trial: FailureCase = FailureCase {
                             suite: suite.clone(), plan_ws: plan_ws, trial_index: idx, pick_energy: energy,
                             edges: es, canon: move ftape.used_draws(), fail: move fail,
@@ -1285,7 +1292,7 @@ pub fn coag.campaign.run<T: Target>(
             } else {
             let timer: std.time.Timer = std.time.Timer.start()
             let mut_buf: Vec<u64> = Vec.with_capacity(8u64)
-            let pool: ExecPool = ExecPool { edges: [], scratch: [] }
+            let pool: ExecPool = ExecPool { edges: [], scratch: [], failure: Option.None }
             let cov_cls: [u8] = cov_classes.view_of_mut()
             let last_ns: u64 = timer.elapsed_ns()
             let done: u64 = 0u64
@@ -1352,7 +1359,7 @@ pub fn coag.campaign.run<T: Target>(
                         last_ns = now_ns
                     }
                     let r_rej: bool = cov.rejected
-                    let r_failed: bool = cov.failure is .Some
+                    let r_failed: bool = pool.failure is .Some
                     let nov_edges: u64 = 0u64
                     let edge_n: u64 = pool.edges.len()
                     if edge_n <= SMALL_EDGE_LIST {
@@ -1404,7 +1411,8 @@ pub fn coag.campaign.run<T: Target>(
                     if r_rej { round_rejected += 1u64 }
                     round_novel += nov_edges
                     if r_failed {
-                        let fail: Failure = match cov.failure { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
+                        let taken: Option<Failure> = std.Option.take(mut pool.failure)
+                        let fail: Failure = match taken { .Some(f) => Failure { id: f.id.clone(), detail: f.detail.clone() }, .None => Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" } }
                         let trial: FailureCase = FailureCase {
                             suite: suite.clone(), plan_ws: plan_ws, trial_index: idx, pick_energy: energy,
                             edges: pool.edges.view_of(), canon: move std.Tape.used_draws(tape), fail: move fail,
@@ -1480,7 +1488,6 @@ pub fn coag.campaign.run<T: Target>(
                     )
                     let nov_edges: u64 = committed.0
                     class_seen = class_seen | committed.1
-                    edge_touched.clear()
                     if have_pick && r_pick != cur_pick {
                         let tc: u64 = round_cidx[cur_pick]
                         if tc < hit_by_idx.len() { hit_by_idx[tc] += 1u64 }

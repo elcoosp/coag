@@ -280,8 +280,21 @@ pub fn Tape.used_into(t: Tape, mut out: Vec<u64>) {
 
 /// Appends the consumed draws (`0..min(at, dlen)`) to `out`, reusing its allocation, and
 /// returns how many were appended. The appended values are the same prefix `used_draws` returns.
+/// When the consumed prefix lies wholly in the parent arena (the common mutated-trial case), the
+/// loop reads the arena directly and only branches on the override slot, not the arena bound.
+@inline(always)
 pub fn Tape.used_append(t: Tape, mut out: Vec<u64>) -> u64 {
     let n: u64 = if t.at < t.dlen { t.at } else { t.dlen }
+    if n == 0u64 { return 0u64 }
+    if n <= t.base_len && n <= t.app_base {
+        let off: u64 = t.base_off
+        let ov: u64 = t.ov_at
+        let ovv: u64 = t.ov_val
+        for i in 0..n {
+            out.push(if i == ov { ovv } else { t.base[off.wrapping_add(i)] })
+        }
+        return n
+    }
     for i in 0..n { out.push(tape_get(t, i)) }
     n
 }
