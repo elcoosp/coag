@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3.5 — 2026-01-01
+
+R64: close the G55 soak review nits.
+
+### Changed
+
+- The soak's witness equality compares every `Witness` field (incl. `worker` and `edges`), and
+  the trajectory equality compares the whole `report.Entry` except the two timing fields.
+- The two wall-clock bounds are host-relative by calibration instead of fixed multiples.
+- The hostile target picks 16 explicit deterministic edge shapes; the smallest budget is 80 so the
+  deterministic exec floor stays above the >= 6000 guard.
+
 ## v0.3.4 — 2026-01-01
 
 R62: adversarial campaign soak (gate G55).
