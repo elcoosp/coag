@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.3.13 — 2027-01-01
+
+R73: workers skip the per-trial slice copies for candidates that cannot raise a coverage class.
+
+### Changed
+
+- Each worker keeps a round-start snapshot of the shadow class mask and skips the edge and
+  used-draw slice copies when no candidate bucket can rise above it and the trial did not fail
+  (the mask only grows, failures are always kept); the coordinator fold is unchanged.
+- `TrialSpec` materialisation is replaced by per-pick cumulative spans from which workers derive
+  identical specs.
+- Gate G73: hostile target at 1/4/8 workers and std-4, witness equality, strict replay, repeated
+  determinism and an allocation-free loop.
+
+### Measured
+
+- Release timings on the 4M-exec 4-worker campaign (load ~17): fold 33.0 -> 11.1 ms, workers
+  104.6 -> 93.1 ms, instructions 3.920B -> 3.540B (-9.7%).
+
 ## Unreleased — R73
 
 R73: workers prefilter coverage candidates against a round-start class snapshot and derive
