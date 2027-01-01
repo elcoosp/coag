@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.3.3 — 2026-01-01
+
+R59 + R61: the timing gates are host-relative so CI passes on slow shared runners.
+
+### Changed
+
+- Every timing gate (G35, G37, G40, G42, G43, G44, G46-G50, G52-G54) asserts a continuous
+  coverage-floor ratio against the same-window `bench_plain_cov` baseline:
+  `required_pct(cov) = clamp(30 + (cov - 5M) * 30 / 15M, 30, 60)`; the absolute exec/s floors and
+  their fast-host re-assert are gone.
+- Each of those gates also asserts `bare_ratio_pct >= 55%` (corpus-on vs corpus-off, same binary)
+  as the build- and host-independent regression net.
+
 ## v0.3.2 — 2026-01-01
 
 R58: two invariants re-discharged at tier T2 with exhaustive proofs.
