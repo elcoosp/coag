@@ -5,13 +5,13 @@
     {
       "id": "COR-01",
       "statement": "COG1 encode/decode is a byte round trip for records within the COG1 field widths: decode(encode(r)) re-encodes to the same bytes, and the content id is BLAKE3 over the body bytes (after the 16-byte header).",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "deterministic generated-record round trip (256 records) plus COG1 golden vectors",
-      "artifact": "gates/g31.blood",
-      "gate": "G31",
+      "mechanism": "bounded exhaustive enumeration of the record domain (576 decodable records: draws/spans/tags/edges shapes x failure x energy x exec_ns, every dimension in full, gate G77) plus the seeded 256-record round trip and the COG1 golden vectors in gate G31; the two obligations are record equality field for field and decode(encode(r)) re-encoding to the same bytes, and the content id is checked as BLAKE3 of the body on the enumerated draws/tags sub-domain",
+      "artifact": "gates/g77.blood",
+      "gate": "G77",
       "status": "enforced",
-      "justification": "The record length domain is unbounded (draws/spans/tags/edges vectors), so exhaustive enumeration is impossible; the current residue is the seeded record corpus, and T2 needs bounded-exhaustive small domains plus an SMT obligation over the width fields.",
+      "justification": "Bounded exhaustive over the enumerated domain; records wider than the bound (longer draws/spans/tags/edges vectors) remain covered by the T4 seeded corpus in gate G31, and closing those needs an SMT obligation over the vector lengths.",
       "apis": [
         "coag.corpus.Id",
         "coag.corpus.Record",

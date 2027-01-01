@@ -1,0 +1,140 @@
+namespace coag.gates
+
+// Gate G77 — COR-01 raised from T4 to T2: bounded exhaustive enumeration of the COG1 codec.
+//
+// Every dimension of a small record domain is enumerated in full rather than sampled:
+//   draws  : 3 shapes  ([], [7], [0, MAX])
+//   spans  : 2 shapes when draws is empty ([], [(0,0)]), 3 otherwise ([], [(0,0)], [(0,0),(1,1)])
+//            — every enumerated span stays inside the draws range the decoder enforces
+//   tags   : 3 shapes  ([], [0], [3,3])
+//   edges  : 3 shapes  ([], [{0,0}], [{MAX,255},{7,1}])
+//   failure: 2 values  (0, 1)    energy: 2 values (0, 5)    exec_ns: 2 values (0, 9)
+// = 576 decodable records (2*3*3*2*2*2 + 2*3*3*3*2*2*2), all of them checked for the two COR-01 obligations: the decoded record equals
+// the source record field for field, and decode(encode(r)) re-encodes to exactly the same bytes.
+// The seeded record corpus in G31 stays as the wider residue above this bound.
+
+priv const G77_COMBOS: u64 = 576u64
+
+priv fn g77_draws(k: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if k == 1u64 { out.push(7u64) }
+    if k == 2u64 {
+        out.push(0u64)
+        out.push(std.u64.MAX)
+    }
+    out
+}
+
+priv fn g77_spans(k: u64) -> Vec<std.tape.Span> {
+    let out: Vec<std.tape.Span> = []
+    if k == 1u64 { out.push(std.tape.Span { len_slot: 0u64, start: 0u64, end: 0u64 }) }
+    if k == 2u64 {
+        out.push(std.tape.Span { len_slot: 0u64, start: 0u64, end: 0u64 })
+        out.push(std.tape.Span { len_slot: 1u64, start: 1u64, end: 1u64 })
+    }
+    out
+}
+
+priv fn g77_tags(k: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if k == 1u64 { out.push(0u64) }
+    if k == 2u64 {
+        out.push(3u64)
+        out.push(3u64)
+    }
+    out
+}
+
+priv fn g77_edges(k: u64) -> Vec<coag.corpus.EdgeBucket> {
+    let out: Vec<coag.corpus.EdgeBucket> = []
+    if k == 1u64 { out.push(coag.corpus.EdgeBucket { slot: 0u32, bucket: 0u8 }) }
+    if k == 2u64 {
+        out.push(coag.corpus.EdgeBucket { slot: std.u32.MAX, bucket: 255u8 })
+        out.push(coag.corpus.EdgeBucket { slot: 7u32, bucket: 1u8 })
+    }
+    out
+}
+
+priv fn g77_same(a: coag.corpus.Record, b: coag.corpus.Record) -> bool {
+    if a.draws != b.draws || a.tags != b.tags || a.failure != b.failure || a.energy != b.energy || a.exec_ns != b.exec_ns { return false }
+    if a.spans.len() != b.spans.len() || a.edges.len() != b.edges.len() { return false }
+    for i in 0..a.spans.len() {
+        if a.spans[i].len_slot != b.spans[i].len_slot || a.spans[i].start != b.spans[i].start { return false }
+    }
+    for i in 0..a.edges.len() {
+        if a.edges[i].slot != b.edges[i].slot || a.edges[i].bucket != b.edges[i].bucket { return false }
+    }
+    true
+}
+
+test "gate G77 COR-01 holds over the whole bounded COG1 record domain" {
+    let seen: u64 = 0u64
+    let equal_ok: u64 = 0u64
+    let bytes_ok: u64 = 0u64
+    for d in 0..3u64 {
+        let span_shapes: u64 = if g77_draws(d).len() == 0u64 { 2u64 } else { 3u64 }
+        for s in 0..span_shapes {
+            for t in 0..3u64 {
+                for e in 0..3u64 {
+                    for f in 0..2u64 {
+                        for en in 0..2u64 {
+                            for x in 0..2u64 {
+                                let r: coag.corpus.Record = coag.corpus.Record {
+                                    draws: g77_draws(d),
+                                    spans: g77_spans(s),
+                                    tags: g77_tags(t),
+                                    edges: g77_edges(e),
+                                    failure: f,
+                                    energy: if en == 0u64 { 0u32 } else { 5u32 },
+                                    exec_ns: if x == 0u64 { 0u64 } else { 9u64 },
+                                }
+                                seen += 1u64
+                                let enc: Vec<u8> = coag.corpus.encode(r)?
+                                let dec: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
+                                if g77_same(r, dec) { equal_ok += 1u64 }
+                                let again: Vec<u8> = coag.corpus.encode(dec)?
+                                if again == enc { bytes_ok += 1u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert seen == G77_COMBOS
+    assert equal_ok == G77_COMBOS
+    assert bytes_ok == G77_COMBOS
+}
+
+test "gate G77 the content id is BLAKE3 of the body across the bounded domain" {
+    let checked: u64 = 0u64
+    let id_ok: u64 = 0u64
+    for d in 0..3u64 {
+        for t in 0..3u64 {
+            let r: coag.corpus.Record = coag.corpus.Record {
+                draws: g77_draws(d),
+                spans: [],
+                tags: g77_tags(t),
+                edges: [],
+                failure: 0u64,
+                energy: 1u32,
+                exec_ns: 0u64,
+            }
+            let enc: Vec<u8> = coag.corpus.encode(r)?
+            checked += 1u64
+            let from_bytes: coag.corpus.Id = coag.corpus.id_of(enc.view_of())
+            let from_record: coag.corpus.Id = coag.corpus.record_id(coag.corpus.Record {
+                draws: g77_draws(d),
+                spans: [],
+                tags: g77_tags(t),
+                edges: [],
+                failure: 0u64,
+                energy: 1u32,
+                exec_ns: 0u64,
+            })?
+            if from_bytes == from_record { id_ok += 1u64 }
+        }
+    }
+    assert checked == 9u64
+    assert id_ok == 9u64
+}

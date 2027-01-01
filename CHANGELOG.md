@@ -16,6 +16,11 @@
 
 - `coag.cli.api.ids_bytes` measures a record with `coag.corpus.encoded_len` instead of encoding a
   copy of it.
+- Invariant COR-01 raised from T4 to T2: gate G77 enumerates a bounded COG1 record domain
+  exhaustively (576 decodable records over the draws/spans/tags/edges/failure/energy/exec_ns
+  shapes) and checks record equality and byte-identical re-encode for every one, plus the
+  `id_of`/`record_id` agreement over the draws x tags sub-domain. Registry distribution is now
+  7 T0 / 4 T2 / 36 T4 of 47.
 
 ## v0.4.0 — 2027-01-01
 
