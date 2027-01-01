@@ -23,7 +23,7 @@ tape read path loses a branch and a checked add.
 
 - Release profile delta (4-worker 4M-exec campaign, host load 71-76, no ABBA): median
   4.624B -> 4.433B instructions (-4.1%, ~1,156 -> ~1,108 insns/exec); the sampled
-  `worker_slice` self time falls from 14.5% to 1.9%.
+  `worker_slice` self time falls from 14.5% to 3.1% (sampled release profile).
 
 ## v0.3.6 — 2027-01-01
 
