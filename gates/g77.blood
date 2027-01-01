@@ -59,7 +59,7 @@ priv fn g77_same(a: coag.corpus.Record, b: coag.corpus.Record) -> bool {
     if a.draws != b.draws || a.tags != b.tags || a.failure != b.failure || a.energy != b.energy || a.exec_ns != b.exec_ns { return false }
     if a.spans.len() != b.spans.len() || a.edges.len() != b.edges.len() { return false }
     for i in 0..a.spans.len() {
-        if a.spans[i].len_slot != b.spans[i].len_slot || a.spans[i].start != b.spans[i].start { return false }
+        if a.spans[i].len_slot != b.spans[i].len_slot || a.spans[i].start != b.spans[i].start || a.spans[i].end != b.spans[i].end { return false }
     }
     for i in 0..a.edges.len() {
         if a.edges[i].slot != b.edges[i].slot || a.edges[i].bucket != b.edges[i].bucket { return false }
@@ -106,12 +106,31 @@ test "gate G77 COR-01 holds over the whole bounded COG1 record domain" {
     assert bytes_ok == G77_COMBOS
 }
 
-test "gate G77 the content id is BLAKE3 of the body across the bounded domain" {
+/// The BLAKE3 body digest rendered in the same shape `std.Show` gives `coag.corpus.Id`
+/// (eight little-endian `u32` limbs), so the gate can compare the id against a digest it
+/// computes itself instead of against another call into the same code path.
+priv fn g77_expected_id(enc: [u8]) -> str {
+    let d: [u8; 32] = std.hash.blake3(enc[16u64..enc.len()])
+    let limbs: Vec<u32> = []
+    for i in 0..8u64 {
+        let b: u64 = i * 4u64
+        let w: u32 = d[b].to_u32()
+            | (d[b + 1u64].to_u32() << 8u32)
+            | (d[b + 2u64].to_u32() << 16u32)
+            | (d[b + 3u64].to_u32() << 24u32)
+        limbs.push(w)
+    }
+    "Id { limbs: [${limbs[0]}, ${limbs[1]}, ${limbs[2]}, ${limbs[3]}, ${limbs[4]}, ${limbs[5]}, ${limbs[6]}, ${limbs[7]}] }"
+}
+
+test "gate G77 the content id is BLAKE3 of the body bytes across the bounded domain" {
     let checked: u64 = 0u64
-    let id_ok: u64 = 0u64
+    let digest_ok: u64 = 0u64
+    let record_ok: u64 = 0u64
+    let header_blind: u64 = 0u64
     for d in 0..3u64 {
         for t in 0..3u64 {
-            let r: coag.corpus.Record = coag.corpus.Record {
+            let enc: Vec<u8> = coag.corpus.encode(coag.corpus.Record {
                 draws: g77_draws(d),
                 spans: [],
                 tags: g77_tags(t),
@@ -119,10 +138,10 @@ test "gate G77 the content id is BLAKE3 of the body across the bounded domain" {
                 failure: 0u64,
                 energy: 1u32,
                 exec_ns: 0u64,
-            }
-            let enc: Vec<u8> = coag.corpus.encode(r)?
+            })?
             checked += 1u64
             let from_bytes: coag.corpus.Id = coag.corpus.id_of(enc.view_of())
+            if "${from_bytes}" == g77_expected_id(enc.view_of()) { digest_ok += 1u64 }
             let from_record: coag.corpus.Id = coag.corpus.record_id(coag.corpus.Record {
                 draws: g77_draws(d),
                 spans: [],
@@ -132,9 +151,15 @@ test "gate G77 the content id is BLAKE3 of the body across the bounded domain" {
                 energy: 1u32,
                 exec_ns: 0u64,
             })?
-            if from_bytes == from_record { id_ok += 1u64 }
+            if from_bytes == from_record { record_ok += 1u64 }
+            let framed: Vec<u8> = enc.clone()
+            framed[5u8] = 2u8
+            framed[6u8] = 255u8
+            if coag.corpus.id_of(framed.view_of()) == from_bytes { header_blind += 1u64 }
         }
     }
     assert checked == 9u64
-    assert id_ok == 9u64
+    assert digest_ok == 9u64
+    assert record_ok == 9u64
+    assert header_blind == 9u64
 }

@@ -7,7 +7,7 @@
       "statement": "COG1 encode/decode is a byte round trip for records within the COG1 field widths: decode(encode(r)) re-encodes to the same bytes, and the content id is BLAKE3 over the body bytes (after the 16-byte header).",
       "tier": "T2",
       "target": "T2",
-      "mechanism": "bounded exhaustive enumeration of the record domain (576 decodable records: draws/spans/tags/edges shapes x failure x energy x exec_ns, every dimension in full, gate G77) plus the seeded 256-record round trip and the COG1 golden vectors in gate G31; the two obligations are record equality field for field and decode(encode(r)) re-encoding to the same bytes, and the content id is checked as BLAKE3 of the body on the enumerated draws/tags sub-domain",
+      "mechanism": "bounded exhaustive enumeration of the record domain (576 decodable records: draws/spans/tags/edges shapes x failure x energy x exec_ns, every dimension in full, gate G77) plus the seeded 256-record round trip in gate G31 and the COG1 golden vectors in gate G17; the two obligations are record equality field for field and decode(encode(r)) re-encoding to the same bytes, and the content id is checked against `std.hash.blake3` of the body bytes (and for header-blindness) on the enumerated draws/tags sub-domain",
       "artifact": "gates/g77.blood",
       "gate": "G77",
       "status": "enforced",
