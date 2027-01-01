@@ -70,6 +70,7 @@ rows:
   - id: R67 status: gated gate: G67 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66]  est_agent_days: 0.5  lane: campaign  # worker_slice bookkeeping and tape_get fast read cut
   - id: R68 status: gated gate: G68 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67]  est_agent_days: 0.5  lane: campaign  # pooled failure in the pool, bulk edge append and direct arena used_append
   - id: R69 status: gated gate: G69 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68]  est_agent_days: 0.5  lane: campaign  # coordinator fold offsets, shadow merge and reused round buffers
+  - id: R70 status: gated gate: G70 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69]  est_agent_days: 0.5  lane: fit  # plan_round single-entry energy cache and inline lookups
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1164,3 +1165,22 @@ duplicate mixed, >8-edge long lists) plus failures and rejected trials matches t
 stats, ledger, corpus trajectory, witnesses (including witness edges), `bt1_` tokens and strict
 replays at 1, 4 and 8 workers and on the std tape at 4 workers; a repeated 4-worker run over every
 shape replays identically; and the arena read/mutation/used-draw helpers stay allocation-free.
+
+## R70 — plan_round single-entry energy cache and inline lookups
+
+**Lane:** fit (`fit/fit.blood`, `gates/g70.blood`, `evidence/R70.md`).
+
+R69's profile left `coag.fit.plan_round` at ~12% of coordinator wall (`energy_at`,
+`max_energy_index`, `cached_energy`): every pick performed a bounds-checked lookup across four
+parallel per-id vectors (`scores_cache`, `hits_cache`, `energy_cache`, `energy_hits`) on the
+out-of-line helper path. R70 merges those four vectors into one `Vec<EnergyEntry>` (score, hits,
+energy, energy_hits) so the common cache hit is one bounds check and one entry load, and marks
+the lookup and `energy_at` fast path inline-always. `max_energy_index` scans the single entry
+list directly. The planned count, picks, energies, hit counts, selection order, cache validity
+conditions and round schedule stay bit-identical.
+
+**Gate G70** — `blood test --release -k 'gate G70'`: the planner matches a verbatim copy of the
+old planner over a randomised matrix of all four schedule modes, explore ratios 0/0.4/0.5/0.7/1,
+decays, energy caps (including 0/1), edge/semantic weights, empty/small/varied corpora and
+between-round hit updates, round by round and on a post-round `next_at` probe; and the round
+plan plus cache-hit update stay allocation-free under `@budget(max_heap_allocs: 0)`.
