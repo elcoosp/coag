@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased — R67
+
+R67: the multi-worker slice bookkeeping stops copying a failure payload per trial and the fast
+tape read path loses a branch and a checked add.
+
+### Added
+
+- Gate G67: override-boundary differential of the arena read path (none/head/mid/tail/extend/
+  trim/empty), an allocation-free read/append helper check, a ~50%-failing 1/4/8-worker
+  trajectory + witness equality test, and the host-relative 4-worker rate cell.
+
+### Changed
+
+- `TrialResult` carries a `fail_at` index into a per-slice `failures` table instead of an
+  `Option<Failure>`; `slice_trial_fast` / `slice_trial_std` append edges, used draws, results
+  and rare failures directly to the slice, and `T.fast_tape()` is hoisted out of the slice loop.
+- `coag.tape.tape_get` tests `i < app_base` before the override slot and uses wrapping
+  arithmetic for the arena/draw indices.
+
+### Measured
+
+- Release profile delta (4-worker 4M-exec campaign, host load 71-76, no ABBA): median
+  4.624B -> 4.433B instructions (-4.1%, ~1,156 -> ~1,108 insns/exec); the sampled
+  `worker_slice` self time falls from 14.5% to 3.1% (sampled release profile).
+
 ## v0.3.6 — 2027-01-01
 
 R66: the multi-worker fast slices stop allocating a used-draw vector per execution.

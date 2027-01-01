@@ -185,9 +185,11 @@ pub fn Tape.replay_mutated(mut t: Tape, off: u64, n: u64, len: u64, at: u64, val
 /// by the current run.
 @inline(always)
 priv fn tape_get(t: Tape, i: u64) -> u64 {
-    if i == t.ov_at { return t.ov_val }
-    if i < t.app_base { return t.base[t.base_off + i] }
-    t.draws[i - t.app_base]
+    if i < t.app_base {
+        if i == t.ov_at { return t.ov_val }
+        return t.base[t.base_off.wrapping_add(i)]
+    }
+    t.draws[i.wrapping_sub(t.app_base)]
 }
 
 /// Resets `t` in place to replay `draws` as a shrink candidate, taking ownership of `draws` as
