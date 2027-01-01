@@ -265,6 +265,7 @@ priv struct WorkerScratch {
     priv used: Vec<u64>,
     priv failures: Vec<Failure>,
     priv poff: Vec<u64>,
+    priv arena: Vec<u64>,
     priv pool: ExecPool,
     priv mut_buf: Vec<u64>,
     priv ftape: coag.tape.Tape,
@@ -286,6 +287,7 @@ priv fn new_worker_scratch() -> WorkerScratch {
         used: [],
         failures: [],
         poff: [],
+        arena: [],
         pool: ExecPool { edges: [], scratch: [], failure: Option.None },
         mut_buf: [],
         ftape: coag.tape.Tape.fresh(0u64),
@@ -663,7 +665,9 @@ priv fn worker_slice<T: Target>(
     slice_used.reserve((hi - lo) * 4u64)
     poff.clear()
     poff.reserve(parents.len())
-    let arena: Vec<u64> = []
+    let arena: Vec<u64> = move scratch.arena
+    scratch.arena = []
+    arena.clear()
     if T.fast_tape() {
         let arena_cap: u64 = 0u64
         for pi in 0..parents.len() {
@@ -679,7 +683,7 @@ priv fn worker_slice<T: Target>(
             }
         }
     }
-    ftape.replay_arena(move arena)
+    scratch.arena = ftape.replay_arena_swap(move arena)
     let pool: ExecPool = move scratch.pool
     let overlapped: u64 = 0u64
     let budget_exceeded: bool = false
@@ -1078,9 +1082,11 @@ pub fn coag.campaign.run<T: Target>(
     let edge_touched: Vec<u32> = []
     let cov_classes: Vec<u8> = Vec.zeroed_u8(coag.cov.EDGE_SLOTS)
     let novel_slots: Vec<u32> = []
+    let round_cids: Vec<coag.corpus.Id> = []
     let round_cidx: Vec<u64> = []
     let round_energy: Vec<u32> = []
     let round_pslot: Vec<u64> = []
+    let arena_buf: Vec<u64> = []
     let parents: Vec<PickParent> = []
     let parent_refs: Vec<ParentRef> = []
     let class_seen: u64 = 0u64
@@ -1105,7 +1111,7 @@ pub fn coag.campaign.run<T: Target>(
         round_cidx.clear()
         round_energy.clear()
         round_pslot.clear()
-        let round_cids: Vec<coag.corpus.Id> = coag.corpus.Store.ids(store)
+        coag.corpus.Store.ids_into(store, mut round_cids)
         hit_by_idx.clear()
         for _ in 0..round_cids.len() { hit_by_idx.push(0u64) }
         parent_lookup.clear()
@@ -1186,7 +1192,8 @@ pub fn coag.campaign.run<T: Target>(
             let timer: std.time.Timer = std.time.Timer.start()
             let pool: ExecPool = ExecPool { edges: [], scratch: [], failure: Option.None }
             let ftape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
-            let arena: Vec<u64> = []
+            let arena: Vec<u64> = move arena_buf
+            arena.clear()
             let poff: Vec<u64> = Vec.with_capacity(parents.len())
             for pi in 0..parents.len() {
                 poff.push(arena.len())
@@ -1194,7 +1201,7 @@ pub fn coag.campaign.run<T: Target>(
                     for x in parents[pi].draws.view_of() { arena.push(x) }
                 }
             }
-            ftape.replay_arena(move arena)
+            arena_buf = ftape.replay_arena_swap(move arena)
             let cov_cls: [u8] = cov_classes.view_of_mut()
             let last_ns: u64 = timer.elapsed_ns()
             let done: u64 = 0u64

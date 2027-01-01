@@ -155,6 +155,17 @@ pub fn Tape.replay_arena(mut t: Tape, move arena: Vec<u64>) {
     t.base = arena
 }
 
+/// Loads the parent draw arena `arena` and returns the tape's previous arena buffer (moved, no
+/// element copy) so the caller can reuse it as the next round's arena instead of allocating.
+/// Only the buffer ownership changes; the replay offsets and override stay as `replay_mutated`
+/// sets them.
+@inline(always)
+pub fn Tape.replay_arena_swap(mut t: Tape, move arena: Vec<u64>) -> Vec<u64> {
+    let old: Vec<u64> = move t.base
+    t.base = arena
+    old
+}
+
 /// Resets `t` in place to replay the base record `base[off .. off + n]` with a single-slot
 /// mutation override `(len, at, value)` applied as a read-time override (R53). `at == u64.MAX`
 /// changes only the length; `at == n` appends `value`. The base arena is immutable, so repeated
