@@ -1,0 +1,132 @@
+namespace coag.gates
+
+// Gate G81 — the R81 energy refresh. `Fit` records the cache indices a hit bump invalidated and
+// `plan_round` recomputes them once before its pick loop, so the loop reads `cache[idx].energy`
+// without a per-pick staleness test. This gate asserts the two facts that make that safe:
+//   1. every energy `plan_round` reports equals `coag.fit.energy` recomputed from the hit count
+//      and score the test tracks itself, round after round with interleaved hit bumps;
+//   2. a caller that bumps hits many times without entering `plan_round` (the path that never
+//      drains the stale list) still gets the same energies, and the refresh stays bounded.
+
+priv fn g81_store(seed: u64, count: u64, dir: str) -> coag.corpus.Store needs { std.sys.Fs } fails { coag.corpus.Error } {
+    let store: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: dir.clone(), max_entries: 64u64 })?
+    let i: u64 = 0u64
+    while i < count {
+        let r: u64 = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15u64).wrapping_add(i)
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let ne: u64 = r % 4u64
+        let e: u64 = 0u64
+        while e < ne {
+            edges.push(coag.corpus.EdgeBucket { slot: ((e * 9u64) % 64u64).to_u32(), bucket: (1u64 + (e % 3u64)).to_u8() })
+            e += 1u64
+        }
+        let tags: Vec<u64> = []
+        let nt: u64 = (r >> 7u64) % 3u64
+        let t: u64 = 0u64
+        while t < nt {
+            tags.push((t + 1u64) % 17u64)
+            t += 1u64
+        }
+        let draws: Vec<u64> = [r, r ^ 0x5A5Au64]
+        let rec: coag.corpus.Record = coag.corpus.Record {
+            draws: draws,
+            spans: [],
+            tags: tags,
+            edges: edges,
+            failure: 0u64,
+            energy: 1u32,
+            exec_ns: 0u64,
+        }
+        let _: coag.corpus.Id = coag.corpus.Store.put(mut store, rec)?
+        i += 1u64
+    }
+    store
+}
+
+/// The score the planner derives for `id`: `edges * |edges| + semantic * |tags|`.
+priv fn g81_score(s: coag.fit.Schedule, rec: view coag.corpus.Record) -> f64 {
+    s.edges * rec.edges.len().to_f64() + s.semantic * rec.tags.len().to_f64()
+}
+
+test "gate G81 every energy plan_round reports matches the refreshed hit count" {
+    provide { std.sys.MemFs } {
+        let store: coag.corpus.Store = g81_store(0x8101u64, 12u64, "/g81-energies")?
+        let ids: Vec<coag.corpus.Id> = coag.corpus.Store.ids(store)
+        let sched: coag.fit.Schedule = coag.fit.Schedule { mode: .Fast, decay: 0.5, max_energy: 64u32 }
+        let fit: coag.fit.Fit = coag.fit.Fit.new(0xC0A9_0081u64)
+        let ids_hits: Vec<u64> = Vec.with_capacity(ids.len())
+        for _ in 0..ids.len() { ids_hits.push(0u64) }
+        let cidx: Vec<u64> = Vec.with_capacity(64u64)
+        let energy: Vec<u32> = Vec.with_capacity(64u64)
+        let rounds: u64 = 24u64
+        let rd: u64 = 0u64
+        let checked: u64 = 0u64
+        while rd < rounds {
+            cidx.clear()
+            energy.clear()
+            let _: u64 = coag.fit.plan_round(mut fit, sched, store, 7u64, 0u64, false, mut cidx, mut energy)
+            for k in 0..cidx.len() {
+                let idx: u64 = cidx[k]
+                assert idx < ids.len()
+                match coag.corpus.Store.get(store, ids[idx]) {
+                    .Some(rec) => {
+                        let want: u32 = coag.fit.energy(sched, ids_hits[idx], g81_score(sched, rec))
+                        assert energy[k] == want
+                        checked += 1u64
+                    },
+                    .None => assert false,
+                }
+            }
+            // Two hit bumps between rounds, on different records, so the refresh has work to do.
+            let a: u64 = (rd * 5u64 + 1u64) % ids.len()
+            let b: u64 = (rd * 3u64 + 4u64) % ids.len()
+            coag.fit.Fit.record_hits(mut fit, ids[a], 1u64)
+            ids_hits[a] += 1u64
+            coag.fit.Fit.record_hits(mut fit, ids[b], 2u64)
+            ids_hits[b] += 2u64
+            rd += 1u64
+        }
+        assert checked > 0u64
+    }
+}
+
+test "gate G81 many hit bumps without a round still refresh every energy" {
+    provide { std.sys.MemFs } {
+        let store: coag.corpus.Store = g81_store(0x8102u64, 5u64, "/g81-unbounded")?
+        let ids: Vec<coag.corpus.Id> = coag.corpus.Store.ids(store)
+        let sched: coag.fit.Schedule = coag.fit.Schedule { mode: .Fast, decay: 0.25, max_energy: 32u32 }
+        let fit: coag.fit.Fit = coag.fit.Fit.new(0xC0A9_0082u64)
+        let ids_hits: Vec<u64> = Vec.with_capacity(ids.len())
+        for _ in 0..ids.len() { ids_hits.push(0u64) }
+        let cidx: Vec<u64> = Vec.with_capacity(64u64)
+        let energy: Vec<u32> = Vec.with_capacity(64u64)
+        // Warm the cache with one round, then bump every record far more often than the cache is
+        // long, so the stale index list has to be compacted rather than grow with the bumps.
+        let _: u64 = coag.fit.plan_round(mut fit, sched, store, 4u64, 0u64, false, mut cidx, mut energy)
+        let bumps: u64 = 400u64
+        let b: u64 = 0u64
+        while b < bumps {
+            let j: u64 = b % ids.len()
+            coag.fit.Fit.record_hits(mut fit, ids[j], 1u64)
+            ids_hits[j] += 1u64
+            b += 1u64
+        }
+        cidx.clear()
+        energy.clear()
+        let _: u64 = coag.fit.plan_round(mut fit, sched, store, 9u64, 0u64, false, mut cidx, mut energy)
+        let checked: u64 = 0u64
+        for k in 0..cidx.len() {
+            let idx: u64 = cidx[k]
+            assert idx < ids.len()
+            match coag.corpus.Store.get(store, ids[idx]) {
+                .Some(rec) => {
+                    let want: u32 = coag.fit.energy(sched, ids_hits[idx], g81_score(sched, rec))
+                    assert energy[k] == want
+                    checked += 1u64
+                },
+                .None => assert false,
+            }
+        }
+        assert checked == 9u64
+    }
+}

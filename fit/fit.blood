@@ -44,14 +44,15 @@ priv struct Mark {
     priv ewma: f64,
 }
 
-/// One cached per-id fitness score, hit count and derived energy. `energy_hits` records the
-/// hit count `energy` was computed for, so a later hit bump invalidates it with one compare.
+/// One cached per-id fitness score, hit count and derived energy. `stale` is set by a hit bump
+/// and cleared when `cached_energy` recomputes `energy`, so the hot read is one flag test on the
+/// same word as `energy` instead of a comparison of two hit counts.
 @derive(Copy)
 priv struct EnergyEntry {
-    priv score: f64,
     priv hits: u64,
+    priv score: f64,
     priv energy: u32,
-    priv energy_hits: u64,
+    priv stale: bool,
 }
 
 /// The selection state: a SplitMix64 stream derived from the campaign seed, per-parent hit
@@ -64,6 +65,7 @@ pub struct Fit {
     priv marks: Vec<Mark>,
     priv ids_cache: Vec<coag.corpus.Id>,
     priv cache: Vec<EnergyEntry>,
+    priv stale_at: Vec<u64>,
     priv best_idx: u64,
     priv best_energy: u32,
     priv best_valid: bool,
@@ -87,6 +89,7 @@ pub fn Fit.new(seed: u64) -> Fit {
         marks: [],
         ids_cache: [],
         cache: [],
+        stale_at: [],
         best_idx: 0u64,
         best_energy: 0u32,
         best_valid: false,
@@ -325,7 +328,7 @@ priv fn bump_hit(mut f: Fit, id: coag.corpus.Id, times: u64) {
     if j < f.ids_cache.len() && f.ids_cache[j] == id {
         if j < f.cache.len() {
             f.cache[j].hits = total
-            f.cache[j].energy_hits = total.saturating_sub(1u64)
+            coag.fit.mark_stale(mut f, j)
         }
         if f.best_idx == j { f.best_valid = false }
     }
@@ -365,14 +368,45 @@ pub fn coag.fit.record(mut f: Fit, pick: Pick, novelty: coag.cov.Novelty) {
 priv fn cached_energy(s: Schedule, mut f: Fit, i: u64, id: coag.corpus.Id) -> u32 {
     if i < f.cache.len() {
         let ent: EnergyEntry = f.cache[i]
-        if ent.energy_hits == ent.hits { return ent.energy }
+        if !ent.stale { return ent.energy }
         let e: u32 = coag.fit.energy(s, ent.hits, ent.score)
         f.cache[i].energy = e
-        f.cache[i].energy_hits = ent.hits
+        f.cache[i].stale = false
         return e
     }
     let h: u64 = f.hits_of(id)
     coag.fit.energy(s, h, 0.0)
+}
+
+/// Marks `j`'s cached energy stale and records the index for `refresh_stale`. Each index is
+/// listed at most once while it stays stale; when the list would run past twice the cache length
+/// it is rebuilt from the flags, so a caller that never enters `plan_round` cannot grow it without
+/// bound.
+priv fn mark_stale(mut f: Fit, j: u64) {
+    if f.cache[j].stale { return }
+    f.cache[j].stale = true
+    if f.stale_at.len() >= f.cache.len() * 2u64 {
+        f.stale_at.clear()
+        for i in 0..f.cache.len() {
+            if f.cache[i].stale { f.stale_at.push(i) }
+        }
+        return
+    }
+    f.stale_at.push(j)
+}
+
+/// Recomputes every energy a hit bump invalidated, once, before a round's pick loop. After this
+/// the loop reads `cache[idx].energy` without testing staleness per pick.
+priv fn refresh_stale(s: Schedule, mut f: Fit) {
+    for i in 0..f.stale_at.len() {
+        let j: u64 = f.stale_at[i]
+        if j < f.cache.len() && f.cache[j].stale {
+            let e: u32 = coag.fit.energy(s, f.cache[j].hits, f.cache[j].score)
+            f.cache[j].energy = e
+            f.cache[j].stale = false
+        }
+    }
+    f.stale_at.clear()
 }
 
 priv fn max_energy_index(s: Schedule, mut f: Fit) -> u64 {
@@ -465,13 +499,14 @@ priv fn sync_cache(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> boo
     if !f.cache_valid || stale_store || f.cache_len != n || f.cache_edges != s.edges || f.cache_semantic != s.semantic {
         f.ids_cache = corp.ids()
         f.cache = []
+        f.stale_at.clear()
         for i in 0..f.ids_cache.len() {
             let sc: f64 = match corp.get(f.ids_cache[i]) {
                 .Some(rec) => record_score(s, rec),
                 .None => 0.0,
             }
             let h: u64 = f.hits_of(f.ids_cache[i])
-            f.cache.push(EnergyEntry { score: sc, hits: h, energy: coag.fit.energy(s, h, sc), energy_hits: h })
+            f.cache.push(EnergyEntry { score: sc, hits: h, energy: coag.fit.energy(s, h, sc), stale: false })
         }
         let best_i: u64 = 0u64
         let best_e: u32 = 0u32
@@ -580,10 +615,7 @@ priv fn choose_index(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> u
 
 @inline(always)
 priv fn energy_at(mut f: Fit, s: Schedule, idx: u64) -> u32 {
-    if idx < f.cache.len() {
-        let ent: EnergyEntry = f.cache[idx]
-        if ent.energy_hits == ent.hits { return ent.energy }
-    }
+    if idx < f.cache.len() && !f.cache[idx].stale { return f.cache[idx].energy }
     let id: coag.corpus.Id = f.ids_cache[idx]
     coag.fit.cached_energy(s, mut f, idx, id)
 }
@@ -604,6 +636,7 @@ pub fn coag.fit.plan_round(
     mut energy_out: Vec<u32>,
 ) -> u64 {
     let has_any: bool = coag.fit.sync_cache(mut f, s, corp)
+    coag.fit.refresh_stale(s, mut f)
     let planned: u64 = 0u64
     let k: u64 = 0u64
     let thresh: u64 = coag.fit.explore_threshold(s.explore_ratio)
@@ -617,7 +650,7 @@ pub fn coag.fit.plan_round(
             continue
         }
         let idx: u64 = coag.fit.select_synced_pre(mut f, s, corp, thresh)
-        let e: u32 = coag.fit.energy_at(mut f, s, idx)
+        let e: u32 = f.cache[idx].energy
         cidx_out.push(idx)
         energy_out.push(e)
         let muts: u32 = if e == 0u32 { 1u32 } else { e }

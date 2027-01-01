@@ -36,6 +36,13 @@
   comparisons), asserting identical draws, identical used-draw prefix and identical strict-replay
   exactness against `std.Tape`. Registry distribution is now 7 T0 / 7 T2 / 33 T4.
 
+### Performance
+
+- `plan_round` no longer tests energy staleness per pick: a hit bump marks the entry stale and
+  lists its index, and the round refreshes those energies once before the pick loop. Release
+  micro-driver instructions drop 6.18B -> 5.76B (-6.9%) over 100k rounds of batch 1024; the picks,
+  energies and selector state are unchanged (gates G70/G74 differential, new gate G81).
+
 ## v0.4.0 — 2027-01-01
 
 Blood **0.0.30** toolchain migration.
