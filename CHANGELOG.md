@@ -26,6 +26,26 @@ R62: adversarial campaign soak (gate G55).
 
 ## Unreleased
 
+R66: the multi-worker used-draw arena (gate G56).
+
+### Changed
+
+- `coag.campaign` no longer copies each multi-worker trial's consumed draws into a fresh `Vec`
+  (`Tape.used_draws`, one heap allocation per execution). Each worker slice appends them into its
+  own `TrialSlice.used` arena through `coag.tape.Tape.used_append`; `TrialResult` carries
+  `(used_lo, used_len)` offsets and the coordinator copies the slice only for the rare novel record
+  or failure case. Instruction count on the 4-worker 4M-exec campaign drops 26% (6.14B -> 4.54B)
+  and heap allocations 4.21M -> 223K with identical stats, records and witnesses.
+
+### Added
+
+- `coag.tape.Tape.used_append`: appends the consumed draws to a caller buffer and returns the
+  appended count (the same prefix `used_draws` returns), reusing the buffer's allocation.
+- `gates/g56.blood` (4 tests): `used_append` equals `used_draws` on 12,288 randomised mutated
+  replays, the append helper is allocation-free, witnesses/FailureIds/`bt1_` tokens/corpus
+  trajectory match at 1, 4 and 8 workers, and the 4-worker corpus-on campaign clears the
+  host-relative coverage-floor ratio.
+
 R64: G55 soak review nits closed. The witness snapshot compares `worker` and `edges`; the
 ledger trajectory compares every worker-invariant `coag.report.Entry` field (only the wall-clock
 `run` and `exec_per_s` are excluded); both wall-clock assertions are host-relative

@@ -1,0 +1,413 @@
+namespace coag.gates
+
+// Gate G56 — the R66 multi-worker used-draw arena. The multi-worker fast slice used to copy each
+// trial's consumed draws into a fresh `Vec` (`Tape.used_draws`, one heap allocation per execution)
+// even though the coordinator only keeps them for the rare novel record or failure. Each worker
+// slice now appends the consumed draws into its own arena (`Tape.used_append`) and the trial result
+// carries `(used_lo, used_len)` offsets into it; the coordinator copies the slice only when it
+// builds a record or a failure case. This gate proves the arena path yields the same used-draw
+// stream as `used_draws` on randomised mutated replays, that the append helper is allocation-free,
+// that a campaign's witnesses, FailureIds, bt1 tokens and corpus trajectory still match at 1, 4
+// and 8 workers, and that the 4-worker corpus-on fast tape campaign clears the host-relative
+// coverage-floor ratio below.
+
+// Timing is host-relative: the campaign best rate is asserted as a ratio against the
+// same-window coverage-collecting bare baseline (`coag.cli.api.bench_plain_cov`). The
+// required ratio rises linearly with the measured baseline capability: 30% at
+// <= 5,000,000 exec/s (an unoptimized dev host), 60% at >= 20,000,000 exec/s (a quiet
+// optimized release host), interpolated in between, so no host sees a threshold step.
+// The same-binary corpus-on / corpus-off rate (`bare_ratio_pct`) must also clear 55%.
+// A spread >= 120% skips an unmeasurable cell instead of failing it.
+
+priv const G56_EXECS: u64 = 2_000u64
+priv const G56_REPS: u64 = 7u64
+priv const G56_SEED: u64 = 0xC0A9_0056u64
+priv const G56_PLAN_WS: u64 = 0xA5A5_0056u64
+priv const G56_MUT_SALT: u64 = 0x9E37_79B9_7F4A_7C15u64
+priv const G56_COV_RATIO_MIN_PCT: u64 = 30u64
+priv const G56_COV_RATIO_MAX_PCT: u64 = 60u64
+priv const G56_COV_RATIO_MIN_COV: u64 = 5_000_000u64
+priv const G56_COV_RATIO_MAX_COV: u64 = 20_000_000u64
+priv const G56_MIN_BARE_RATIO_PCT: u64 = 55u64
+priv const G56_MIN_EDGES: u64 = 37u64
+priv const G56_UNSTABLE_PCT: u64 = 120u64
+
+priv fn g56_mix(a: u64, b: u64) -> u64 {
+    a.wrapping_mul(0x9E37_79B9_7F4A_7C15u64).wrapping_add(b)
+}
+
+/// Bit-length bound on `v`, the same conservative width `coag.campaign` gives a parent draw.
+priv fn g56_width(v: u64) -> u64 {
+    let x: u64 = v
+    x = x | (x >> 1u64)
+    x = x | (x >> 2u64)
+    x = x | (x >> 4u64)
+    x = x | (x >> 8u64)
+    x = x | (x >> 16u64)
+    x = x | (x >> 32u64)
+    if x == std.u64.MAX { std.u64.MAX } else { x + 1u64 }
+}
+
+/// A deterministic draw sequence over the tape like a target's: `n` values from a mixed range.
+priv fn g56_draw(mut t: coag.tape.Tape, state: u64) -> u64 {
+    let n: u64 = t.uint_span(0u64, 5u64)
+    let h: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        h = g56_mix(h, t.uint_span(0u64, 1000u64))
+        i += 1u64
+    }
+    h = g56_mix(h, if t.bool() { 1u64 } else { 0u64 })
+    h = g56_mix(h, state)
+    h
+}
+
+test "gate G56 used-draw arena append matches the per-trial used_draws copy on randomised mutated replays" {
+    let cases: u64 = 0u64
+    let swept: u64 = 0u64
+    let grown: u64 = 0u64
+    let shrank: u64 = 0u64
+    let empty: u64 = 0u64
+    let sl: u64 = 0u64
+    while sl < 512u64 {
+        let sseed: u64 = std.rand.splitmix_word(G56_SEED, sl)
+        let np: u64 = 1u64 + std.rand.splitmix_word(sseed, 0u64) % 4u64
+        let bases: Vec<Vec<u64>> = []
+        let widths: Vec<Vec<u64>> = []
+        let offs: Vec<u64> = Vec.with_capacity(np)
+        let arena: Vec<u64> = []
+        let p: u64 = 0u64
+        while p < np {
+            let n: u64 = std.rand.splitmix_word(sseed, p * 7u64 + 1u64) % 9u64
+            let base: Vec<u64> = []
+            let w: Vec<u64> = []
+            let i: u64 = 0u64
+            while i < n {
+                let v: u64 = std.rand.splitmix_word(sseed, p * 1000u64 + 10u64 + i)
+                base.push(v)
+                w.push(coag.gates.g56_width(v))
+                i += 1u64
+            }
+            offs.push(arena.len())
+            for x in base.view_of() { arena.push(x) }
+            bases.push(move base)
+            widths.push(move w)
+            p += 1u64
+        }
+        let t: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+        t.replay_arena(move arena)
+        let acc: Vec<u64> = []
+        let k: u64 = 0u64
+        while k < 24u64 {
+            let ps: u64 = std.rand.splitmix_word(sseed, k + 500u64) % np
+            let base: [u64] = bases[ps].view_of()
+            let state: u64 = std.rand.splitmix_word(sseed ^ G56_MUT_SALT, k + 1u64)
+            let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(
+                base, widths[ps].view_of(), true, state, k % 4u64, k / 4u64, [],
+            )
+            t.replay_mutated(offs[ps], base.len(), plan.len, plan.at, plan.value)
+            let _h: u64 = coag.gates.g56_draw(mut t, state)
+            let old: Vec<u64> = t.used_draws()
+            let lo: u64 = acc.len()
+            let cnt: u64 = t.used_append(mut acc)
+            assert cnt == old.len()
+            assert acc.len() == lo + cnt
+            let got: [u64] = acc.view_of()[lo..lo + cnt]
+            assert got == old
+            if plan.len > base.len() { grown += 1u64 }
+            if plan.len < base.len() { shrank += 1u64 }
+            if cnt == 0u64 { empty += 1u64 }
+            if plan.at != std.u64.MAX { swept += 1u64 }
+            cases += 1u64
+            k += 1u64
+        }
+        sl += 1u64
+    }
+    let t0: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+    let empty_arena: Vec<u64> = []
+    t0.replay_arena(empty_arena)
+    t0.replay_mutated(0u64, 0u64, 0u64, std.u64.MAX, 0u64)
+    let old0: Vec<u64> = t0.used_draws()
+    let acc0: Vec<u64> = []
+    let cnt0: u64 = t0.used_append(mut acc0)
+    assert cnt0 == 0u64
+    assert old0.len() == 0u64
+    assert acc0.len() == 0u64
+    empty += 1u64
+    let _ = dbg("G56 differential cases=${cases} swept=${swept} grown=${grown} shrank=${shrank} empty=${empty}")
+    assert cases == 512u64 * 24u64
+    assert swept > 0u64
+    assert grown > 0u64
+    assert shrank > 0u64
+    assert empty > 0u64
+}
+
+@budget(max_heap_allocs: 0)
+priv fn g56_hot_append(mut t: coag.tape.Tape, base: [u64], widths: [u64], off: u64, index: u64, mut out: Vec<u64>) -> u64 {
+    let seed: u64 = std.rand.splitmix_word(G56_PLAN_WS, index + 1u64)
+    let state: u64 = std.rand.splitmix_word(seed ^ G56_MUT_SALT, index + 1u64)
+    let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(base, widths, true, state, index % 4u64, index / 4u64, [])
+    t.replay_mutated(off, base.len(), plan.len, plan.at, plan.value)
+    if plan.len > 0u64 { let _ = t.pick(4u64) }
+    if plan.len > 1u64 { let _ = t.pick(4u64) }
+    let lo: u64 = out.len()
+    let n: u64 = t.used_append(mut out)
+    lo ^ n ^ plan.len ^ plan.at ^ plan.value
+}
+
+test "gate G56 used-draw arena append helper is allocation-free" {
+    let base: Vec<u64> = [5u64, 6u64, 7u64, 8u64]
+    let widths: Vec<u64> = [8u64, 8u64, 8u64, 16u64]
+    let arena: Vec<u64> = []
+    for x in base.view_of() { arena.push(x) }
+    let t: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+    t.replay_arena(move arena)
+    let out: Vec<u64> = Vec.with_capacity(1024u64)
+    let h: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 64u64 {
+        let v: u64 = coag.gates.g56_hot_append(mut t, base.view_of(), widths.view_of(), 0u64, i, mut out)
+        h = g56_mix(h, v)
+        i += 1u64
+    }
+    assert h != 0u64
+    assert out.len() > 0u64
+}
+
+priv fn g56_edges_into<T: coag.tape.Source>(mut tape: T, mut out: Vec<coag.corpus.EdgeBucket>) -> bool {
+    out.clear()
+    let n: u64 = tape.uint_span(1u64, 12u64)
+    let base: u64 = tape.uint_span(0u64, 63u64)
+    let i: u64 = 0u64
+    while i < n {
+        let cls: u8 = tape.uint_span(1u64, 9u64).to_u8()
+        let slot: u32 = ((base * 13u64 + i * 7u64) % 512u64).to_u32()
+        out.push(coag.corpus.EdgeBucket { slot: slot, bucket: cls })
+        i += 1u64
+    }
+    tape.bool()
+}
+
+priv fn g56_hit<T: coag.tape.Source>(mut tape: T) -> bool {
+    let a: u64 = tape.uint_span(0u64, 7u64)
+    let b: u64 = tape.uint_span(0u64, 7u64)
+    let _ = b
+    a == 3u64
+}
+
+priv fn g56_fail_id() -> verify.FailureId {
+    verify.FailureId.in_suite("coag.gates", "g56_hit", verify.FailureKind.Custom("hit"))
+}
+
+@derive(Copy)
+priv struct G56DetStd {}
+impl coag.campaign.Target for G56DetStd {
+    fn name() -> str { "g56-det" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g56_edges_into<std.Tape>(mut tape, mut edges)
+        if coag.gates.g56_hit<std.Tape>(mut tape) {
+            return coag.campaign.Coverage { edges: edges, failure: Option.Some(coag.campaign.Failure { id: coag.gates.g56_fail_id(), detail: "g56 draws (3, 5)" }), rejected: rej }
+        }
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g56_edges_into<std.Tape>(mut tape, mut pool.edges)
+        if coag.gates.g56_hit<std.Tape>(mut tape) {
+            return coag.campaign.PooledCoverage { failure: Option.Some(coag.campaign.Failure { id: coag.gates.g56_fail_id(), detail: "g56 draws (3, 5)" }), rejected: rej }
+        }
+        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+    }
+}
+
+priv fn g56_same_witnesses(a: [coag.campaign.Witness], b: [coag.campaign.Witness]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].id != b[i].id || a[i].token != b[i].token || a[i].draws != b[i].draws { return false }
+        if a[i].seed != b[i].seed || a[i].iteration != b[i].iteration { return false }
+    }
+    true
+}
+
+priv fn g56_same_trajectory(a: coag.campaign.Run, b: coag.campaign.Run) -> bool {
+    if a.stats.execs != b.stats.execs { return false }
+    if a.stats.accepted != b.stats.accepted { return false }
+    if a.stats.rejected != b.stats.rejected { return false }
+    if a.stats.failures != b.stats.failures { return false }
+    if a.stats.recorded != b.stats.recorded { return false }
+    if a.stats.replayed != b.stats.replayed { return false }
+    if a.stats.drifts != b.stats.drifts { return false }
+    if a.stats.novel_edges != b.stats.novel_edges { return false }
+    if a.stats.corpus_before != b.stats.corpus_before { return false }
+    if a.stats.corpus_after != b.stats.corpus_after { return false }
+    if a.ledger.edges != b.ledger.edges { return false }
+    if a.ledger.corpus.entries != b.ledger.corpus.entries { return false }
+    true
+}
+
+@derive(Copy)
+priv struct G56DetFast {}
+impl coag.campaign.Target for G56DetFast {
+    fn name() -> str { "g56-det" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g56_edges_into<std.Tape>(mut tape, mut edges)
+        if coag.gates.g56_hit<std.Tape>(mut tape) {
+            return coag.campaign.Coverage { edges: edges, failure: Option.Some(coag.campaign.Failure { id: coag.gates.g56_fail_id(), detail: "g56 draws (3, 5)" }), rejected: rej }
+        }
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g56_edges_into<std.Tape>(mut tape, mut pool.edges)
+        if coag.gates.g56_hit<std.Tape>(mut tape) {
+            return coag.campaign.PooledCoverage { failure: Option.Some(coag.campaign.Failure { id: coag.gates.g56_fail_id(), detail: "g56 draws (3, 5)" }), rejected: rej }
+        }
+        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+    }
+    fn fast_tape() -> bool { true }
+    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g56_edges_into<coag.tape.Tape>(mut tape, mut edges)
+        if coag.gates.g56_hit<coag.tape.Tape>(mut tape) {
+            return coag.campaign.Coverage { edges: edges, failure: Option.Some(coag.campaign.Failure { id: coag.gates.g56_fail_id(), detail: "g56 draws (3, 5)" }), rejected: rej }
+        }
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g56_edges_into<coag.tape.Tape>(mut tape, mut pool.edges)
+        if coag.gates.g56_hit<coag.tape.Tape>(mut tape) {
+            return coag.campaign.PooledCoverage { failure: Option.Some(coag.campaign.Failure { id: coag.gates.g56_fail_id(), detail: "g56 draws (3, 5)" }), rejected: rej }
+        }
+        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+    }
+}
+
+priv fn g56_det_opts(workers: u64, dir: str) -> coag.campaign.Options {
+    coag.campaign.Options {
+        name: "g56-det",
+        seed: G56_SEED,
+        workers: workers,
+        max_execs: 512u64,
+        max_secs: 0u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 128u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+}
+
+test "gate G56 witnesses, FailureIds, bt1 tokens and corpus trajectory match at 1, 4 and 8 workers on the used-draw arena" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let f1: coag.campaign.Run = coag.campaign.run<G56DetFast>(coag.gates.g56_det_opts(1u64, "/g56-f1"))?
+                    let f4: coag.campaign.Run = coag.campaign.run<G56DetFast>(coag.gates.g56_det_opts(4u64, "/g56-f4"))?
+                    let f8: coag.campaign.Run = coag.campaign.run<G56DetFast>(coag.gates.g56_det_opts(8u64, "/g56-f8"))?
+                    assert f1.stats.execs == 512u64
+                    assert f4.stats.execs == 512u64
+                    assert f8.stats.execs == 512u64
+                    assert f1.stats.failures > 0u64
+                    assert f1.stats.novel_edges > 0u64
+                    assert f1.stats.recorded > 0u64
+                    assert coag.gates.g56_same_trajectory(f1, f4)
+                    assert coag.gates.g56_same_trajectory(f1, f8)
+                    assert coag.gates.g56_same_witnesses(f1.failures.view_of(), f4.failures.view_of())
+                    assert coag.gates.g56_same_witnesses(f1.failures.view_of(), f8.failures.view_of())
+                    let wi: u64 = 0u64
+                    while wi < f4.failures.len() {
+                        let w_id: verify.FailureId = f4.failures[wi].id.clone()
+                        let w_token: str = f4.failures[wi].token.clone()
+                        let w_seed: u64 = f4.failures[wi].seed
+                        let w_iter: u64 = f4.failures[wi].iteration
+                        let w_draws: Vec<u64> = f4.failures[wi].draws.clone()
+                        assert std.text.starts_with(w_token, "bt1_")
+                        let st: std.Tape = std.Tape.replaying_strict(w_draws)
+                        let sc: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: w_iter, seed: w_seed }
+                        let scov: coag.campaign.Coverage = coag.gates.G56DetStd.run(mut st, mut sc)
+                        match scov.failure {
+                            .Some(f) => assert f.id == w_id,
+                            .None => assert false,
+                        }
+                        assert std.tape.check_exact(st) is .None
+                        assert std.Tape.used_draws(st) == w_draws
+                        wi += 1u64
+                    }
+                    assert wi == f4.failures.len()
+                }
+            }
+        }
+    }
+}
+
+priv fn g56_row(workers: u64, corpus_on: bool, rep: u64) -> coag.cli.api.BenchRow needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.cli.api.Error } {
+    let cap: u64 = if corpus_on { 256u64 } else { 0u64 }
+    let label: str = if corpus_on { "on" } else { "off" }
+    let opts: coag.campaign.Options = coag.campaign.Options {
+        name: "bench-json",
+        seed: G56_SEED,
+        workers: workers,
+        max_execs: G56_EXECS,
+        max_secs: 0u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: "/g56-w${workers}-${label}-${rep}", max_entries: cap },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+    coag.cli.api.bench<coag.cli.api.BenchTarget>(opts)?
+}
+
+test "gate G56 four-worker corpus-on fast tape BenchTarget clears the coverage-floor ratio with 37 novel edges" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let r1: u64 = 0u64
+                    let e1: u64 = 0u64
+                    let ed1: u64 = 0u64
+                    let ce1: u64 = 0u64
+                    let x1: u64 = 0u64
+                    let rb: u64 = 0u64
+                    let cov: u64 = 0u64
+                    let worst1: u64 = 0u64
+                    let best1: u64 = 0u64
+                    let rep: u64 = 0u64
+                    while rep < G56_REPS {
+                        let a: coag.cli.api.BenchRow = coag.gates.g56_row(4u64, true, rep)?
+                        let b: coag.cli.api.BenchRow = coag.gates.g56_row(4u64, false, rep)?
+                        let cc: coag.cli.api.BenchRow = coag.cli.api.bench_plain_cov(G56_EXECS, G56_SEED)
+                        if cc.exec_per_s > cov { cov = cc.exec_per_s }
+                        if worst1 == 0u64 || a.exec_per_s < worst1 { worst1 = a.exec_per_s }
+                        if a.exec_per_s > best1 { best1 = a.exec_per_s }
+                        if a.exec_per_s > r1 {
+                            r1 = a.exec_per_s
+                            e1 = a.elapsed_ns
+                            ed1 = a.edges
+                            ce1 = a.corpus_entries
+                            x1 = a.execs
+                        }
+                        if b.exec_per_s > rb { rb = b.exec_per_s }
+                        rep += 1u64
+                    }
+                    let spread_pct: u64 = if worst1 == 0u64 { 100u64 } else { best1 * 100u64 / worst1 }
+                    let bare_ratio_pct: u64 = if rb == 0u64 { 0u64 } else { r1 * 100u64 / rb }
+                    let cov_ratio_pct: u64 = if cov == 0u64 { 0u64 } else { r1 * 100u64 / cov }
+                    let req_ratio_pct: u64 = if cov <= G56_COV_RATIO_MIN_COV { G56_COV_RATIO_MIN_PCT }
+                        else if cov >= G56_COV_RATIO_MAX_COV { G56_COV_RATIO_MAX_PCT }
+                        else { G56_COV_RATIO_MIN_PCT + (cov - G56_COV_RATIO_MIN_COV) * (G56_COV_RATIO_MAX_PCT - G56_COV_RATIO_MIN_PCT) / (G56_COV_RATIO_MAX_COV - G56_COV_RATIO_MIN_COV) }
+                    let _ = dbg("G56 row workers=4 corpus=true execs=${x1} elapsed_ns=${e1} exec_per_s=${r1} edges=${ed1} entries=${ce1} bare_rate=${rb} bare_ratio_pct=${bare_ratio_pct} cov_rate=${cov} cov_ratio_pct=${cov_ratio_pct} req_ratio_pct=${req_ratio_pct} spread_pct=${spread_pct}")
+                    assert x1 == G56_EXECS
+                    assert x1 > 0u64
+                    assert ed1 > 0u64
+                    assert ed1 >= G56_MIN_EDGES
+                    assert ce1 > 0u64
+                    if cov_ratio_pct < req_ratio_pct || bare_ratio_pct < G56_MIN_BARE_RATIO_PCT {
+                        if spread_pct >= G56_UNSTABLE_PCT {
+                            std.test.skip("g56-rate unmeasurable under host load: rates varied ${spread_pct}% across ${G56_REPS} reps (fastest ${best1} exec/s, slowest ${worst1} exec/s); coverage-floor ratio ${cov_ratio_pct}% vs ${req_ratio_pct}% required (coverage floor ${cov} exec/s), bare ratio ${bare_ratio_pct}% vs ${G56_MIN_BARE_RATIO_PCT}% required")
+                        }
+                    }
+                    assert cov_ratio_pct >= req_ratio_pct
+                    assert bare_ratio_pct >= G56_MIN_BARE_RATIO_PCT
+                }
+            }
+        }
+    }
+}

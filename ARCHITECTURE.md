@@ -550,7 +550,10 @@ energy(p) = clamp(1 + floor(score), 1, max_energy) / (1 + hits(p)) ^ (mode == .F
   `coag.tape.Tape.replay_arena` + `coag.tape.Tape.replay_mutated` per execution; the draw stream and
   `used_draws` equal the copy-then-mutate replay. R54 gives each multi-worker slice its own immutable
   arena of the round's parent records (built once per slice, never shared between workers) and the
-  same `MutationPlan` + read-time override per trial.
+  same `MutationPlan` + read-time override per trial. R66 removes the per-exec `used_draws` copy
+  from that path: each slice appends the consumed draws to its own `TrialSlice.used` arena via
+  `coag.tape.Tape.used_append`, the trial result keeps `(used_lo, used_len)` offsets, and the
+  coordinator lifts the slice only for a record or a failure case.
 - Gate G5: on a fixed budget and seed, `.Fast` covers strictly more buckets than `.Explore` round-robin on
   the two reference targets, measured by the ledger (not by assertion).
 
