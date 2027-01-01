@@ -67,7 +67,7 @@
       "artifact": "gates/g79.blood",
       "gate": "G79",
       "status": "enforced",
-      "justification": "Exhaustive over every byte prefix and every single-byte frame corruption of the enumerated segment; multi-segment crash interleavings, power-loss reordering and hostile segment name sets remain the MemFs residue in gate G1, and closing those needs a std.sim crash model over the filesystem.",
+      "justification": "Exhaustive over every byte prefix and every single-byte frame-body corruption of the enumerated segment; multi-segment crash interleavings, power-loss reordering and hostile segment name sets remain the MemFs residue in gate G1, and closing those needs a std.sim crash model over the filesystem.",
       "apis": [
         "coag.corpus.Store",
         "coag.corpus.Options",

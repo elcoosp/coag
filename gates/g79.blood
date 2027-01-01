@@ -127,7 +127,7 @@ test "gate G79 every crash prefix of a store segment opens to a complete or refu
 priv fn g79_cut_start(starts: [u64], p: u64) -> u64 {
     let at: u64 = 0u64
     for i in 0..starts.len() {
-        if starts[i] < p || starts[i] == p { at = starts[i] }
+        if starts[i] <= p { at = starts[i] }
     }
     at
 }
