@@ -15,7 +15,7 @@ body:
     id: blood
     attributes:
       label: blood --version
-      placeholder: blood 0.0.29
+      placeholder: blood 0.0.30
     validations:
       required: true
   - type: input

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.4.0 — 2027-01-01
+
+Blood **0.0.30** toolchain migration.
+
+### Changed
+
+- `workspace.blood` pin 0.0.30; `blood pkg update` refreshed config/toml/verify to the 0.0.30
+  store (`c28f09053cb2`); `blood rewrite --to 0.0.30 --from 0.0.29` reported no source changes.
+- Docs pins (README badge and "Requires Blood", ARCHITECTURE, ROADMAP, STATUS, BENCHMARKS header,
+  issue template, gate G13's assertion) moved to 0.0.30.
+
+### Verified
+
+- On 0.0.30: `blood check` ok, `blood lint` exit 0 with the single pre-existing `Ctx` naming
+  advice (no new rule fires), full suite 286 picked / 282 passed / 0 failed / 4 host-load skips.
+
 ## v0.3.14 — 2027-01-01
 
 R74: the fit selection primitives stop paying for 64-bit division.

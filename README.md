@@ -8,7 +8,7 @@
     <a href="https://github.com/elcoosp/coag/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/coag/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
     <a href="https://github.com/elcoosp/coag/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/coag?style=flat-square" alt="Latest release"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
-    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.29-B3122E?style=flat-square" alt="Blood toolchain 0.0.29"/></a>
+    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.30-B3122E?style=flat-square" alt="Blood toolchain 0.0.30"/></a>
     <a href="docs/STATUS.md"><img src="https://img.shields.io/badge/tests-271%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
     <a href="docs/CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
     <a href="evidence/"><img src="https://img.shields.io/badge/gates-191%20passing-brightgreen?style=flat-square" alt="Gates passing"/></a>
@@ -26,7 +26,7 @@
 
 ## Quickstart
 
-Requires Blood 0.0.29 or later on macOS 15+ arm64 or Linux x86-64-v3, plus git.
+Requires Blood 0.0.30 or later on macOS 15+ arm64 or Linux x86-64-v3, plus git.
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
@@ -214,7 +214,7 @@ blood test -k 'gate G'      # gates, then
 ## Status and limits
 
 > [!IMPORTANT]
-> Pre-1.0 and moving fast. Tested on macOS 15+ arm64 with Blood 0.0.29; the workspace pins that toolchain. Interfaces may change without notice before 1.0.
+> Pre-1.0 and moving fast. Tested on macOS 15+ arm64 with Blood 0.0.30; the workspace pins that toolchain. Interfaces may change without notice before 1.0.
 
 Known limits, measured or scoped:
 
