@@ -69,6 +69,7 @@ rows:
   - id: R66 status: gated gate: G56 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54]  est_agent_days: 0.5  lane: campaign  # multi-worker used-draw arena: no per-exec used_draws allocation
   - id: R67 status: gated gate: G67 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66]  est_agent_days: 0.5  lane: campaign  # worker_slice bookkeeping and tape_get fast read cut
   - id: R68 status: gated gate: G68 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67]  est_agent_days: 0.5  lane: campaign  # pooled failure in the pool, bulk edge append and direct arena used_append
+  - id: R69 status: gated gate: G69 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68]  est_agent_days: 0.5  lane: campaign  # coordinator fold offsets, shadow merge and reused round buffers
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1137,3 +1138,29 @@ arena read path matches copy-then-mutate, the read/append helpers stay allocatio
 `@budget(max_heap_allocs: 0)`, a ~50%-failing target at 1, 4 and 8 workers matches the serial
 campaign stats, corpus trajectory, witnesses, `bt1_` tokens and strict replays, and the 4-worker
 corpus-on fast tape campaign clears the host-relative coverage-floor ratio with >= 37 novel edges.
+
+## R69 — coordinator fold offsets, shadow merge and reused round buffers
+
+**Lane:** campaign (`campaign/campaign.blood`, `gates/g69.blood`, `evidence/R69.md`).
+
+The R68 profile left the coordinator `coag.campaign.run` (10-14% self) as the top coag-owned cell.
+Inside `run`, the per-result fold loop on the 4M-exec 4-worker campaign was the biggest part:
+each `TrialResult` stored `(edge_lo, edge_len, used_lo, used_len)` pairs (64 bytes) and the
+coordinator re-validated both slice bounds per result, `commit_candidate` cleared
+`novel_slots` and called `EdgeMap.commit_edges` on every candidate, the `used` slice and
+`pick_energy` were computed unconditionally, and the round scratch (`specs` at 4x planned
+capacity, `hit_by_idx`, `parent_lookup`) was reallocated every round. R69 derives each result's
+edge and used-draw offsets from the running slice lengths (48-byte `TrialResult`), commits short
+fold candidates through the 1-worker path's shadow-class check (calling `EdgeMap.commit_edges`
+only when a bucket actually rises) and long candidates through `shadow_commit_large`, defers the
+used-draw slice and pick energy into the rare failure/novelty branches, and reuses the round
+scratch vectors across rounds (with `specs` grown from the planned count instead of a 4x hint).
+The emitted stream, used draws, edges, records, hits, witnesses and `FailureId`s stay
+bit-identical.
+
+**Gate G69** — `blood test --release -k 'gate G69'`: a hostile target whose candidates cover every
+fold branch (empty, bucket-0, out-of-map slot, duplicate uniform, rising uniform, mixed buckets,
+duplicate mixed, >8-edge long lists) plus failures and rejected trials matches the serial campaign
+stats, ledger, corpus trajectory, witnesses (including witness edges), `bt1_` tokens and strict
+replays at 1, 4 and 8 workers and on the std tape at 4 workers; a repeated 4-worker run over every
+shape replays identically; and the arena read/mutation/used-draw helpers stay allocation-free.

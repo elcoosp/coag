@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased — R69
+
+R69: the coordinator fold derives result offsets, merges short candidates through the shadow
+class map, and reuses round scratch buffers.
+
+### Added
+
+- Gate G69: hostile edge-shape campaign equality at 1/4/8 workers and std-4 (empty, bucket-0,
+  out-of-map, duplicate uniform/mixed, rising uniform, >8-edge long lists, failures, rejected),
+  repeated 4-worker determinism, and allocation-free helper check.
+
+### Changed
+
+- `TrialResult` drops `edge_lo`/`used_lo` (48 bytes); the multi-worker fold derives each result's
+  slice offsets from the running slice lengths.
+- The multi-worker fold commits short candidates via the shadow class buffer (syncing
+  `EdgeMap.commit_edges` only on a bucket rise) and long candidates via `shadow_commit_large`;
+  `commit_candidate` is removed.
+- The fold defers the used-draw slice and pick energy into failure/novelty branches, counts
+  `round_execs` per slice, drops `have_pick` for a `cur_pick` sentinel, and reuses `specs`,
+  `hit_by_idx` and `parent_lookup` across rounds (specs grown to the planned count).
+
+### Measured
+
+- Release 4M-exec 4-worker profile (interleaved, host load 40-80): instructions 4.465B ->
+  4.433B (-0.7%, 1,116 -> 1,108/exec), cycles 1.624B -> 1.560B (load-noisy), allocations
+  238.7K -> 227.0K and 940 MiB -> 510 MiB allocated (-45.7% bytes).
+
 ## v0.3.8 — 2027-01-01
 
 R68: the pooled execution record gets a failure slot, and the arena append gets faster.
