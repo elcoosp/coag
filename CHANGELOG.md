@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — R73
+
+R73: workers prefilter coverage candidates against a round-start class snapshot and derive
+their trial specs; the coordinator fold no longer sees payloads that cannot change coverage.
+
+### Changed
+
+- `WorkerScratch` carries a per-worker snapshot of the shadow class mask, synced before a round
+  only when the previous round raised a class; `slice_trial_fast` and `slice_trial_std` skip
+  the edge and used-draw copies for a passing trial whose edges cannot raise the snapshot
+  (`may_rise`), leaving `edge_len`/`used_len` zero so the fold takes no edge or record branch.
+- The coordinator no longer builds a `TrialSpec` per trial; `round_pick_span` records one
+  cumulative trial count per pick and each worker derives the same `TrialSpec` from its pick
+  cursor, with the same worker split bounds.
+- Gate G73: the every-fold-branch hostile target at 1/4/8 workers and on the std tape (stats,
+  ledger, corpus ids, witnesses, `bt1_` tokens, strict replays), repeat determinism and an
+  allocation-free budget loop.
+
+### Measured
+
+- Round-level phase split on the 4M-exec 4-worker campaign (load 17, median run): fold 33.0 →
+  11.1 ms, workers 104.6 → 93.1 ms, total 183.7 → 149.3 ms; `blood profile` instructions
+  3.920B → 3.540B (−9.7%), cycles 1.120B → 0.982B (load-noisy, no ABBA claim).
+
 ## v0.3.12 — 2027-01-01
 
 R72: the per-round parent arena and the `Store.ids` snapshot are reused instead of allocated.

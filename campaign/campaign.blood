@@ -269,6 +269,7 @@ priv struct WorkerScratch {
     priv pool: ExecPool,
     priv mut_buf: Vec<u64>,
     priv ftape: coag.tape.Tape,
+    priv cls_snap: Vec<u8>,
 }
 
 priv fn pop_front_slice(mut v: Vec<TrialSlice>) -> Option<TrialSlice> {
@@ -291,6 +292,7 @@ priv fn new_worker_scratch() -> WorkerScratch {
         pool: ExecPool { edges: [], scratch: [], failure: Option.None },
         mut_buf: [],
         ftape: coag.tape.Tape.fresh(0u64),
+        cls_snap: Vec.zeroed_u8(coag.cov.EDGE_SLOTS),
     }
 }
 
@@ -481,6 +483,25 @@ priv fn shadow_commit_large(
     r
 }
 
+/// True when one candidate edge could raise the shadow class mask `cls` (the round-start
+/// per-slot class), i.e. some edge's clamped bucket strictly exceeds the slot's class. Any
+/// candidate that cannot raise the round-start mask cannot raise the live mask either, because
+/// the live mask only ever grows during a round.
+@inline(never)
+priv fn may_rise(cand: [coag.corpus.EdgeBucket], cls: [u8]) -> bool {
+    for i in 0..cand.len() {
+        let e: coag.corpus.EdgeBucket = cand[i]
+        if e.bucket > 0u8 {
+            let idx: u64 = e.slot.to_u64()
+            if idx < coag.cov.EDGE_SLOTS {
+                let stored: u8 = if e.bucket > 8u8 { 8u8 } else { e.bucket }
+                if stored > cls[idx] { return true }
+            }
+        }
+    }
+    false
+}
+
 priv fn normalise_edges(cand: [coag.corpus.EdgeBucket]) -> Vec<coag.corpus.EdgeBucket> {
     let marks: Vec<u8> = Vec.filled(coag.cov.EDGE_SLOTS, 0u8)
     let touched: Vec<u32> = []
@@ -520,6 +541,7 @@ priv fn slice_trial_std<T: Target>(
     mut slice_used: Vec<u64>,
     mut results: Vec<TrialResult>,
     mut failures: Vec<Failure>,
+    cls: [u8],
 ) -> bool {
     let seed: u64 = std.rand.splitmix_word(plan_ws, spec.index + 1u64)
     let tape: std.Tape = if spec.parent_slot < parents.len() && parents[spec.parent_slot].has_parent {
@@ -543,9 +565,10 @@ priv fn slice_trial_std<T: Target>(
     pool.edges.clear()
     pool.scratch.clear()
     let cov: PooledCoverage = T.run_pooled(mut tape, mut ctx, mut pool)
-    let edge_len: u64 = pool.edges.len()
-    slice_edges.append_copy(pool.edges)
-    let ud: Vec<u64> = std.Tape.used_draws(tape)
+    let keep: bool = pool.failure is .Some || coag.campaign.may_rise(pool.edges.view_of(), cls)
+    let edge_len: u64 = if keep { pool.edges.len() } else { 0u64 }
+    if keep { slice_edges.append_copy(pool.edges) }
+    let ud: Vec<u64> = if keep { std.Tape.used_draws(tape) } else { [] }
     for i in 0..ud.len() { slice_used.push(ud[i]) }
     let rejected: bool = cov.rejected
     let fail_at: u64 = std.u64.MAX
@@ -585,6 +608,7 @@ priv fn slice_trial_fast<T: Target>(
     mut slice_used: Vec<u64>,
     mut results: Vec<TrialResult>,
     mut failures: Vec<Failure>,
+    cls: [u8],
 ) -> bool {
     let seed: u64 = std.rand.splitmix_word(plan_ws, spec.index + 1u64)
     if spec.parent_slot < parents.len() && parents[spec.parent_slot].has_parent {
@@ -603,9 +627,10 @@ priv fn slice_trial_fast<T: Target>(
     pool.edges.clear()
     pool.scratch.clear()
     let cov: PooledCoverage = T.run_pooled_fast(mut ftape, mut ctx, mut pool)
-    let edge_len: u64 = pool.edges.len()
-    slice_edges.append_copy(pool.edges)
-    let used_len: u64 = ftape.used_append(mut slice_used)
+    let keep: bool = pool.failure is .Some || coag.campaign.may_rise(pool.edges.view_of(), cls)
+    let edge_len: u64 = if keep { pool.edges.len() } else { 0u64 }
+    if keep { slice_edges.append_copy(pool.edges) }
+    let used_len: u64 = if keep { ftape.used_append(mut slice_used) } else { 0u64 }
     let rejected: bool = cov.rejected
     let fail_at: u64 = std.u64.MAX
     if pool.failure is .Some {
@@ -629,20 +654,36 @@ priv fn slice_trial_fast<T: Target>(
     fail_at != std.u64.MAX
 }
 
+/// Round-invariant slice inputs shared by every worker of a round.
+@derive(Copy)
+priv struct SlicePlan {
+    priv base_index: u64,
+    priv total: u64,
+    priv plan_ws: u64,
+    priv worker: u64,
+    priv workers: u64,
+    priv stop_on_failure: bool,
+    priv exec_timeout_ns: u64,
+    priv deadline_ns: u64,
+}
+
 priv fn worker_slice<T: Target>(
-    specs: [TrialSpec],
+    plan: SlicePlan,
+    pick_slot: [u64],
+    pick_span: [u64],
     parents: [PickParent],
-    plan_ws: u64,
-    worker: u64,
-    workers: u64,
-    stop_on_failure: bool,
-    exec_timeout_ns: u64,
-    deadline_ns: u64,
     run_timer: std.time.Timer,
     cancel: std.tasks.CancelToken,
     mut scratch: WorkerScratch,
 ) -> TrialSlice needs { std.tasks.Tasks, std.sys.Clock } {
-    let n: u64 = specs.len()
+    let base_index: u64 = plan.base_index
+    let n: u64 = plan.total
+    let plan_ws: u64 = plan.plan_ws
+    let worker: u64 = plan.worker
+    let workers: u64 = plan.workers
+    let stop_on_failure: bool = plan.stop_on_failure
+    let exec_timeout_ns: u64 = plan.exec_timeout_ns
+    let deadline_ns: u64 = plan.deadline_ns
     let lo: u64 = if workers == 0u64 { 0u64 } else { worker * n / workers }
     let hi: u64 = if workers == 0u64 { 0u64 } else { (worker + 1u64) * n / workers }
     let results: Vec<TrialResult> = move scratch.results
@@ -656,6 +697,8 @@ priv fn worker_slice<T: Target>(
     let mut_buf: Vec<u64> = move scratch.mut_buf
     let ftape: coag.tape.Tape = move scratch.ftape
     let poff: Vec<u64> = move scratch.poff
+    let cls_snap: Vec<u8> = move scratch.cls_snap
+    scratch.cls_snap = []
     results.clear()
     slice_edges.clear()
     slice_used.clear()
@@ -693,18 +736,31 @@ priv fn worker_slice<T: Target>(
     let since_clock: u64 = 0u64
     let last_ns: u64 = timer.elapsed_ns()
     let fast: bool = T.fast_tape()
+    let pick_cursor: u64 = 0u64
+    let pscan: u64 = 0u64
+    let pscan_hi: u64 = pick_span.len()
+    while pscan < pscan_hi {
+        let pmid: u64 = pscan + (pscan_hi - pscan) / 2u64
+        if pick_span[pmid] <= lo { pscan = pmid + 1u64 } else { pscan_hi = pmid }
+    }
+    pick_cursor = pscan
     while i < hi {
         if stop_on_failure && cancel.is_cancelled() { break }
         if deadline_ns > 0u64 && run_timer.elapsed_ns() >= deadline_ns {
             budget_exceeded = true
             break
         }
-        let spec = specs[i]
+        while pick_cursor < pick_span.len() && pick_span[pick_cursor] <= i { pick_cursor += 1u64 }
+        let spec: TrialSpec = TrialSpec {
+            index: base_index + i,
+            pick_index: pick_cursor,
+            parent_slot: if pick_cursor < pick_slot.len() { pick_slot[pick_cursor] } else { 0u64 },
+        }
         let started: u64 = if clock_every == 1u64 { timer.elapsed_ns() } else { 0u64 }
         let has_failure: bool = if fast {
-            coag.campaign.slice_trial_fast<T>(spec, parents, poff.view_of(), plan_ws, mut ftape, mut pool, mut slice_edges, mut slice_used, mut results, mut failures)
+            coag.campaign.slice_trial_fast<T>(spec, parents, poff.view_of(), plan_ws, mut ftape, mut pool, mut slice_edges, mut slice_used, mut results, mut failures, cls_snap.view_of())
         } else {
-            coag.campaign.slice_trial_std<T>(spec, parents, plan_ws, mut mut_buf, mut pool, mut slice_edges, mut slice_used, mut results, mut failures)
+            coag.campaign.slice_trial_std<T>(spec, parents, plan_ws, mut mut_buf, mut pool, mut slice_edges, mut slice_used, mut results, mut failures, cls_snap.view_of())
         }
         let saw_cancel: bool = if stop_on_failure { cancel.is_cancelled() } else { false }
         if saw_cancel { overlapped += 1u64 }
@@ -733,6 +789,7 @@ priv fn worker_slice<T: Target>(
     scratch.pool = move pool
     scratch.mut_buf = move mut_buf
     scratch.ftape = move ftape
+    scratch.cls_snap = move cls_snap
     TrialSlice { results: move results, edges: move slice_edges, used: move slice_used, failures: move failures, overlapped: overlapped, budget_exceeded: budget_exceeded }
 }
 
@@ -1091,8 +1148,9 @@ pub fn coag.campaign.run<T: Target>(
     let parents: Vec<PickParent> = []
     let parent_refs: Vec<ParentRef> = []
     let class_seen: u64 = 0u64
+    let classes_dirty: bool = true
     let no_tags: Vec<u64> = []
-    let specs: Vec<TrialSpec> = []
+    let round_pick_span: Vec<u64> = []
     let hit_by_idx: Vec<u64> = []
     let parent_lookup: Vec<u64> = []
     while !round_done && !cancel_tok.is_cancelled() && !budget_exceeded {
@@ -1117,7 +1175,7 @@ pub fn coag.campaign.run<T: Target>(
         for _ in 0..round_cids.len() { hit_by_idx.push(0u64) }
         parent_lookup.clear()
         for _ in 0..round_cids.len() { parent_lookup.push(std.u64.MAX) }
-        specs.clear()
+        round_pick_span.clear()
         let planned: u64 = coag.fit.plan_round(
             mut fit, options.fitness, store, batch, remaining, options.max_execs > 0u64,
             mut round_cidx, mut round_energy,
@@ -1175,12 +1233,8 @@ pub fn coag.campaign.run<T: Target>(
                 let e: u32 = round_energy[pid]
                 let muts: u64 = if e == 0u32 { 1u64 } else { e.to_u64() }
                 let take: u64 = if assigned + muts > planned { planned - assigned } else { muts }
-                let j: u64 = 0u64
-                while j < take {
-                    specs.push(TrialSpec { index: base_index + assigned + j, pick_index: pid, parent_slot: parent_slot })
-                    j += 1u64
-                }
                 assigned += take
+                round_pick_span.push(assigned)
             }
         }
         let cur_pick: u64 = std.u64.MAX
@@ -1494,17 +1548,30 @@ pub fn coag.campaign.run<T: Target>(
             }
         } else {
             let cov_cls: [u8] = cov_classes.view_of_mut()
+            if classes_dirty {
+                for w in 0..workers {
+                    std.sync.Shared.with_mutex<WorkerScratch, ()>(scratches[w], |mut s: WorkerScratch| -> () {
+                        let _n: u64 = std.slice.copy_bytes(mut s.cls_snap.view_of_mut(), cov_cls)
+                    })
+                }
+                classes_dirty = false
+            }
             let slices: Vec<TrialSlice> = std.tasks.run_workers<TrialSlice>(workers, |w: u64| -> TrialSlice {
                 std.sync.Shared.with_mutex<WorkerScratch, TrialSlice>(scratches[w], |mut s: WorkerScratch| -> TrialSlice {
                     worker_slice<T>(
-                        specs.view_of(),
+                        SlicePlan {
+                            base_index: base_index,
+                            total: assigned,
+                            plan_ws: plan_ws,
+                            worker: w,
+                            workers: workers,
+                            stop_on_failure: options.stop_on_failure,
+                            exec_timeout_ns: options.exec_timeout_ns,
+                            deadline_ns: deadline_ns,
+                        },
+                        round_pslot.view_of(),
+                        round_pick_span.view_of(),
                         parents.view_of(),
-                        plan_ws,
-                        w,
-                        workers,
-                        options.stop_on_failure,
-                        options.exec_timeout_ns,
-                        deadline_ns,
                         run_timer,
                         cancel_tok,
                         mut s,
@@ -1563,6 +1630,7 @@ pub fn coag.campaign.run<T: Target>(
                             let committed: (u64, u64) = coag.campaign.shadow_commit_mixed(r_edges, mut cov_cls, mut em, mut novel_slots)
                             nov_edges = committed.0
                             class_seen = class_seen | committed.1
+                            if committed.0 > 0u64 { classes_dirty = true }
                         } else if rises {
                             let ri2: u64 = 0u64
                             while ri2 < r_len {
@@ -1575,12 +1643,14 @@ pub fn coag.campaign.run<T: Target>(
                             let committed: (u64, u64) = em.commit_edges(r_edges, mut novel_slots)
                             nov_edges = committed.0
                             class_seen = class_seen | committed.1
+                            if committed.0 > 0u64 { classes_dirty = true }
                         }
                     } else if r_len > 0u64 {
                         if edge_marks.len() == 0u64 { edge_marks = Vec.filled(coag.cov.EDGE_SLOTS, 0u8) }
                         let committed: (u64, u64) = coag.campaign.shadow_commit_large(r_edges, mut cov_cls, mut em, mut edge_marks, mut edge_touched, mut novel_slots)
                         nov_edges = committed.0
                         class_seen = class_seen | committed.1
+                        if committed.0 > 0u64 { classes_dirty = true }
                     }
                     if r_pick != cur_pick {
                         if cur_pick != std.u64.MAX {
