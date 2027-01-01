@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.3.14 — 2027-01-01
+
+R74: the fit selection primitives stop paying for 64-bit division.
+
+### Changed
+
+- `coag.fit` derives pow2 flag/mask and a Barrett reciprocal (via `std.u64.mul_hi`) in `sync_cache`
+  and uses `below_synced` (bit-identical to `Rng.below`) plus an exact
+  `explore_threshold(ratio) = ceil(ratio * 2^53)` for the explore test.
+- Gate G74: verbatim old planner vs new over 8 schedules x 4 corpora x 3 seeds x 5 rounds with
+  interleaved `record_hits` and `next_at` probes, boundary explore ratios, allocation-free loop.
+
+### Measured
+
+- Micro-driver cycles 2.007B -> 1.603B (-20%, IPC 2.75 -> 3.84); 4M 4-worker campaign
+  instructions -3.1%; plan_round timer 43.4 -> 34.7 ms (directional, load 15-17).
+
 ## Unreleased — R74
 
 R74: `plan_round` selection fast path — hoisted explore threshold and precomputed division.
