@@ -1,0 +1,120 @@
+namespace coag.gates
+
+// Gate G80 — TAPE-01 raised from T4 to T2: exhaustive small-domain model of the draw state
+// machine, coag.tape.Tape against std.Tape.
+//
+// Two bounded domains are enumerated in full, no sampling:
+//   1. every operation sequence of length 0..=3 over an 8-operation alphabet (pick 1/2/3,
+//      uint_span 0..0 / 0..1 / 0..7, bool, int_span -2..2) — 1 + 8 + 64 + 512 = 585 sequences,
+//      each on two seeds (0 and 12345) of fresh tapes: 1,170 comparisons;
+//   2. every replay record of length 0..=2 over the value set {0, 1, 7, u64::MAX} — 21 records —
+//      x every operation sequence of length 0..=2 (73) on replaying and strict-replaying tapes:
+//      1,533 comparisons.
+// Each comparison asserts the two tapes return the same value for every draw, expose the same
+// used-draw prefix, and agree on strict-replay exactness.
+
+priv fn g80_mix(a: u64, b: u64) -> u64 {
+    a.wrapping_mul(0x9E37_79B9_7F4A_7C15u64).wrapping_add(b)
+}
+
+/// Applies one operation of the alphabet and folds its result into `h`.
+priv fn g80_step<T: coag.tape.Source>(mut t: T, h: u64, op: u64) -> u64 {
+    if op == 0u64 { g80_mix(h, t.pick(1u64)) }
+    else if op == 1u64 { g80_mix(h, t.pick(2u64)) }
+    else if op == 2u64 { g80_mix(h, t.pick(3u64)) }
+    else if op == 3u64 { g80_mix(h, t.uint_span(0u64, 0u64)) }
+    else if op == 4u64 { g80_mix(h, t.uint_span(0u64, 1u64)) }
+    else if op == 5u64 { g80_mix(h, t.uint_span(0u64, 7u64)) }
+    else if op == 6u64 { g80_mix(h, if t.bool() { 1u64 } else { 0u64 }) }
+    else { g80_mix(h, t.int_span(-2i64, 2i64).to_u64()) }
+}
+
+priv fn g80_run<T: coag.tape.Source>(mut t: T, ops: [u64]) -> u64 {
+    let h: u64 = 0x9E37_79B9_7F4A_7C15u64
+    for i in 0..ops.len() {
+        h = g80_step<T>(mut t, h, ops[i])
+    }
+    h
+}
+
+test "gate G80 every operation sequence of length up to three drives both tapes identically" {
+    let seeds: Vec<u64> = [0u64, 12345u64]
+    let compared: u64 = 0u64
+    for si in 0..seeds.len() {
+        let seed: u64 = seeds[si]
+        for n in 0..4u64 {
+            // All 8^n sequences of length n, by base-8 digits.
+            let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 8u64 } else if n == 2u64 { 64u64 } else { 512u64 }
+            for code in 0..count {
+                let ops: Vec<u64> = []
+                let rest: u64 = code
+                for k in 0..n {
+                    ops.push((rest / pow8(k)) % 8u64)
+                }
+                let a: std.Tape = std.tape.fresh(seed)
+                let ha: u64 = g80_run<std.Tape>(mut a, ops.view_of())
+                let b: coag.tape.Tape = coag.tape.Tape.fresh(seed)
+                let hb: u64 = g80_run<coag.tape.Tape>(mut b, ops.view_of())
+                assert ha == hb
+                assert std.Tape.used_draws(a) == coag.tape.Tape.used_draws(b)
+                compared += 1u64
+            }
+        }
+    }
+    assert compared == 1170u64
+}
+
+priv fn pow8(k: u64) -> u64 {
+    let out: u64 = 1u64
+    for _ in 0..k { out = out * 8u64 }
+    out
+}
+
+priv fn g80_value(k: u64) -> u64 {
+    if k == 0u64 { 0u64 } else if k == 1u64 { 1u64 } else if k == 2u64 { 7u64 } else { std.u64.MAX }
+}
+
+test "gate G80 every replay record of length up to two replays identically on both tapes" {
+    let compared: u64 = 0u64
+    let strict_exact: u64 = 0u64
+    for rn in 0..3u64 {
+        let rcount: u64 = if rn == 0u64 { 1u64 } else if rn == 1u64 { 4u64 } else { 16u64 }
+        for rc in 0..rcount {
+            let raw: Vec<u64> = []
+            for k in 0..rn {
+                raw.push(g80_value((rc / pow4(k)) % 4u64))
+            }
+            for n in 0..3u64 {
+                let ocount: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 8u64 } else { 64u64 }
+                for oc in 0..ocount {
+                    let ops: Vec<u64> = []
+                    for k in 0..n {
+                        ops.push((oc / pow8(k)) % 8u64)
+                    }
+                    let ra: std.Tape = std.Tape.replaying(std.slice.to_vec(raw.view_of()))
+                    let hra: u64 = g80_run<std.Tape>(mut ra, ops.view_of())
+                    let rb: coag.tape.Tape = coag.tape.Tape.replaying(std.slice.to_vec(raw.view_of()))
+                    let hrb: u64 = g80_run<coag.tape.Tape>(mut rb, ops.view_of())
+                    assert hra == hrb
+                    assert std.Tape.used_draws(ra) == coag.tape.Tape.used_draws(rb)
+                    let sa: std.Tape = std.Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
+                    let hsa: u64 = g80_run<std.Tape>(mut sa, ops.view_of())
+                    let sb: coag.tape.Tape = coag.tape.Tape.replaying_strict(std.slice.to_vec(raw.view_of()))
+                    let hsb: u64 = g80_run<coag.tape.Tape>(mut sb, ops.view_of())
+                    assert hsa == hsb
+                    assert std.tape.check_exact(sa) == coag.tape.Tape.check_exact(sb)
+                    if std.tape.check_exact(sa) is .None { strict_exact += 1u64 }
+                    compared += 1u64
+                }
+            }
+        }
+    }
+    assert compared == 1533u64
+    assert strict_exact > 0u64
+}
+
+priv fn pow4(k: u64) -> u64 {
+    let out: u64 = 1u64
+    for _ in 0..k { out = out * 4u64 }
+    out
+}

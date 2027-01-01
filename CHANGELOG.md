@@ -30,6 +30,11 @@
   records, retrievable by content id, or fails `Error.Corrupt` at that frame's start offset) and
   flips every byte of a stored frame body so the CRC32C check refuses each one. Registry
   distribution is now 7 T0 / 6 T2 / 34 T4.
+- Invariant TAPE-01 raised from T4 to T2: gate G80 enumerates every operation sequence of length
+  0..=3 over an 8-operation draw alphabet on two seeds (1,170 comparisons) and every replay record
+  of length 0..=2 over {0, 1, 7, u64::MAX} crossed with every sequence of length 0..=2 (1,533
+  comparisons), asserting identical draws, identical used-draw prefix and identical strict-replay
+  exactness against `std.Tape`. Registry distribution is now 7 T0 / 7 T2 / 33 T4.
 
 ## v0.4.0 — 2027-01-01
 

@@ -93,7 +93,7 @@ Every assumption below is owned by an upstream package and is pinned by version/
 |---|---|---|
 | F-01 | **closed in R76**: `encode`/`encode_into`/`record_id` now fail closed with `Error.Corrupt` on an out-of-width record through the shared `fits_widths` predicate, writing no byte; `Store.put`/`put_many` reuse that predicate instead of their own copy. Invariant COR-09, gate G76 | COR-01, COR-09 |
 | F-02 | `decode` accepts any `kind`/`flags` byte and unsorted `tags`/`edges`, so "canonical record" is an encoder property only | COR-02, COR-01 (documented as H-NC-1..3) |
-| F-03 | T4 rows are 34 of 47 invariants (7 T0, 6 T2, 34 T4; R58 raised RPT-04/RPT-05 with exhaustive small-domain proofs, R76 added COR-09, R77 raised COR-01 with a bounded exhaustive COG1 domain and R78 raised COR-02 with an exhaustive short-buffer and single-byte-mutation domain); the strongest current enforcement is targeted tests, not model-checking or SMT. Tiers are honest, not aspirational. | all T4 rows |
+| F-03 | T4 rows are 33 of 47 invariants (7 T0, 7 T2, 33 T4; R58 raised RPT-04/RPT-05 with exhaustive small-domain proofs, R76 added COR-09, R77 raised COR-01 with a bounded exhaustive COG1 domain and R78 raised COR-02 with an exhaustive short-buffer and single-byte-mutation domain); the strongest current enforcement is targeted tests, not model-checking or SMT. Tiers are honest, not aspirational. | all T4 rows |
 
 No invariant in `inv.json` is asserted false by the current tree. F-01 was a real silent-truncation
 defect and is now fixed (R76); F-02 and F-03 are over-claims the audit narrowed to what the tree

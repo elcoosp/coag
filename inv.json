@@ -877,13 +877,13 @@
     {
       "id": "TAPE-01",
       "statement": "coag.tape.Tape is draw-for-draw equivalent to std.Tape on the shared draw surface: same draw sequence and width clamping for a seed or replay record, same strict-replay drift sentences, same used-draw prefix, in-place reset/replay-into reuses its buffer with identical results, replaying an arena swap reuses the previous arena buffer with identical results, and replaying a single-slot mutation override over a parent arena produces the same draw stream and used draws as replaying a mutated copy.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "black-box differential corpus against std.Tape over seeds, operation sequences, clamping and strict replay, plus in-place reset equivalence and a zero-allocation warm-path budget wrapper",
-      "artifact": "gates/g49.blood",
-      "gate": "G49",
+      "mechanism": "bounded exhaustive model of the draw state machine (gate G80): every operation sequence of length 0..=3 over an 8-operation alphabet (pick 1/2/3, uint_span 0..0/0..1/0..7, bool, int_span -2..2) on two seeds of fresh tapes (1,170 comparisons) and every replay record of length 0..=2 over {0, 1, 7, u64::MAX} crossed with every sequence of length 0..=2 on replaying and strict-replaying tapes (1,533 comparisons), each asserting identical draw values, identical used-draw prefix and identical strict-replay exactness; the black-box differential corpus and the in-place reset / arena-swap equivalence checks stay in gate G49 as the wider residue",
+      "artifact": "gates/g80.blood",
+      "gate": "G80",
       "status": "enforced",
-      "justification": "A tape's draw stream is an unbounded sequence and the stdlib source is only reachable through its public API; equivalence is checked by a bounded differential corpus over seeds and operation shapes, and T2 would need an exhaustive small-domain model of the draw state machine.",
+      "justification": "Exhaustive over the short-sequence and short-replay domains; long sequences, 64-bit width corners beyond the alphabet here and the in-place arena-swap paths remain the differential residue in gates G49 and G72, and closing them needs a shared draw-state lemma with the stdlib.",
       "apis": [
         "coag.tape.Mode",
         "coag.tape.Tape",
