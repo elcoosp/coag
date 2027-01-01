@@ -1,6 +1,6 @@
 Package {
     name: "coag.campaign"
-    version: "0.3.11"
+    version: "0.3.12"
     caps: [.Fs, .Clock, .Env, .Scheduler]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [

@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.3.12 — 2027-01-01
+
+R72: the per-round parent arena and the `Store.ids` snapshot are reused instead of allocated.
+
+### Added
+
+- `coag.tape.Tape.replay_arena_swap(t, move arena) -> Vec<u64>` installs an arena and returns the
+  previous buffer; `coag.corpus.Store.ids_into(s, mut out)` fills a caller buffer with the sorted
+  ids. Registered under TAPE-01 / COR-05.
+- Gate G72: swap vs `replay_arena` over 48 mutation plans, allocation-free swap and `ids_into`,
+  `ids_into` vs `Store.ids` over 120 insertion orders, a 4,096-exec hostile campaign at 1/4/8
+  workers and a repeated-run determinism check.
+
+### Measured
+
+- `blood profile --alloc` (host load 40-45, no ABBA): 23.9K -> 4.4K allocations, 18.6 -> 3.3 MiB
+  on the 4M-exec 4-worker campaign.
+
 ## Unreleased — R72
 
 R72: the per-round parent arena and the round corpus id snapshot are reused instead of allocated.
