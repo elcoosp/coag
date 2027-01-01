@@ -49,9 +49,10 @@ needs them keeps `fast_tape() == false` and the `std.Tape` contract):
 - boundary-biased fresh streams (`std.tape.fresh_biased` / `explore_boundary_*`) and `std.tape.zeros`;
 - shrink spans are recorded (`mark`) but not exposed through a shrink-cursor API.
 
-The equivalence itself is T4 differential residue (`TAPE-01`, gate G49) because the stdlib draw
-behaviour is a black-box public API; strict serial replay of witnesses stays on
-`std.Tape.replaying_strict` and is unchanged.
+The equivalence itself is discharged at T2 over the bounded draw-state domain (`TAPE-01`, gate
+G80; the seeded differential corpus stays in gate G49) — the stdlib draw behaviour is reachable
+only through its public API, so the long-sequence and arena-swap residue remains there. Strict
+serial replay of witnesses stays on `std.Tape.replaying_strict` and is unchanged.
 
 ## 4. Upstream assumptions (pinned, not re-proved in coag)
 
