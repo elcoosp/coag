@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.3.6 — 2027-01-01
+
+R66: the multi-worker fast slices stop allocating a used-draw vector per execution.
+
+### Added
+
+- `coag.tape.Tape.used_append(t, mut out) -> u64` writes the consumed draws into a caller buffer.
+- Gate G56: 12,288-case differential of `used_draws` against the arena slice (grown / shrunk /
+  swept / zero-draw cells), an allocation-free helper check and 1/4/8-worker campaign equality.
+
+### Changed
+
+- `TrialResult` carries `(used_lo, used_len)` into a per-slice `used` arena; the coordinator
+  materialises a `Vec` only when it builds a record or a failure case.
+
+### Measured
+
+- Release profile delta (host load 99-250, no ABBA): 6.142B -> 4.536B instructions (-26.2%),
+  allocations 4.21M -> 223.0K.
+
 ## v0.3.5 — 2026-01-01
 
 R64: close the G55 soak review nits.
