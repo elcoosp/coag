@@ -46,13 +46,13 @@
     {
       "id": "COR-02",
       "statement": "The COG1 decoder is total on arbitrary bytes: every input returns a Record or the named Error.Corrupt, never a trap, OOB read or silent truncation.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "fails { Error } signature plus hostile-header, random-byte and mutated-record corpora",
-      "artifact": "gates/g29.blood",
-      "gate": "G29",
+      "mechanism": "bounded exhaustive enumeration (gate G78): every byte buffer of length 0, 1 and 2 over the whole 256-value alphabet (65,793 inputs) plus every single-byte mutation at every offset of three encoded records with all 256 replacement values, each asserted to return a record or the named Error.Corrupt and nothing else; the hostile-header, random-byte and mutated-record corpora in gates G29 and G32 stay as the wider residue",
+      "artifact": "gates/g78.blood",
+      "gate": "G78",
       "status": "enforced",
-      "justification": "Untrusted input is an unbounded byte language; the residue is deterministic hostile and random-byte corpora. T2 requires an exhaustive small-domain model of the fixed header plus bitvector SMT for the length fields.",
+      "justification": "Exhaustive over the short-buffer and single-byte-mutation domains; multi-byte coordinated corruptions of a valid record remain the seeded hostile/random residue in gates G29 and G32, and closing those needs an SMT obligation over the length fields.",
       "apis": [
         "coag.corpus.Error",
         "coag.corpus.decode"

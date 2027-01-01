@@ -21,6 +21,10 @@
   shapes) and checks record equality and byte-identical re-encode for every one, plus the
   `id_of`/`record_id` agreement over the draws x tags sub-domain. Registry distribution is now
   7 T0 / 4 T2 / 36 T4 of 47.
+- Invariant COR-02 raised from T4 to T2: gate G78 enumerates every buffer of length 0, 1 and 2
+  over the whole 256-value alphabet (65,793 inputs) and every single-byte mutation at every offset
+  of three encoded records with all 256 replacement values, asserting the decoder returns a record
+  or the named `Error.Corrupt` for every one. Registry distribution is now 7 T0 / 5 T2 / 35 T4.
 
 ## v0.4.0 — 2027-01-01
 

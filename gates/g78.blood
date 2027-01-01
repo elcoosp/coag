@@ -1,0 +1,111 @@
+namespace coag.gates
+
+// Gate G78 — COR-02 raised from T4 to T2: the COG1 decoder is total on arbitrary bytes.
+//
+// Two bounded domains are enumerated in full, no sampling:
+//   1. every byte buffer of length 0, 1 and 2 over the whole 256-value alphabet
+//      (1 + 256 + 65,536 = 65,793 inputs);
+//   2. every single-byte mutation of an encoded valid record: for three record shapes and every
+//      byte offset of the encoding, all 256 replacement values.
+// For each input the gate asserts the decoder either returns a record or fails with the named
+// `coag.corpus.Error.Corrupt`; any other outcome — a trap, an out-of-bounds read, or a different
+// error variant — fails the gate.
+
+priv fn g78_decodes_or_corrupt(buf: [u8]) -> bool {
+    let ok: bool = try {
+        let _: coag.corpus.Record = coag.corpus.decode(buf)?
+        true
+    } catch {
+        coag.corpus.Error.Corrupt { .. } => true,
+        coag.corpus.Error.NotFound => false,
+        coag.corpus.Error.Closed => false,
+        coag.corpus.Error.Io { .. } => false,
+        coag.corpus.Error.Full => false,
+    }
+    ok
+}
+
+priv fn g78_valid(shapes: u64) -> coag.corpus.Record {
+    let draws: Vec<u64> = [7u64, 9u64, 11u64]
+    let spans: Vec<std.tape.Span> = []
+    let tags: Vec<u64> = []
+    let edges: Vec<coag.corpus.EdgeBucket> = []
+    if shapes >= 1u64 {
+        spans.push(std.tape.Span { len_slot: 1u64, start: 2u64, end: 2u64 })
+        tags.push(5u64)
+        edges.push(coag.corpus.EdgeBucket { slot: 4u32, bucket: 1u8 })
+    }
+    if shapes >= 2u64 {
+        spans.push(std.tape.Span { len_slot: 0u64, start: 0u64, end: 0u64 })
+        tags.push(6u64)
+        edges.push(coag.corpus.EdgeBucket { slot: 9u32, bucket: 2u8 })
+    }
+    coag.corpus.Record {
+        draws: draws,
+        spans: spans,
+        tags: tags,
+        edges: edges,
+        failure: if shapes == 2u64 { 3u64 } else { 0u64 },
+        energy: 4u32,
+        exec_ns: 12u64,
+    }
+}
+
+test "gate G78 the COG1 decoder is total over every buffer of up to two bytes" {
+    let seen: u64 = 0u64
+    let ok: u64 = 0u64
+    let empty: Vec<u8> = []
+    seen += 1u64
+    if g78_decodes_or_corrupt(empty.view_of()) { ok += 1u64 }
+    for a in 0..256u64 {
+        let one: Vec<u8> = []
+        one.push(a.to_u8())
+        seen += 1u64
+        if g78_decodes_or_corrupt(one.view_of()) { ok += 1u64 }
+        for b in 0..256u64 {
+            let two: Vec<u8> = []
+            two.push(a.to_u8())
+            two.push(b.to_u8())
+            seen += 1u64
+            if g78_decodes_or_corrupt(two.view_of()) { ok += 1u64 }
+        }
+    }
+    assert seen == 65793u64
+    assert ok == 65793u64
+}
+
+test "gate G78 the COG1 decoder is total over every single-byte mutation of a valid record" {
+    let seen: u64 = 0u64
+    let ok: u64 = 0u64
+    let accepted: u64 = 0u64
+    for shapes in 0..3u64 {
+        let enc: Vec<u8> = coag.corpus.encode(g78_valid(shapes))?
+        assert enc.len() > 16u64
+        for at in 0..enc.len() {
+            for v in 0..256u64 {
+                let buf: Vec<u8> = enc.clone()
+                buf[at] = v.to_u8()
+                seen += 1u64
+                let valid: bool = g78_decodes_or_corrupt(buf.view_of())
+                if valid { ok += 1u64 }
+                let decoded: bool = try {
+                    let _: coag.corpus.Record = coag.corpus.decode(buf.view_of())?
+                    true
+                } catch {
+                    coag.corpus.Error.Corrupt { .. } => false,
+                    coag.corpus.Error.NotFound => false,
+                    coag.corpus.Error.Closed => false,
+                    coag.corpus.Error.Io { .. } => false,
+                    coag.corpus.Error.Full => false,
+                }
+                if decoded { accepted += 1u64 }
+            }
+        }
+    }
+    assert ok == seen
+    // The untouched encoding is reproduced by the zero-width mutation of every offset only when
+    // the replacement equals the original byte, so the accepted count stays well below the total
+    // and yet non-zero: the decoder is total, not merely rejecting everything.
+    assert accepted > 0u64
+    assert accepted < seen
+}
