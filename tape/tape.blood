@@ -276,6 +276,14 @@ pub fn Tape.used_into(t: Tape, mut out: Vec<u64>) {
     for i in 0..n { out.push(tape_get(t, i)) }
 }
 
+/// Appends the consumed draws (`0..min(at, dlen)`) to `out`, reusing its allocation, and
+/// returns how many were appended. The appended values are the same prefix `used_draws` returns.
+pub fn Tape.used_append(t: Tape, mut out: Vec<u64>) -> u64 {
+    let n: u64 = if t.at < t.dlen { t.at } else { t.dlen }
+    for i in 0..n { out.push(tape_get(t, i)) }
+    n
+}
+
 /// Whether `t` was read exactly: no strict drift and the cursor consumed the whole record.
 pub fn Tape.exact(t: Tape) -> bool {
     match t.bad {

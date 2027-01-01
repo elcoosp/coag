@@ -66,6 +66,7 @@ rows:
   - id: R53 status: gated gate: G53 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52]  est_agent_days: 0.5  lane: campaign  # override-in-place fast replay: parent arena + read-time mutation override
   - id: R54 status: gated gate: G54 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53]  est_agent_days: 0.5  lane: campaign  # arena override on the multi-worker fast slices
   - id: R62 status: gated gate: G55 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54]  est_agent_days: 0.5  lane: campaign  # adversarial campaign soak across the fast-tape paths
+  - id: R66 status: gated gate: G56 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54]  est_agent_days: 0.5  lane: campaign  # multi-worker used-draw arena: no per-exec used_draws allocation
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1073,3 +1074,22 @@ witness replay and `bt1_` decode (CAM-02), tape-only nondeterminism (CAM-04), bu
 **Gate G55** — `blood test -k 'gate G55'`: 54 soak campaigns (6,672 execs, 204 witnesses, 219
 rejected, zero drifts), 12 hostile-store runs, budget-axis runs for `max_execs`/`max_secs`/
 `exec_timeout_ns`, and 6 randomised corpus stores (280 puts, 100 full rejections).
+
+## R66 — multi-worker used-draw arena: no per-exec `used_draws` allocation
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54. **Est:** 0.5 agent-day.
+**Lane:** campaign (`campaign/campaign.blood`, `tape/tape.blood`, `gates/g56.blood`, `evidence/R66.md`).
+
+R54 left the multi-worker fast slice copying every trial's consumed draws into a fresh `Vec`
+(`Tape.used_draws`), one heap allocation per execution, although only the rare novel record or
+failure ever reads them. R66 appends each trial's consumed draws into the slice's own
+`TrialSlice.used` arena through `coag.tape.Tape.used_append`, keeps `(used_lo, used_len)` on
+`TrialResult`, and has the coordinator copy the slice only when it builds a record or a failure
+case (`std.slice.to_vec`). The used-draw stream, witnesses, `FailureId`s, `bt1_` tokens and corpus
+trajectory stay identical, and the 1-worker inline path and std tape path are unchanged in kind.
+
+**Gate G56** — `blood test --release -k 'gate G56'`: `used_append` equals `used_draws` on 12,288
+randomised mutated replays (grown, shrunk, swept and empty plans), the append helper is
+allocation-free under `@budget(max_heap_allocs: 0)`, witnesses/FailureIds/`bt1_` tokens/corpus
+trajectory match at 1, 4 and 8 workers, and the 4-worker corpus-on fast tape campaign clears the
+host-relative coverage-floor ratio with >= 37 novel edges.

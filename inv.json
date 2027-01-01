@@ -898,7 +898,8 @@
         "coag.tape.Tape.materialise",
         "coag.tape.Tape.adopt_used",
         "coag.tape.Tape.replay_arena",
-        "coag.tape.Tape.replay_mutated"
+        "coag.tape.Tape.replay_mutated",
+        "coag.tape.Tape.used_append"
       ]
     }
   ]
