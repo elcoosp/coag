@@ -1,6 +1,6 @@
 Package {
     name: "coag.tape"
-    version: "0.3.10"
+    version: "0.3.11"
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
 }

@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.3.11 — 2027-01-01
+
+R71: the multi-worker campaign reuses one scratch set per worker instead of allocating per round.
+
+### Changed
+
+- Per-worker `WorkerScratch` slots (results, edges, used, failures, parent offsets, `ExecPool`,
+  mutation buffer, fast tape) are created once for `workers > 1`, cleared per round and returned
+  after the coordinator fold.
+- Gate G71: hostile fast-tape target over 4,096 executions at 4 and 8 workers against the serial
+  path (stats, ledger, trajectory, witnesses, `bt1_` tokens) plus a repeated-run determinism check.
+
+### Measured
+
+- `blood profile --alloc` (host load 62-66, no ABBA): 227.0K -> 24.0K allocations (-89.4%),
+  510.0 MiB -> 41.6 MiB (-91.8%); instructions 4.36B -> 4.19B.
+
 ## Unreleased — R71
 
 R71: the multi-worker coordinator reuses one scratch buffer per worker across rounds.
