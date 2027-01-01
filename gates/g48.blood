@@ -117,22 +117,22 @@ test "gate G48 pooled execution returns the same edges and decisions as the unpo
                         let cov: coag.campaign.Coverage = coag.cli.api.BenchTarget.run(mut t1, mut c1)
                         let t2: std.Tape = std.tape.fresh(seed)
                         let c2: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: seed, seed: seed }
-                        let pool: coag.campaign.ExecPool = coag.campaign.ExecPool { edges: [], scratch: [] }
+                        let pool: coag.campaign.ExecPool = coag.campaign.ExecPool { edges: [], scratch: [], failure: Option.None }
                         let pc: coag.campaign.PooledCoverage = coag.cli.api.BenchTarget.run_pooled(mut t2, mut c2, mut pool)
                         assert coag.gates.g48_same(cov.edges.view_of(), pool.edges.view_of())
                         assert cov.rejected == pc.rejected
-                        assert (cov.failure is .Some) == (pc.failure is .Some)
+                        assert (cov.failure is .Some) == (pool.failure is .Some)
                         assert std.Tape.used_draws(t1) == std.Tape.used_draws(t2)
                         let r1: std.Tape = std.Tape.replaying([seed % 4u64, seed % 10u64, seed % 10u64, seed % 10u64])
                         let rc1: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: seed, seed: seed }
                         let rcov: coag.campaign.Coverage = coag.cli.api.BenchTarget.run(mut r1, mut rc1)
                         let r2: std.Tape = std.Tape.replaying([seed % 4u64, seed % 10u64, seed % 10u64, seed % 10u64])
                         let rc2: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: seed, seed: seed }
-                        let rpool: coag.campaign.ExecPool = coag.campaign.ExecPool { edges: [], scratch: [] }
+                        let rpool: coag.campaign.ExecPool = coag.campaign.ExecPool { edges: [], scratch: [], failure: Option.None }
                         let rpc: coag.campaign.PooledCoverage = coag.cli.api.BenchTarget.run_pooled(mut r2, mut rc2, mut rpool)
                         assert coag.gates.g48_same(rcov.edges.view_of(), rpool.edges.view_of())
                         assert rcov.rejected == rpc.rejected
-                        assert (rcov.failure is .Some) == (rpc.failure is .Some)
+                        assert (rcov.failure is .Some) == (rpool.failure is .Some)
                         seed += 1u64
                     }
                 }

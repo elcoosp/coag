@@ -210,17 +210,17 @@ test "gate G49 fast tape matches std.Tape draw for draw and campaign fast path m
             let _ = f1
             let p1: std.Tape = std.tape.fresh(seed)
             let pc1: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: seed, seed: seed }
-            let pool: coag.campaign.ExecPool = coag.campaign.ExecPool { edges: [], scratch: [] }
+            let pool: coag.campaign.ExecPool = coag.campaign.ExecPool { edges: [], scratch: [], failure: Option.None }
             let pooled: coag.campaign.PooledCoverage = coag.cli.api.BenchTarget.run_pooled(mut p1, mut pc1, mut pool)
             let p2: std.Tape = std.tape.fresh(seed)
             let pc2: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: seed, seed: seed }
-            let fpool: coag.campaign.ExecPool = coag.campaign.ExecPool { edges: [], scratch: [] }
+            let fpool: coag.campaign.ExecPool = coag.campaign.ExecPool { edges: [], scratch: [], failure: Option.None }
             let ft: coag.tape.Tape = coag.tape.Tape.fresh(seed)
             let fpooled: coag.campaign.PooledCoverage = coag.cli.api.BenchTarget.run_pooled_fast(mut ft, mut pc2, mut fpool)
             let _ = p2
             assert coag.gates.g49_same_edges(pool.edges.view_of(), fpool.edges.view_of())
             assert pooled.rejected == fpooled.rejected
-            assert (pooled.failure is .Some) == (fpooled.failure is .Some)
+            assert (pool.failure is .Some) == (fpool.failure is .Some)
             assert std.Tape.used_draws(p1) == coag.tape.Tape.used_draws(ft)
             seed += 1u64
         }

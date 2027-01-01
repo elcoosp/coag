@@ -299,9 +299,11 @@ impl coag.campaign.Target for G67DetStd {
     fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let rej: bool = coag.gates.g67_edges_into<std.Tape>(mut tape, mut pool.edges)
         if coag.gates.g67_hit<std.Tape>(mut tape) {
-            return coag.campaign.PooledCoverage { failure: Option.Some(coag.campaign.Failure { id: coag.gates.g67_fail_id(), detail: "g67 hit" }), rejected: rej }
+            pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g67_fail_id(), detail: "g67 hit" })
+            return coag.campaign.PooledCoverage { rejected: rej }
         }
-        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
     }
 }
 
@@ -320,9 +322,11 @@ impl coag.campaign.Target for G67DetFast {
     fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let rej: bool = coag.gates.g67_edges_into<std.Tape>(mut tape, mut pool.edges)
         if coag.gates.g67_hit<std.Tape>(mut tape) {
-            return coag.campaign.PooledCoverage { failure: Option.Some(coag.campaign.Failure { id: coag.gates.g67_fail_id(), detail: "g67 hit" }), rejected: rej }
+            pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g67_fail_id(), detail: "g67 hit" })
+            return coag.campaign.PooledCoverage { rejected: rej }
         }
-        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
     }
     fn fast_tape() -> bool { true }
     fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
@@ -336,9 +340,11 @@ impl coag.campaign.Target for G67DetFast {
     fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let rej: bool = coag.gates.g67_edges_into<coag.tape.Tape>(mut tape, mut pool.edges)
         if coag.gates.g67_hit<coag.tape.Tape>(mut tape) {
-            return coag.campaign.PooledCoverage { failure: Option.Some(coag.campaign.Failure { id: coag.gates.g67_fail_id(), detail: "g67 hit" }), rejected: rej }
+            pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g67_fail_id(), detail: "g67 hit" })
+            return coag.campaign.PooledCoverage { rejected: rej }
         }
-        coag.campaign.PooledCoverage { failure: Option.None, rejected: rej }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
     }
 }
 

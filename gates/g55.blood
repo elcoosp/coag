@@ -164,7 +164,8 @@ impl coag.campaign.Target for G55Fast {
     fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let cov: coag.campaign.Coverage = coag.gates.g55_drive<std.Tape>(mut tape)
         pool.edges = cov.edges
-        coag.campaign.PooledCoverage { failure: cov.failure, rejected: cov.rejected }
+        pool.failure = cov.failure
+        coag.campaign.PooledCoverage { rejected: cov.rejected }
     }
     fn fast_tape() -> bool { true }
     fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
@@ -173,7 +174,8 @@ impl coag.campaign.Target for G55Fast {
     fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let cov: coag.campaign.Coverage = coag.gates.g55_drive<coag.tape.Tape>(mut tape)
         pool.edges = cov.edges
-        coag.campaign.PooledCoverage { failure: cov.failure, rejected: cov.rejected }
+        pool.failure = cov.failure
+        coag.campaign.PooledCoverage { rejected: cov.rejected }
     }
 }
 

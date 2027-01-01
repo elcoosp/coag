@@ -68,6 +68,7 @@ rows:
   - id: R62 status: gated gate: G55 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54]  est_agent_days: 0.5  lane: campaign  # adversarial campaign soak across the fast-tape paths
   - id: R66 status: gated gate: G56 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54]  est_agent_days: 0.5  lane: campaign  # multi-worker used-draw arena: no per-exec used_draws allocation
   - id: R67 status: gated gate: G67 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66]  est_agent_days: 0.5  lane: campaign  # worker_slice bookkeeping and tape_get fast read cut
+  - id: R68 status: gated gate: G68 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67]  est_agent_days: 0.5  lane: campaign  # pooled failure in the pool, bulk edge append and direct arena used_append
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1112,6 +1113,27 @@ draws, edges, records, hits, witnesses and `FailureId`s stay bit-identical.
 **Gate G67** — `blood test --release -k 'gate G67'`: the arena read path matches the
 copy-then-mutate replay across every override boundary (none/head/mid/tail/extend/trim/empty on
 parent lengths 0..8 over a shifted arena), the fast read/append helpers stay allocation-free under
+`@budget(max_heap_allocs: 0)`, a ~50%-failing target at 1, 4 and 8 workers matches the serial
+campaign stats, corpus trajectory, witnesses, `bt1_` tokens and strict replays, and the 4-worker
+corpus-on fast tape campaign clears the host-relative coverage-floor ratio with >= 37 novel edges.
+
+## R68 — pooled failure in the pool, bulk edge append and direct arena used_append
+
+**Lane:** campaign (`campaign/campaign.blood`, `tape/tape.blood`, `cli/api/bench.blood`, `gates/g68.blood`, `evidence/R68.md`).
+
+The R67 profile left `slice_trial_fast` (12.5% self), `run` (8.5%), `tape_get` (7.7%) and
+`uint_span` (4.8%) as the top coag-owned costs. Every pooled trial still returned a 128-byte
+`PooledCoverage` (a 120-byte `Option<Failure>` plus `rejected`) through a zero-initialised stack
+copy, the slice copied the target's edges one `Vec.push` at a time, and `used_append` re-read the
+arena prefix through `tape_get`'s arena-bound branch. R68 moves the failure into the caller-owned
+`ExecPool.failure` so `PooledCoverage` is a single `rejected` byte, appends the pool's edges with
+one `Vec.append_copy`, reads pure arena prefixes directly in `Tape.used_append`, and removes the
+duplicated driver/bench/touched clears. The emitted stream, used draws, edges, records, hits,
+witnesses and `FailureId`s stay bit-identical.
+
+**Gate G68** — `blood test --release -k 'gate G68'`: `used_append` equals `used_draws` across every
+override, trim, extend and append boundary over parent lengths 0..8 and a fresh Explore tape, the
+arena read path matches copy-then-mutate, the read/append helpers stay allocation-free under
 `@budget(max_heap_allocs: 0)`, a ~50%-failing target at 1, 4 and 8 workers matches the serial
 campaign stats, corpus trajectory, witnesses, `bt1_` tokens and strict replays, and the 4-worker
 corpus-on fast tape campaign clears the host-relative coverage-floor ratio with >= 37 novel edges.
