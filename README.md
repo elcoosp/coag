@@ -9,9 +9,9 @@
     <a href="https://github.com/elcoosp/coag/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/coag?style=flat-square" alt="Latest release"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.29-B3122E?style=flat-square" alt="Blood toolchain 0.0.29"/></a>
-    <a href="docs/STATUS.md"><img src="https://img.shields.io/badge/tests-244%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
+    <a href="docs/STATUS.md"><img src="https://img.shields.io/badge/tests-248%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
     <a href="docs/CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
-    <a href="evidence/"><img src="https://img.shields.io/badge/gates-164%20passing-brightgreen?style=flat-square" alt="Gates passing"/></a>
+    <a href="evidence/"><img src="https://img.shields.io/badge/gates-168%20passing-brightgreen?style=flat-square" alt="Gates passing"/></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> •
@@ -73,7 +73,7 @@ next
 `--color` adds ANSI colour (honours `NO_COLOR`). Then run the gates and the scheduler example:
 
 ```bash
-blood test -k 'gate G'                       # every gate G0..G56 and meta M1..M5
+blood test -k 'gate G'                       # every gate G0..G67 and meta M1..M5
 blood test -k 'quickstart' --show-output     # the campaign + scheduler example
 ```
 

@@ -67,6 +67,7 @@ rows:
   - id: R54 status: gated gate: G54 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53]  est_agent_days: 0.5  lane: campaign  # arena override on the multi-worker fast slices
   - id: R62 status: gated gate: G55 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54]  est_agent_days: 0.5  lane: campaign  # adversarial campaign soak across the fast-tape paths
   - id: R66 status: gated gate: G56 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54]  est_agent_days: 0.5  lane: campaign  # multi-worker used-draw arena: no per-exec used_draws allocation
+  - id: R67 status: gated gate: G67 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66]  est_agent_days: 0.5  lane: campaign  # worker_slice bookkeeping and tape_get fast read cut
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1093,3 +1094,24 @@ randomised mutated replays (grown, shrunk, swept and empty plans), the append he
 allocation-free under `@budget(max_heap_allocs: 0)`, witnesses/FailureIds/`bt1_` tokens/corpus
 trajectory match at 1, 4 and 8 workers, and the 4-worker corpus-on fast tape campaign clears the
 host-relative coverage-floor ratio with >= 37 novel edges.
+
+## R67 — worker_slice bookkeeping and fast tape_get cut
+
+**Lane:** campaign (`campaign/campaign.blood`, `tape/tape.blood`, `gates/g67.blood`, `evidence/R67.md`).
+
+The R66 profile left `worker_slice` (13.1% self), `tape_get` (10.1%) and `slice_trial_fast` (7.1%)
+as the top coag-owned costs. `TrialResult` carried a full `Option<Failure>` (120 bytes) so every
+trial copied the `PooledCoverage` round trip (~800 bytes of copies per execution) into the slice
+result vector, and `Tape.tape_get` checked the override slot before the arena bound with a
+checked offset add. R67 replaces the per-result failure payload with a failure index into a
+per-slice `failures` table (the slice helpers append edges, used draws, result and rare failure
+themselves), hoists `T.fast_tape()` out of the slice loop, and reorganises `tape_get` to test
+`i < app_base` first and use wrapping arithmetic for the arena index. The emitted stream, used
+draws, edges, records, hits, witnesses and `FailureId`s stay bit-identical.
+
+**Gate G67** — `blood test --release -k 'gate G67'`: the arena read path matches the
+copy-then-mutate replay across every override boundary (none/head/mid/tail/extend/trim/empty on
+parent lengths 0..8 over a shifted arena), the fast read/append helpers stay allocation-free under
+`@budget(max_heap_allocs: 0)`, a ~50%-failing target at 1, 4 and 8 workers matches the serial
+campaign stats, corpus trajectory, witnesses, `bt1_` tokens and strict replays, and the 4-worker
+corpus-on fast tape campaign clears the host-relative coverage-floor ratio with >= 37 novel edges.
