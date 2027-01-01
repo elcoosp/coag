@@ -123,11 +123,23 @@ test "gate G56 used-draw arena append matches the per-trial used_draws copy on r
         }
         sl += 1u64
     }
+    let t0: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+    let empty_arena: Vec<u64> = []
+    t0.replay_arena(empty_arena)
+    t0.replay_mutated(0u64, 0u64, 0u64, std.u64.MAX, 0u64)
+    let old0: Vec<u64> = t0.used_draws()
+    let acc0: Vec<u64> = []
+    let cnt0: u64 = t0.used_append(mut acc0)
+    assert cnt0 == 0u64
+    assert old0.len() == 0u64
+    assert acc0.len() == 0u64
+    empty += 1u64
     let _ = dbg("G56 differential cases=${cases} swept=${swept} grown=${grown} shrank=${shrank} empty=${empty}")
     assert cases == 512u64 * 24u64
     assert swept > 0u64
     assert grown > 0u64
-    assert cases > empty
+    assert shrank > 0u64
+    assert empty > 0u64
 }
 
 @budget(max_heap_allocs: 0)
