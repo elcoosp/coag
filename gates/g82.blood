@@ -1,0 +1,101 @@
+namespace coag.gates
+
+// Gate G82 — the R82 `.Rare` tally. `rarest_index` used to allocate two fresh vectors for its
+// slot tally on every `.Rare` pick. The tally lists now live on `Fit` and are cleared and refilled
+// in place. This gate asserts the selection is unchanged and the pick loop is allocation-free.
+
+priv fn g82_store(dir: str) -> coag.corpus.Store needs { std.sys.Fs } fails { coag.corpus.Error } {
+    let store: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: dir.clone(), max_entries: 32u64 })?
+    // Record 0 carries a unique edge slot (5); every other record only shares slot 1, so the
+    // rarest metric (slot 5 occurs once, slot 1 occurs count-1 times) points at record 0.
+    let i: u64 = 0u64
+    while i < 6u64 {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        if i == 0u64 {
+            edges.push(coag.corpus.EdgeBucket { slot: 5u32, bucket: 1u8 })
+        } else {
+            edges.push(coag.corpus.EdgeBucket { slot: 1u32, bucket: 1u8 })
+        }
+        let rec: coag.corpus.Record = coag.corpus.Record {
+            draws: [i, i + 100u64],
+            spans: [],
+            tags: [],
+            edges: edges,
+            failure: 0u64,
+            energy: 1u32,
+            exec_ns: 0u64,
+        }
+        let _: coag.corpus.Id = coag.corpus.Store.put(mut store, rec)?
+        i += 1u64
+    }
+    store
+}
+
+test "gate G82 a Rare round keeps picking the record with the unique edge slot" {
+    provide { std.sys.MemFs } {
+        let store: coag.corpus.Store = g82_store("/g82-rare")?
+        let ids: Vec<coag.corpus.Id> = coag.corpus.Store.ids(store)
+        let sched: coag.fit.Schedule = coag.fit.Schedule { mode: .Rare, explore_ratio: 1.0 }
+        let fit: coag.fit.Fit = coag.fit.Fit.new(0xC0A9_0082u64)
+        let cidx: Vec<u64> = Vec.with_capacity(32u64)
+        let energy: Vec<u32> = Vec.with_capacity(32u64)
+        let rounds: u64 = 12u64
+        let rd: u64 = 0u64
+        let picks: u64 = 0u64
+        // Find which index the unique-slot record has and assert every pick is it.
+        let rare_idx: u64 = 0u64
+        for i in 0..ids.len() {
+            match coag.corpus.Store.get(store, ids[i]) {
+                .Some(rec) => if rec.edges.len() == 1u64 && rec.edges[0].slot == 5u32 { rare_idx = i },
+                .None => (),
+            }
+        }
+        while rd < rounds {
+            cidx.clear()
+            energy.clear()
+            let _: u64 = coag.fit.plan_round(mut fit, sched, store, 8u64, 0u64, false, mut cidx, mut energy)
+            for k in 0..cidx.len() {
+                assert cidx[k] == rare_idx
+                picks += 1u64
+            }
+            // Hits on an edgeless record never move the rarest metric here; bumping the rarest
+            // record's hits must not change the choice either, because it has an edge set.
+            coag.fit.Fit.record_hits(mut fit, ids[rare_idx], 1u64)
+            rd += 1u64
+        }
+        assert picks == rounds * 8u64
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn g82_hot_rare(
+    mut fit: coag.fit.Fit,
+    s: coag.fit.Schedule,
+    store: view coag.corpus.Store,
+    mut cidx: Vec<u64>,
+    mut energy: Vec<u32>,
+) -> u64 {
+    cidx.clear()
+    energy.clear()
+    let planned: u64 = coag.fit.plan_round(mut fit, s, store, 16u64, 0u64, false, mut cidx, mut energy)
+    planned + cidx.len() + energy[0].to_u64()
+}
+
+test "gate G82 a warmed Rare round allocates nothing" {
+    provide { std.sys.MemFs } {
+        let store: coag.corpus.Store = g82_store("/g82-budget")?
+        let sched: coag.fit.Schedule = coag.fit.Schedule { mode: .Rare, explore_ratio: 1.0 }
+        let fit: coag.fit.Fit = coag.fit.Fit.new(0xC0A9_8282u64)
+        let cidx: Vec<u64> = Vec.with_capacity(32u64)
+        let energy: Vec<u32> = Vec.with_capacity(32u64)
+        let w: u64 = 0u64
+        while w < 4u64 {
+            cidx.clear()
+            energy.clear()
+            let _: u64 = coag.fit.plan_round(mut fit, sched, store, 16u64, 0u64, false, mut cidx, mut energy)
+            w += 1u64
+        }
+        let acc: u64 = g82_hot_rare(mut fit, sched, store, mut cidx, mut energy)
+        assert acc > 0u64
+    }
+}

@@ -42,6 +42,9 @@
   lists its index, and the round refreshes those energies once before the pick loop. Release
   micro-driver instructions drop 6.18B -> 5.76B (-6.9%) over 100k rounds of batch 1024; the picks,
   energies and selector state are unchanged (gates G70/G74 differential, new gate G81).
+- `rarest_index` reuses `Fit`-owned scratch lists for its slot tally instead of allocating two
+  vectors per `.Rare` pick: the `.Rare` micro-driver goes 287.1K -> 454 allocations at an
+  unchanged instruction count (gate G82).
 
 ## v0.4.0 — 2027-01-01
 

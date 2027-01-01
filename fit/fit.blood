@@ -66,6 +66,8 @@ pub struct Fit {
     priv ids_cache: Vec<coag.corpus.Id>,
     priv cache: Vec<EnergyEntry>,
     priv stale_at: Vec<u64>,
+    priv rare_slots: Vec<u32>,
+    priv rare_counts: Vec<u64>,
     priv best_idx: u64,
     priv best_energy: u32,
     priv best_valid: bool,
@@ -90,6 +92,8 @@ pub fn Fit.new(seed: u64) -> Fit {
         ids_cache: [],
         cache: [],
         stale_at: [],
+        rare_slots: [],
+        rare_counts: [],
         best_idx: 0u64,
         best_energy: 0u32,
         best_valid: false,
@@ -428,32 +432,39 @@ priv fn max_energy_index(s: Schedule, mut f: Fit) -> u64 {
     best_i
 }
 
-priv fn slot_count(slots: [u32], counts: [u64], slot: u32) -> u64 {
+priv fn slot_count(f: Fit, slot: u32) -> u64 {
+    let slots: [u32] = f.rare_slots.view_of()
+    let counts: [u64] = f.rare_counts.view_of()
     for i in 0..slots.len() {
         if slots[i] == slot { return counts[i] }
     }
     0u64
 }
 
-priv fn bump_slot(mut slots: Vec<u32>, mut counts: Vec<u64>, slot: u32) {
-    for i in 0..slots.len() {
-        if slots[i] == slot {
-            counts[i] += 1u64
+priv fn bump_slot(mut f: Fit, slot: u32) {
+    for i in 0..f.rare_slots.len() {
+        if f.rare_slots[i] == slot {
+            f.rare_counts[i] += 1u64
             return
         }
     }
-    slots.push(slot)
-    counts.push(1u64)
+    f.rare_slots.push(slot)
+    f.rare_counts.push(1u64)
 }
 
-priv fn rarest_index(f: Fit, corp: view coag.corpus.Store, ids: [coag.corpus.Id]) -> u64 {
-    let slots: Vec<u32> = []
-    let counts: Vec<u64> = []
-    for i in 0..ids.len() {
-        match corp.get(ids[i]) {
+/// Picks the id whose rarest edge slot is least represented across the cached ids. The two slot
+/// tally lists are `Fit`-owned scratch cleared and refilled here, so a `.Rare` pick allocates
+/// nothing once they have grown.
+priv fn rarest_index(mut f: Fit, corp: view coag.corpus.Store) -> u64 {
+    f.rare_slots.clear()
+    f.rare_counts.clear()
+    let n: u64 = f.ids_cache.len()
+    for i in 0..n {
+        let id: coag.corpus.Id = f.ids_cache[i]
+        match corp.get(id) {
             .Some(rec) => {
                 for j in 0..rec.edges.len() {
-                    bump_slot(mut slots, mut counts, rec.edges[j].slot)
+                    coag.fit.bump_slot(mut f, rec.edges[j].slot)
                 }
             },
             .None => (),
@@ -462,15 +473,16 @@ priv fn rarest_index(f: Fit, corp: view coag.corpus.Store, ids: [coag.corpus.Id]
     let best_i: u64 = 0u64
     let best_rare: u64 = std.u64.MAX
     let have: bool = false
-    for i in 0..ids.len() {
-        let rare: u64 = match corp.get(ids[i]) {
+    for i in 0..n {
+        let id: coag.corpus.Id = f.ids_cache[i]
+        let rare: u64 = match corp.get(id) {
             .Some(rec) => {
                 if rec.edges.len() == 0u64 {
-                    f.hits_of(ids[i])
+                    f.hits_of(id)
                 } else {
                     let m: u64 = std.u64.MAX
                     for j in 0..rec.edges.len() {
-                        let c: u64 = slot_count(slots.view_of(), counts.view_of(), rec.edges[j].slot)
+                        let c: u64 = coag.fit.slot_count(f, rec.edges[j].slot)
                         if j == 0u64 || c < m { m = c }
                     }
                     m
@@ -589,7 +601,7 @@ priv fn select_synced_pre(mut f: Fit, s: Schedule, corp: view coag.corpus.Store,
         at
     } else if (f.rng.next() >> 11u64) < thresh {
         if s.mode == .Rare {
-            rarest_index(f, corp, f.ids_cache.view_of())
+            coag.fit.rarest_index(mut f, corp)
         } else {
             coag.fit.below_synced(mut f, n)
         }
