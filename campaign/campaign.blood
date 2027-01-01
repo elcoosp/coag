@@ -256,6 +256,42 @@ priv struct TrialSlice {
     priv budget_exceeded: bool,
 }
 
+/// One worker's reusable round buffers: the slice result/edge/used/failure lists, the parent
+/// arena offsets, the execution pool and the fast tape survive across rounds instead of being
+/// allocated and freed every round. Only one worker touches each scratch at a time.
+priv struct WorkerScratch {
+    priv results: Vec<TrialResult>,
+    priv edges: Vec<coag.corpus.EdgeBucket>,
+    priv used: Vec<u64>,
+    priv failures: Vec<Failure>,
+    priv poff: Vec<u64>,
+    priv pool: ExecPool,
+    priv mut_buf: Vec<u64>,
+    priv ftape: coag.tape.Tape,
+}
+
+priv fn pop_front_slice(mut v: Vec<TrialSlice>) -> Option<TrialSlice> {
+    let out: Option<TrialSlice> = try {
+        Option.Some(std.Vec.remove(mut v, 0u64)?)
+    } catch {
+        std.NotFound { .. } => Option.None,
+    }
+    out
+}
+
+priv fn new_worker_scratch() -> WorkerScratch {
+    WorkerScratch {
+        results: [],
+        edges: [],
+        used: [],
+        failures: [],
+        poff: [],
+        pool: ExecPool { edges: [], scratch: [], failure: Option.None },
+        mut_buf: [],
+        ftape: coag.tape.Tape.fresh(0u64),
+    }
+}
+
 @derive(Copy)
 priv struct PutResult {
     priv id: Option<coag.corpus.Id>,
@@ -602,19 +638,40 @@ priv fn worker_slice<T: Target>(
     deadline_ns: u64,
     run_timer: std.time.Timer,
     cancel: std.tasks.CancelToken,
+    mut scratch: WorkerScratch,
 ) -> TrialSlice needs { std.tasks.Tasks, std.sys.Clock } {
     let n: u64 = specs.len()
     let lo: u64 = if workers == 0u64 { 0u64 } else { worker * n / workers }
     let hi: u64 = if workers == 0u64 { 0u64 } else { (worker + 1u64) * n / workers }
-    let results: Vec<TrialResult> = Vec.with_capacity(hi - lo)
-    let slice_edges: Vec<coag.corpus.EdgeBucket> = Vec.with_capacity((hi - lo) * 4u64)
-    let slice_used: Vec<u64> = Vec.with_capacity((hi - lo) * 4u64)
-    let failures: Vec<Failure> = []
-    let mut_buf: Vec<u64> = []
-    let ftape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
-    let poff: Vec<u64> = Vec.with_capacity(parents.len())
+    let results: Vec<TrialResult> = move scratch.results
+    let slice_edges: Vec<coag.corpus.EdgeBucket> = move scratch.edges
+    let slice_used: Vec<u64> = move scratch.used
+    let failures: Vec<Failure> = move scratch.failures
+    scratch.results = []
+    scratch.edges = []
+    scratch.used = []
+    scratch.failures = []
+    let mut_buf: Vec<u64> = move scratch.mut_buf
+    let ftape: coag.tape.Tape = move scratch.ftape
+    let poff: Vec<u64> = move scratch.poff
+    results.clear()
+    slice_edges.clear()
+    slice_used.clear()
+    failures.clear()
+    results.reserve(hi - lo)
+    slice_edges.reserve((hi - lo) * 4u64)
+    slice_used.reserve((hi - lo) * 4u64)
+    poff.clear()
+    poff.reserve(parents.len())
     let arena: Vec<u64> = []
     if T.fast_tape() {
+        let arena_cap: u64 = 0u64
+        for pi in 0..parents.len() {
+            if parents[pi].has_parent {
+                for _x in parents[pi].draws.view_of() { arena_cap += 1u64 }
+            }
+        }
+        arena.reserve(arena_cap)
         for pi in 0..parents.len() {
             poff.push(arena.len())
             if parents[pi].has_parent {
@@ -623,7 +680,7 @@ priv fn worker_slice<T: Target>(
         }
     }
     ftape.replay_arena(move arena)
-    let pool: ExecPool = ExecPool { edges: [], scratch: [], failure: Option.None }
+    let pool: ExecPool = move scratch.pool
     let overlapped: u64 = 0u64
     let budget_exceeded: bool = false
     let timer: std.time.Timer = std.time.Timer.start()
@@ -668,7 +725,11 @@ priv fn worker_slice<T: Target>(
         if has_failure && stop_on_failure && !saw_cancel { cancel.cancel() }
         i += 1u64
     }
-    TrialSlice { results: results, edges: slice_edges, used: slice_used, failures: failures, overlapped: overlapped, budget_exceeded: budget_exceeded }
+    scratch.poff = move poff
+    scratch.pool = move pool
+    scratch.mut_buf = move mut_buf
+    scratch.ftape = move ftape
+    TrialSlice { results: move results, edges: move slice_edges, used: move slice_used, failures: move failures, overlapped: overlapped, budget_exceeded: budget_exceeded }
 }
 
 priv fn resolve_workers(requested: u64) -> u64 needs { std.tasks.Tasks, std.sys.Env } {
@@ -983,6 +1044,12 @@ pub fn coag.campaign.run<T: Target>(
         options.name.clone()
     }
     let workers: u64 = resolve_workers(options.workers)
+    let scratches: Vec<std.sync.Shared<std.sync.Mutex<WorkerScratch>>> = []
+    if workers > 1u64 {
+        for _ in 0..workers {
+            scratches.push(std.sync.Shared.new_mutex<WorkerScratch>(new_worker_scratch()))
+        }
+    }
     let corpus_before: u64 = coag.corpus.Store.len(store)
     let deadline_ns: u64 = if options.max_secs == 0u64 {
         0u64
@@ -1421,27 +1488,36 @@ pub fn coag.campaign.run<T: Target>(
         } else {
             let cov_cls: [u8] = cov_classes.view_of_mut()
             let slices: Vec<TrialSlice> = std.tasks.run_workers<TrialSlice>(workers, |w: u64| -> TrialSlice {
-                worker_slice<T>(
-                    specs.view_of(),
-                    parents.view_of(),
-                    plan_ws,
-                    w,
-                    workers,
-                    options.stop_on_failure,
-                    options.exec_timeout_ns,
-                    deadline_ns,
-                    run_timer,
-                    cancel_tok,
-                )
+                std.sync.Shared.with_mutex<WorkerScratch, TrialSlice>(scratches[w], |mut s: WorkerScratch| -> TrialSlice {
+                    worker_slice<T>(
+                        specs.view_of(),
+                        parents.view_of(),
+                        plan_ws,
+                        w,
+                        workers,
+                        options.stop_on_failure,
+                        options.exec_timeout_ns,
+                        deadline_ns,
+                        run_timer,
+                        cancel_tok,
+                        mut s,
+                    )
+                })
             })
-            for si in 0..slices.len() {
-                let slice: TrialSlice = slices[si]
+            let slice_count: u64 = slices.len()
+            for si in 0..slice_count {
+                let taken: Option<TrialSlice> = coag.campaign.pop_front_slice(mut slices)
+                match taken {
+                .None => {},
+                .Some(slice) => {
                 stats.overlapped += slice.overlapped
                 if slice.budget_exceeded { budget_exceeded = true }
                 let results: Vec<TrialResult> = slice.results
                 let failures: Vec<Failure> = slice.failures
-                let slice_edges: [coag.corpus.EdgeBucket] = slice.edges.view_of()
-                let slice_used: [u64] = slice.used.view_of()
+                let edge_buf: Vec<coag.corpus.EdgeBucket> = slice.edges
+                let used_buf: Vec<u64> = slice.used
+                let slice_edges: [coag.corpus.EdgeBucket] = edge_buf.view_of()
+                let slice_used: [u64] = used_buf.view_of()
                 let edge_cap: u64 = slice_edges.len()
                 let used_cap: u64 = slice_used.len()
                 round_execs += results.len()
@@ -1535,6 +1611,14 @@ pub fn coag.campaign.run<T: Target>(
                         ))
                     }
                 }
+                std.sync.Shared.with_mutex<WorkerScratch, ()>(scratches[si], |mut s: WorkerScratch| -> () {
+                    s.results = move results
+                    s.edges = move edge_buf
+                    s.used = move used_buf
+                    s.failures = move failures
+                })
+                },
+                }
             }
         }
         if pending.len() > 0u64 {
@@ -1555,6 +1639,9 @@ pub fn coag.campaign.run<T: Target>(
         if round_execs == 0u64 { round_done = true }
         if options.stop_on_failure && cancel_tok.is_cancelled() { round_done = true }
         round_no += 1u64
+    }
+    std.Vec.drain_with(move scratches) { move handle: std.sync.Shared<std.sync.Mutex<WorkerScratch>> =>
+        std.sync.Shared.release_mutex(move handle)
     }
     let cancelled: bool = cancel_tok.is_cancelled()
     std.tasks.CancelSource.close(move cancel_src)

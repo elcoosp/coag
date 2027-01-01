@@ -1,0 +1,153 @@
+namespace coag.gates
+
+// Gate G71 — R71 reuses the per-round coordinator worker scratch across rounds (slice result,
+// edge, used-draw and failure vectors, parent offsets, execution pool, fast tape). The gate drives
+// a fast-tape hostile target over many rounds (reused buffers), a serial campaign (fresh buffers)
+// and a repeated four-worker campaign on the same seed; every trajectory and witness must match.
+
+priv fn g71_edges<T: coag.tape.Source>(mut tape: T, iteration: u64, mut out: Vec<coag.corpus.EdgeBucket>) -> bool {
+    out.clear()
+    let n: u64 = tape.uint_span(0u64, 11u64)
+    let base: u64 = tape.uint_span(0u64, 63u64)
+    let i: u64 = 0u64
+    while i < n {
+        let slot: u32 = ((base + i * 3u64) % 64u64).to_u32()
+        let cls: u8 = (tape.uint_span(0u64, 9u64) + iteration % 3u64).to_u8()
+        out.push(coag.corpus.EdgeBucket { slot: slot, bucket: cls })
+        i += 1u64
+    }
+    tape.bool()
+}
+
+priv fn g71_fail_id() -> verify.FailureId {
+    verify.FailureId.in_suite("coag.gates", "g71_hit", verify.FailureKind.Custom("hit"))
+}
+
+@derive(Copy)
+priv struct G71Fast {}
+impl coag.campaign.Target for G71Fast {
+    fn name() -> str { "g71-shape" }
+    fn fast_tape() -> bool { true }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g71_edges<std.Tape>(mut tape, ctx.iteration, mut edges)
+        if ctx.iteration % 23u64 == 5u64 {
+            return coag.campaign.Coverage { edges: edges, failure: Option.Some(coag.campaign.Failure { id: coag.gates.g71_fail_id(), detail: "g71 hit" }), rejected: rej }
+        }
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g71_edges<std.Tape>(mut tape, ctx.iteration, mut pool.edges)
+        if ctx.iteration % 23u64 == 5u64 {
+            pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g71_fail_id(), detail: "g71 hit" })
+            return coag.campaign.PooledCoverage { rejected: rej }
+        }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
+    }
+    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g71_edges<coag.tape.Tape>(mut tape, ctx.iteration, mut edges)
+        if ctx.iteration % 23u64 == 5u64 {
+            return coag.campaign.Coverage { edges: edges, failure: Option.Some(coag.campaign.Failure { id: coag.gates.g71_fail_id(), detail: "g71 hit" }), rejected: rej }
+        }
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g71_edges<coag.tape.Tape>(mut tape, ctx.iteration, mut pool.edges)
+        if ctx.iteration % 23u64 == 5u64 {
+            pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g71_fail_id(), detail: "g71 hit" })
+            return coag.campaign.PooledCoverage { rejected: rej }
+        }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
+    }
+}
+
+priv fn g71_opts(workers: u64, dir: str, execs: u64) -> coag.campaign.Options {
+    coag.campaign.Options {
+        name: "g71-shape",
+        seed: 0xC0A9_0071u64,
+        workers: workers,
+        max_execs: execs,
+        max_secs: 0u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 256u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+}
+
+priv fn g71_same_trajectory(a: coag.campaign.Run, b: coag.campaign.Run) -> bool {
+    if a.stats.execs != b.stats.execs { return false }
+    if a.stats.accepted != b.stats.accepted { return false }
+    if a.stats.rejected != b.stats.rejected { return false }
+    if a.stats.failures != b.stats.failures { return false }
+    if a.stats.recorded != b.stats.recorded { return false }
+    if a.stats.replayed != b.stats.replayed { return false }
+    if a.stats.drifts != b.stats.drifts { return false }
+    if a.stats.novel_edges != b.stats.novel_edges { return false }
+    if a.stats.corpus_before != b.stats.corpus_before { return false }
+    if a.stats.corpus_after != b.stats.corpus_after { return false }
+    if a.ledger.edges != b.ledger.edges { return false }
+    if a.ledger.edge_buckets != b.ledger.edge_buckets { return false }
+    if a.ledger.corpus.entries != b.ledger.corpus.entries { return false }
+    if a.ledger.verdict != b.ledger.verdict { return false }
+    true
+}
+
+priv fn g71_same_witnesses(a: [coag.campaign.Witness], b: [coag.campaign.Witness]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].id != b[i].id || a[i].token != b[i].token || a[i].draws != b[i].draws { return false }
+        if a[i].seed != b[i].seed || a[i].iteration != b[i].iteration { return false }
+        if a[i].edges != b[i].edges { return false }
+    }
+    true
+}
+
+test "gate G71 reused worker scratch matches the serial trajectory across many rounds" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let execs: u64 = 4096u64
+                    let f1: coag.campaign.Run = coag.campaign.run<G71Fast>(coag.gates.g71_opts(1u64, "/g71-f1", execs))?
+                    let f4: coag.campaign.Run = coag.campaign.run<G71Fast>(coag.gates.g71_opts(4u64, "/g71-f4", execs))?
+                    let f8: coag.campaign.Run = coag.campaign.run<G71Fast>(coag.gates.g71_opts(8u64, "/g71-f8", execs))?
+                    assert f1.stats.execs == execs
+                    assert f4.stats.execs == execs
+                    assert f8.stats.execs == execs
+                    assert f1.stats.novel_edges > 0u64
+                    assert f1.stats.recorded > 0u64
+                    assert f1.stats.rejected > 0u64
+                    assert f1.stats.accepted > 0u64
+                    assert f1.stats.failures > 0u64
+                    assert f1.ledger.verdict == "Violated"
+                    assert coag.gates.g71_same_trajectory(f1, f4)
+                    assert coag.gates.g71_same_trajectory(f1, f8)
+                    assert coag.gates.g71_same_witnesses(f1.failures.view_of(), f4.failures.view_of())
+                    assert coag.gates.g71_same_witnesses(f1.failures.view_of(), f8.failures.view_of())
+                }
+            }
+        }
+    }
+}
+
+test "gate G71 repeated four-worker campaigns with reused scratch are deterministic" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let a: coag.campaign.Run = coag.campaign.run<G71Fast>(coag.gates.g71_opts(4u64, "/g71-da", 2048u64))?
+                    let b: coag.campaign.Run = coag.campaign.run<G71Fast>(coag.gates.g71_opts(4u64, "/g71-db", 2048u64))?
+                    assert a.stats.execs == 2048u64
+                    assert b.stats.execs == 2048u64
+                    assert coag.gates.g71_same_trajectory(a, b)
+                    assert coag.gates.g71_same_witnesses(a.failures.view_of(), b.failures.view_of())
+                    assert a.stats.novel_edges > 0u64
+                    assert a.stats.failures > 0u64
+                }
+            }
+        }
+    }
+}
