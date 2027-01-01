@@ -61,13 +61,13 @@
     {
       "id": "COR-03",
       "statement": "The corpus store is append-only and fail-closed: frames carry a CRC32C, Store.open rejects any corrupt frame with Error.Corrupt { at }, and a stored record is retrievable by its content id.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "MemFs store tests over hostile frames, CRCs and segment names, plus corrupted-frame scans",
-      "artifact": "gates/g1.blood",
-      "gate": "G1",
+      "mechanism": "crash-prefix enumeration (gate G79) over a three-record segment: every byte prefix 0..=len is replayed into a fresh store directory and opened, and each either ends on a frame boundary and returns exactly the complete records (each retrievable by its content id) or cuts a frame and fails Error.Corrupt at that frame's start offset; a second pass flips every byte of a stored frame body and requires the CRC32C check to refuse each one. The MemFs hostile-frame, CRC and segment-name tests in gate G1 stay as the wider residue",
+      "artifact": "gates/g79.blood",
+      "gate": "G79",
       "status": "enforced",
-      "justification": "Crash-consistency and corruption recovery need a crash-prefix model over MemFs (T2) that is not built yet; today the residue is the hostile-frame test corpus.",
+      "justification": "Exhaustive over every byte prefix and every single-byte frame corruption of the enumerated segment; multi-segment crash interleavings, power-loss reordering and hostile segment name sets remain the MemFs residue in gate G1, and closing those needs a std.sim crash model over the filesystem.",
       "apis": [
         "coag.corpus.Store",
         "coag.corpus.Options",

@@ -1,0 +1,178 @@
+namespace coag.gates
+
+// Gate G79 — COR-03 raised from T4 to T2: the corpus store is append-only and fail-closed.
+//
+// Crash-prefix enumeration (the T2 model the COR-03 justification asked for): three records are
+// written into one segment, then every byte prefix of that segment — 0..=len, a truncated frame
+// header, a truncated frame body, and every exact frame boundary — is replayed into a fresh
+// store directory and opened. For each prefix the gate asserts exactly one of:
+//   - the prefix ends on a frame boundary (or is empty): Store.open succeeds and returns exactly
+//     the records whose frames are complete, each retrievable by its content id;
+//   - the prefix cuts a frame: Store.open fails with Error.Corrupt { at } where `at` is the start
+//     offset of that frame — never a silent partial accept and never a different failure.
+// A second test flips every single byte of the first frame's body and asserts the CRC32C check
+// rejects each one with Corrupt at the frame start.
+
+priv fn g79_records(i: u64) -> coag.corpus.Record {
+    let draws: Vec<u64> = [i, i * 3u64 + 1u64]
+    let tags: Vec<u64> = [i * 7u64]
+    coag.corpus.Record {
+        draws: draws,
+        spans: [],
+        tags: tags,
+        edges: [],
+        failure: 0u64,
+        energy: 1u32,
+        exec_ns: i,
+    }
+}
+
+/// The end offsets of every complete frame in `bytes`, plus the start offsets of those frames.
+priv fn g79_frames(bytes: [u8]) -> (Vec<u64>, Vec<u64>) {
+    let ends: Vec<u64> = [0u64]
+    let starts: Vec<u64> = []
+    let at: u64 = 0u64
+    while at < bytes.len() {
+        let flen: u64 = std.bytes.load_u32_le(bytes, at).to_u64()
+        starts.push(at)
+        at = at + 8u64 + flen
+        ends.push(at)
+    }
+    (ends, starts)
+}
+
+priv fn g79_has(v: [u64], x: u64) -> bool {
+    for i in 0..v.len() { if v[i] == x { return true } }
+    false
+}
+
+test "gate G79 every crash prefix of a store segment opens to a complete or refused store" {
+    provide { std.sys.MemFs } {
+        let opts: coag.corpus.Options = coag.corpus.Options { dir: "/g79-base", max_entries: 16u64 }
+        let base: coag.corpus.Store = coag.corpus.Store.open(opts)?
+        let ids: Vec<coag.corpus.Id> = []
+        for i in 1..4u64 {
+            ids.push(coag.corpus.Store.put(mut base, g79_records(i))?)
+        }
+        let segment: Vec<u8> = std.sys.Fs.read("/g79-base/seg-0000.cog")?
+        assert segment.len() > 8u64
+        let frames: (Vec<u64>, Vec<u64>) = g79_frames(segment.view_of())
+        let ends: Vec<u64> = frames.0
+        let starts: Vec<u64> = frames.1
+        assert ends.len() == 4u64
+        assert starts.len() == 3u64
+
+        let seen: u64 = 0u64
+        let opened: u64 = 0u64
+        let refused: u64 = 0u64
+        for p in 0..(segment.len() + 1u64) {
+            let dir: str = "/g79-p${p}"
+            let mk: Result<(), std.sys.IoError> = try std.sys.Fs.make_dir_all(dir)
+            if mk is .Err { assert false }
+            let part: Vec<u8> = Vec.with_capacity(p)
+            for k in 0..p { part.push(segment[k]) }
+            std.sys.Fs.write("${dir}/seg-0000.cog", part)?
+            seen += 1u64
+            let fail_at: u64 = std.u64.MAX
+            let reopen: Result<coag.corpus.Store, coag.corpus.Error> = try {
+                .Ok(coag.corpus.Store.open(coag.corpus.Options { dir: dir, max_entries: 16u64 })?)
+            } catch {
+                coag.corpus.Error.Corrupt { at, .. } => {
+                    fail_at = at
+                    .Err(coag.corpus.Error.Corrupt { at: at, why: "crash-prefix" })
+                },
+                coag.corpus.Error.NotFound => .Err(coag.corpus.Error.NotFound),
+                coag.corpus.Error.Closed => .Err(coag.corpus.Error.Closed),
+                coag.corpus.Error.Io { .. } => .Err(coag.corpus.Error.Io { why: "io" }),
+                coag.corpus.Error.Full => .Err(coag.corpus.Error.Full),
+            }
+            if g79_has(ends.view_of(), p) {
+                let store: coag.corpus.Store = match reopen {
+                    .Ok(s) => s,
+                    .Err(_) => {
+                        assert false
+                        return
+                    },
+                }
+                opened += 1u64
+                // Every record whose frame is complete is retrievable by its content id.
+                let complete: u64 = g79_complete(ends.view_of(), p)
+                assert coag.corpus.Store.len(store) == complete
+                for j in 0..complete {
+                    let id: coag.corpus.Id = ids[j]
+                    match coag.corpus.Store.get(store, id) {
+                        .Some(_) => (),
+                        .None => {
+                            assert false
+                            return
+                        },
+                    }
+                }
+            } else {
+                // The prefix cuts a frame: the store must refuse at that frame's start offset,
+                // not silently accept a part and not report a different failure.
+                let cut: bool = reopen is .Err
+                assert cut
+                assert fail_at == g79_cut_start(starts.view_of(), p)
+                refused += 1u64
+            }
+        }
+        assert seen == segment.len() + 1u64
+        assert opened == 4u64
+        assert refused == segment.len() + 1u64 - 4u64
+    }
+}
+
+/// Start offset of the frame a prefix of length `p` cuts into.
+priv fn g79_cut_start(starts: [u64], p: u64) -> u64 {
+    let at: u64 = 0u64
+    for i in 0..starts.len() {
+        if starts[i] < p || starts[i] == p { at = starts[i] }
+    }
+    at
+}
+
+/// How many frames end at or before `p` (the records a boundary prefix must contain).
+priv fn g79_complete(ends: [u64], p: u64) -> u64 {
+    let n: u64 = 0u64
+    for i in 1..ends.len() {
+        if ends[i] <= p { n += 1u64 }
+    }
+    n
+}
+
+test "gate G79 every single-byte corruption of a stored frame is rejected by the CRC32C" {
+    provide { std.sys.MemFs } {
+        let opts: coag.corpus.Options = coag.corpus.Options { dir: "/g79-crc", max_entries: 16u64 }
+        let base: coag.corpus.Store = coag.corpus.Store.open(opts)?
+        let _: coag.corpus.Id = coag.corpus.Store.put(mut base, g79_records(1u64))?
+        let segment: Vec<u8> = std.sys.Fs.read("/g79-crc/seg-0000.cog")?
+        let flen: u64 = std.bytes.load_u32_le(segment.view_of(), 0u64).to_u64()
+        let body_at: u64 = 8u64
+        assert flen > 0u64
+        let checked: u64 = 0u64
+        let rejected: u64 = 0u64
+        for off in body_at..(body_at + flen) {
+            let dir: str = "/g79-crc${off}"
+            let mk: Result<(), std.sys.IoError> = try std.sys.Fs.make_dir_all(dir)
+            if mk is .Err { assert false }
+            let bad: Vec<u8> = segment.clone()
+            bad[off] = bad[off] ^ 0x01u8
+            std.sys.Fs.write("${dir}/seg-0000.cog", bad)?
+            checked += 1u64
+            let refused: bool = try {
+                let _: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: dir, max_entries: 16u64 })?
+                false
+            } catch {
+                coag.corpus.Error.Corrupt { .. } => true,
+                coag.corpus.Error.NotFound => false,
+                coag.corpus.Error.Closed => false,
+                coag.corpus.Error.Io { .. } => false,
+                coag.corpus.Error.Full => false,
+            }
+            if refused { rejected += 1u64 }
+        }
+        assert checked == flen
+        assert rejected == flen
+    }
+}

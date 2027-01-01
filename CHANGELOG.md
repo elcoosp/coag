@@ -25,6 +25,11 @@
   over the whole 256-value alphabet (65,793 inputs) and every single-byte mutation at every offset
   of three encoded records with all 256 replacement values, asserting the decoder returns a record
   or the named `Error.Corrupt` for every one. Registry distribution is now 7 T0 / 5 T2 / 35 T4.
+- Invariant COR-03 raised from T4 to T2: gate G79 replays every byte prefix of a three-record store
+  segment into a fresh store (each prefix either opens on a frame boundary with exactly the complete
+  records, retrievable by content id, or fails `Error.Corrupt` at that frame's start offset) and
+  flips every byte of a stored frame body so the CRC32C check refuses each one. Registry
+  distribution is now 7 T0 / 6 T2 / 34 T4.
 
 ## v0.4.0 — 2027-01-01
 
