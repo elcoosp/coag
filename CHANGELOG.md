@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.3.10 — 2027-01-01
+
+R70: the fit energy cache is one entry per corpus id.
+
+### Changed
+
+- `coag.fit.Fit` keeps a single `Vec<EnergyEntry>` (score, hits, energy, energy_hits) instead of
+  four parallel per-id vectors; `cached_energy`/`energy_at` share one bounds check and inline;
+  `max_energy_index` scans the entry list. No public API change.
+- Gate G70 compares `plan_round` against a verbatim copy of the old planner across 8 schedules x
+  4 corpora x 3 seeds x 5 rounds, plus an allocation-free helper check.
+
+### Measured
+
+- Release profile delta (host load 55-80, no ABBA): 4.457B -> 4.272B instructions (-4.2%),
+  allocations unchanged.
+
 ## Unreleased — R70
 
 R70: `fit.plan_round` reads one per-id energy cache entry and inlines the cache-hit path.
