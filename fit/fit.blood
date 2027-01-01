@@ -44,6 +44,16 @@ priv struct Mark {
     priv ewma: f64,
 }
 
+/// One cached per-id fitness score, hit count and derived energy. `energy_hits` records the
+/// hit count `energy` was computed for, so a later hit bump invalidates it with one compare.
+@derive(Copy)
+priv struct EnergyEntry {
+    priv score: f64,
+    priv hits: u64,
+    priv energy: u32,
+    priv energy_hits: u64,
+}
+
 /// The selection state: a SplitMix64 stream derived from the campaign seed, per-parent hit
 /// counts, and per-semantic-bucket watermark observations. Selection consumes only this state
 /// and the corpus, so the selection sequence is a function of the seed alone.
@@ -53,10 +63,7 @@ pub struct Fit {
     priv hits: Vec<HitCount>,
     priv marks: Vec<Mark>,
     priv ids_cache: Vec<coag.corpus.Id>,
-    priv scores_cache: Vec<f64>,
-    priv hits_cache: Vec<u64>,
-    priv energy_cache: Vec<u32>,
-    priv energy_hits: Vec<u64>,
+    priv cache: Vec<EnergyEntry>,
     priv best_idx: u64,
     priv best_energy: u32,
     priv best_valid: bool,
@@ -76,10 +83,7 @@ pub fn Fit.new(seed: u64) -> Fit {
         hits: [],
         marks: [],
         ids_cache: [],
-        scores_cache: [],
-        hits_cache: [],
-        energy_cache: [],
-        energy_hits: [],
+        cache: [],
         best_idx: 0u64,
         best_energy: 0u32,
         best_valid: false,
@@ -313,11 +317,9 @@ priv fn bump_hit(mut f: Fit, id: coag.corpus.Id, times: u64) {
     }
     let j: u64 = coag.fit.id_pos_id(f.ids_cache.view_of(), id)
     if j < f.ids_cache.len() && f.ids_cache[j] == id {
-        if j < f.hits_cache.len() {
-            f.hits_cache[j] = total
-            if j < f.energy_hits.len() {
-                f.energy_hits[j] = total.saturating_sub(1u64)
-            }
+        if j < f.cache.len() {
+            f.cache[j].hits = total
+            f.cache[j].energy_hits = total.saturating_sub(1u64)
         }
         if f.best_idx == j { f.best_valid = false }
     }
@@ -353,27 +355,27 @@ pub fn coag.fit.record(mut f: Fit, pick: Pick, novelty: coag.cov.Novelty) {
     }
 }
 
+@inline(always)
 priv fn cached_energy(s: Schedule, mut f: Fit, i: u64, id: coag.corpus.Id) -> u32 {
-    let sc: f64 = if i < f.scores_cache.len() { f.scores_cache[i] } else { 0.0 }
-    let h: u64 = if i < f.hits_cache.len() { f.hits_cache[i] } else { f.hits_of(id) }
-    if i < f.energy_cache.len() && i < f.energy_hits.len() && f.energy_hits[i] == h {
-        return f.energy_cache[i]
+    if i < f.cache.len() {
+        let ent: EnergyEntry = f.cache[i]
+        if ent.energy_hits == ent.hits { return ent.energy }
+        let e: u32 = coag.fit.energy(s, ent.hits, ent.score)
+        f.cache[i].energy = e
+        f.cache[i].energy_hits = ent.hits
+        return e
     }
-    let e: u32 = coag.fit.energy(s, h, sc)
-    if i < f.energy_cache.len() {
-        f.energy_cache[i] = e
-        f.energy_hits[i] = h
-    }
-    e
+    let h: u64 = f.hits_of(id)
+    coag.fit.energy(s, h, 0.0)
 }
 
-priv fn max_energy_index(s: Schedule, mut f: Fit, ids: [coag.corpus.Id], scores: [f64]) -> u64 {
+priv fn max_energy_index(s: Schedule, mut f: Fit) -> u64 {
     if f.best_valid { return f.best_idx }
     let best_i: u64 = 0u64
     let best_e: u32 = 0u32
     let have: bool = false
-    for i in 0..ids.len() {
-        let e: u32 = coag.fit.cached_energy(s, mut f, i, ids[i])
+    for i in 0..f.cache.len() {
+        let e: u32 = coag.fit.cached_energy(s, mut f, i, f.ids_cache[i])
         if !have || e > best_e {
             best_i = i
             best_e = e
@@ -383,7 +385,6 @@ priv fn max_energy_index(s: Schedule, mut f: Fit, ids: [coag.corpus.Id], scores:
     f.best_idx = best_i
     f.best_energy = best_e
     f.best_valid = true
-    let _ = scores
     best_i
 }
 
@@ -457,26 +458,20 @@ priv fn sync_cache(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> boo
     let stale_store: bool = f.cache_valid && f.ids_cache.len() > 0u64 && (tag.0 != f.cache_tag_lo || tag.1 != f.cache_tag_hi)
     if !f.cache_valid || stale_store || f.cache_len != n || f.cache_edges != s.edges || f.cache_semantic != s.semantic {
         f.ids_cache = corp.ids()
-        f.scores_cache = []
-        f.hits_cache = []
-        f.energy_cache = []
-        f.energy_hits = []
+        f.cache = []
         for i in 0..f.ids_cache.len() {
             let sc: f64 = match corp.get(f.ids_cache[i]) {
                 .Some(rec) => record_score(s, rec),
                 .None => 0.0,
             }
-            f.scores_cache.push(sc)
             let h: u64 = f.hits_of(f.ids_cache[i])
-            f.hits_cache.push(h)
-            f.energy_cache.push(coag.fit.energy(s, h, sc))
-            f.energy_hits.push(h)
+            f.cache.push(EnergyEntry { score: sc, hits: h, energy: coag.fit.energy(s, h, sc), energy_hits: h })
         }
         let best_i: u64 = 0u64
         let best_e: u32 = 0u32
         let have: bool = false
-        for i in 0..f.energy_cache.len() {
-            let e: u32 = f.energy_cache[i]
+        for i in 0..f.cache.len() {
+            let e: u32 = f.cache[i].energy
             if !have || e > best_e {
                 best_i = i
                 best_e = e
@@ -510,7 +505,7 @@ priv fn select_synced(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> 
             f.rng.below(n)
         }
     } else {
-        max_energy_index(s, mut f, f.ids_cache.view_of(), f.scores_cache.view_of())
+        max_energy_index(s, mut f)
     }
 }
 
@@ -524,7 +519,12 @@ priv fn choose_index(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> u
     coag.fit.select_synced(mut f, s, corp)
 }
 
+@inline(always)
 priv fn energy_at(mut f: Fit, s: Schedule, idx: u64) -> u32 {
+    if idx < f.cache.len() {
+        let ent: EnergyEntry = f.cache[idx]
+        if ent.energy_hits == ent.hits { return ent.energy }
+    }
     let id: coag.corpus.Id = f.ids_cache[idx]
     coag.fit.cached_energy(s, mut f, idx, id)
 }

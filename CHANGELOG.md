@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — R70
+
+R70: `fit.plan_round` reads one per-id energy cache entry and inlines the cache-hit path.
+
+### Added
+
+- Gate G70: `plan_round` differential against a verbatim old-planner reference over all schedule
+  modes, corpus shapes and hit updates, plus an allocation-free round/cache-hit budget check.
+
+### Changed
+
+- `Fit` keeps one `Vec<EnergyEntry>` (score, hits, energy, energy_hits) instead of four parallel
+  vectors; `cached_energy` and `energy_at` fast paths are inline-always and share a single bounds
+  check, and `max_energy_index` scans the entry list directly. Outputs unchanged.
+
+### Measured
+
+- Release profile delta (host load 55-80, no ABBA): 4.457B -> 4.272B instructions (-4.2%;
+  1,114 -> 1,068 insns/exec), cycles 1.585B -> 1.555B (-1.9%, load-noisy); allocations unchanged
+  at 227.0K / 510.0 MiB.
+
 ## v0.3.9 — 2027-01-01
 
 R69: the coordinator's multi-worker fold reuses its scratch and commits through the shadow class.
