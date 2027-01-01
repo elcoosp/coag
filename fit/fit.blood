@@ -378,10 +378,10 @@ priv fn cached_energy(s: Schedule, mut f: Fit, i: u64, id: coag.corpus.Id) -> u3
     coag.fit.energy(s, h, 0.0)
 }
 
-/// Marks `j`'s cached energy stale and records the index for `refresh_stale`. Each index is
-/// listed at most once while it stays stale; when the list would run past twice the cache length
-/// it is rebuilt from the flags, so a caller that never enters `plan_round` cannot grow it without
-/// bound.
+/// Marks `j`'s cached energy stale and records the index for `refresh_stale`. Re-listing an index
+/// whose flag was already cleared is harmless (the refresh skips non-stale entries); when the list
+/// would run past twice the cache length it is rebuilt from the flags, so a caller that never
+/// enters `plan_round` cannot grow it without bound.
 priv fn mark_stale(mut f: Fit, j: u64) {
     if f.cache[j].stale { return }
     f.cache[j].stale = true
@@ -611,13 +611,6 @@ priv fn choose_index(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> u
         return std.u64.MAX
     }
     coag.fit.select_synced(mut f, s, corp)
-}
-
-@inline(always)
-priv fn energy_at(mut f: Fit, s: Schedule, idx: u64) -> u32 {
-    if idx < f.cache.len() && !f.cache[idx].stale { return f.cache[idx].energy }
-    let id: coag.corpus.Id = f.ids_cache[idx]
-    coag.fit.cached_energy(s, mut f, idx, id)
 }
 
 /// Plans one round's picks: appends each chosen parent's corpus index (or `std.u64.MAX` when

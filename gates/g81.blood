@@ -86,7 +86,7 @@ test "gate G81 every energy plan_round reports matches the refreshed hit count" 
             ids_hits[b] += 2u64
             rd += 1u64
         }
-        assert checked > 0u64
+        assert checked == rounds * 7u64
     }
 }
 
