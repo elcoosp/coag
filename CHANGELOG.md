@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased — R71
+
+R71: the multi-worker coordinator reuses one scratch buffer per worker across rounds.
+
+### Added
+
+- Gate G71: a fast-tape hostile target over 4,096 execs (many rounds, edge shapes, rejections and
+  failures) matches the serial campaign at 1, 4 and 8 workers on stats, ledger, corpus trajectory,
+  witnesses and `bt1_` tokens; a repeated 4-worker campaign is deterministic.
+
+### Changed
+
+- `WorkerScratch` keeps the per-worker slice `results`/`edges`/`used`/`failures` buffers, the
+  parent offsets, `ExecPool`, `mut_buf` and `coag.tape.Tape` across rounds; `worker_slice` clears
+  and reserves them instead of allocating and freeing per round. Outputs unchanged.
+
+### Measured
+
+- `blood profile --alloc` on the 4M-exec 4-worker campaign (load 62): allocations 227.0K → 24.0K,
+  bytes 510.0 MiB → 41.6 MiB (top site now the per-round parent arena at 30.9 MiB). Interleaved
+  release profile: instructions 4.36B → 4.19B, cycles 1.53B → 1.43B.
+
 ## v0.3.10 — 2027-01-01
 
 R70: the fit energy cache is one entry per corpus id.

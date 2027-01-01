@@ -71,6 +71,7 @@ rows:
   - id: R68 status: gated gate: G68 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67]  est_agent_days: 0.5  lane: campaign  # pooled failure in the pool, bulk edge append and direct arena used_append
   - id: R69 status: gated gate: G69 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68]  est_agent_days: 0.5  lane: campaign  # coordinator fold offsets, shadow merge and reused round buffers
   - id: R70 status: gated gate: G70 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69]  est_agent_days: 0.5  lane: fit  # plan_round single-entry energy cache and inline lookups
+  - id: R71 status: gated gate: G71 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70]  est_agent_days: 0.5  lane: campaign  # per-worker round scratch reuse
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1184,3 +1185,21 @@ old planner over a randomised matrix of all four schedule modes, explore ratios 
 decays, energy caps (including 0/1), edge/semantic weights, empty/small/varied corpora and
 between-round hit updates, round by round and on a post-round `next_at` probe; and the round
 plan plus cache-hit update stay allocation-free under `@budget(max_heap_allocs: 0)`.
+
+## R71 — per-worker round scratch reuse
+
+**Lane:** campaign (`campaign/campaign.blood`, `gates/g71.blood`, `evidence/R71.md`).
+
+R69/R70 left the per-round worker-slice churn at the top of `blood profile --alloc`: 227.0K
+allocations / 510.0 MiB on a 4M-exec 4-worker campaign, with `worker_slice`'s `results` (48 B ×
+15,616), `edges` and `used` buffers (8 B × 15,616 each) plus the arena growth reallocs and the
+per-worker `ExecPool`/fast tape dominating. R71 gives each worker a persistent `WorkerScratch`
+(result/edge/used/failure vectors, parent offsets, `ExecPool`, `mut_buf`, fast tape) that lives
+across rounds; `worker_slice` clears and reserves it instead of allocating and freeing per round,
+and the coordinator returns the result buffers to the same scratch after folding. Counts,
+trajectories, witnesses and `FailureId`s stay bit-identical.
+
+**Gate G71** — `blood test --release -k 'gate G71'`: a fast-tape hostile target (varied edge
+lists, rejections, periodic failures) over 4,096 execs (many reused rounds) matches the serial
+campaign at 1, 4 and 8 workers on stats, ledger, corpus trajectory, witnesses and `bt1_` tokens;
+a repeated 4-worker campaign over 2,048 execs replays identically.
