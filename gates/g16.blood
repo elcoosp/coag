@@ -160,7 +160,7 @@ test "gate G16 grammar campaign finds, shrinks and replays the JSON mutant" {
                         seed: 0xC0A9_0016u64,
                         workers: 2u64,
                         max_execs: 600u64,
-                        stop_on_failure: true,
+                        stop_on_failure: false,
                         corpus: coag.corpus.Options { dir: "/g16-corpus", max_entries: 256u64 },
                         exec_timeout_ns: 60_000_000_000u64,
                     }
