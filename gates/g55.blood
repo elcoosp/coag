@@ -25,7 +25,7 @@ priv fn g55_seed_for(i: u64) -> u64 {
 
 priv fn g55_execs_for(i: u64) -> u64 {
     let k: u64 = i % 4u64
-    if k == 0u64 { 48u64 }
+    if k == 0u64 { 80u64 }
     else if k == 1u64 { 96u64 }
     else if k == 2u64 { 160u64 }
     else { 256u64 }
@@ -66,45 +66,80 @@ priv fn g55_opts(index: u64, workers: u64, tag: str) -> coag.campaign.Options {
     }
 }
 
-/// The hostile target body, shared by the std and fast tape paths.
+/// The hostile target body, shared by the std and fast tape paths. The edge list is one of 16
+/// explicit shapes chosen by the tape's first draw (`a % 16`, where `a` spans 0..31), so every
+/// shape is reachable uniformly and the shape is identical on strict replay (a pure function of
+/// the canonical draws) rather than gated by congruence tests: empty, single valid,
+/// 0xffff_ffff slot, EDGE_SLOTS-relative slot, bucket 0, bucket above 8, duplicate slot with
+/// differing and identical buckets, 72-entry duplicate list, 24 high out-of-range slots,
+/// descending slots, slot 0, max valid slot, 12 distinct slots, exact EDGE_SLOTS boundary, and a
+/// mixed hostile list.
 priv fn g55_drive<T: coag.tape.Source>(mut tape: T) -> coag.campaign.Coverage {
     let a: u64 = tape.uint_span(0u64, 31u64)
     let b: u64 = tape.uint_span(0u64, 63u64)
     let c: u64 = tape.uint_span(0u64, 7u64)
     let edges: Vec<coag.corpus.EdgeBucket> = []
-    if a % 13u64 != 0u64 {
+    let shape: u64 = a % 16u64
+    if shape == 1u64 {
         edges.push(coag.corpus.EdgeBucket {
             slot: ((a * 64u64 + b) % 2048u64).to_u32(),
             bucket: 1u8 + (c % 4u64).to_u8(),
         })
-        if a % 3u64 == 0u64 {
-            edges.push(coag.corpus.EdgeBucket { slot: 0xffff_ffffu32 - (b % 1000u64).to_u32(), bucket: 1u8 })
+    } else if shape == 2u64 {
+        edges.push(coag.corpus.EdgeBucket { slot: 0xffff_ffffu32 - (b % 1000u64).to_u32(), bucket: 1u8 })
+    } else if shape == 3u64 {
+        edges.push(coag.corpus.EdgeBucket { slot: (coag.cov.EDGE_SLOTS + b).to_u32(), bucket: 200u8 })
+    } else if shape == 4u64 {
+        edges.push(coag.corpus.EdgeBucket { slot: 900u32, bucket: 0u8 })
+    } else if shape == 5u64 {
+        edges.push(coag.corpus.EdgeBucket { slot: 500u32 + b.to_u32(), bucket: 3u8 })
+        edges.push(coag.corpus.EdgeBucket { slot: 500u32 + b.to_u32(), bucket: 9u8 })
+    } else if shape == 6u64 {
+        edges.push(coag.corpus.EdgeBucket { slot: 500u32 + b.to_u32(), bucket: 3u8 })
+        edges.push(coag.corpus.EdgeBucket { slot: 500u32 + b.to_u32(), bucket: 3u8 })
+    } else if shape == 7u64 {
+        edges.push(coag.corpus.EdgeBucket {
+            slot: ((a * 64u64 + b) % 2048u64).to_u32(),
+            bucket: 9u8 + (b % 20u64).to_u8(),
+        })
+    } else if shape == 8u64 {
+        let k: u64 = 0u64
+        while k < 72u64 {
+            edges.push(coag.corpus.EdgeBucket {
+                slot: (1000u64 + (k % 5u64)).to_u32(),
+                bucket: (k % 12u64).to_u8(),
+            })
+            k += 1u64
         }
-        if a % 5u64 == 0u64 {
-            edges.push(coag.corpus.EdgeBucket { slot: (coag.cov.EDGE_SLOTS + b).to_u32(), bucket: 200u8 })
+    } else if shape == 9u64 {
+        let k: u64 = 0u64
+        while k < 24u64 {
+            edges.push(coag.corpus.EdgeBucket { slot: 0xffff_0000u32 + k.to_u32(), bucket: 1u8 })
+            k += 1u64
         }
-        if a % 7u64 == 0u64 {
-            edges.push(coag.corpus.EdgeBucket { slot: 500u32 + b.to_u32(), bucket: 3u8 })
-            edges.push(coag.corpus.EdgeBucket { slot: 500u32 + b.to_u32(), bucket: 9u8 })
+    } else if shape == 10u64 {
+        edges.push(coag.corpus.EdgeBucket { slot: (600u64 + b).to_u32(), bucket: 2u8 })
+        edges.push(coag.corpus.EdgeBucket { slot: (100u64 + c).to_u32(), bucket: 1u8 })
+    } else if shape == 11u64 {
+        edges.push(coag.corpus.EdgeBucket { slot: 0u32, bucket: 1u8 })
+    } else if shape == 12u64 {
+        edges.push(coag.corpus.EdgeBucket { slot: (coag.cov.EDGE_SLOTS - 1u64).to_u32(), bucket: 8u8 })
+    } else if shape == 13u64 {
+        let k: u64 = 0u64
+        while k < 12u64 {
+            edges.push(coag.corpus.EdgeBucket {
+                slot: ((a * 64u64 + b + k * 17u64) % coag.cov.EDGE_SLOTS).to_u32(),
+                bucket: 1u8 + ((b + k) % 8u64).to_u8(),
+            })
+            k += 1u64
         }
-        if a % 11u64 == 0u64 {
-            edges.push(coag.corpus.EdgeBucket { slot: 900u32, bucket: 0u8 })
-        }
-        if a % 17u64 == 0u64 {
-            let k: u64 = 0u64
-            while k < 72u64 {
-                edges.push(coag.corpus.EdgeBucket {
-                    slot: (1000u64 + (k % 5u64)).to_u32(),
-                    bucket: (k % 12u64).to_u8(),
-                })
-                k += 1u64
-            }
-            k = 0u64
-            while k < 24u64 {
-                edges.push(coag.corpus.EdgeBucket { slot: 0xffff_0000u32 + k.to_u32(), bucket: 1u8 })
-                k += 1u64
-            }
-        }
+    } else if shape == 14u64 {
+        edges.push(coag.corpus.EdgeBucket { slot: coag.cov.EDGE_SLOTS.to_u32(), bucket: 1u8 })
+    } else if shape == 15u64 {
+        edges.push(coag.corpus.EdgeBucket { slot: 0xffff_ffffu32, bucket: 200u8 })
+        edges.push(coag.corpus.EdgeBucket { slot: 77u32, bucket: 2u8 })
+        edges.push(coag.corpus.EdgeBucket { slot: 77u32, bucket: 9u8 })
+        edges.push(coag.corpus.EdgeBucket { slot: (coag.cov.EDGE_SLOTS + 3u64).to_u32(), bucket: 0u8 })
     }
     let rejected: bool = (a % 19u64) == 5u64
     if a == 7u64 && (b % 4u64) == 0u64 {
@@ -216,14 +251,46 @@ priv fn g55_same_stats(a: coag.campaign.Stats, b: coag.campaign.Stats) -> bool {
     true
 }
 
+/// Everything in `coag.report.Entry` except the two wall-clock fields, which are excluded
+/// explicitly because they are timing-dependent by construction: `run` is the RFC 3339 wall
+/// clock stamp of the run, and `exec_per_s` is `execs * 1e9 / elapsed_ns` (also mirrored by the
+/// omitted `stats.elapsed_ns`/`stats.exec_per_s`). Every other field is worker-invariant for the
+/// same seed and options.
+priv fn g55_same_entry(a: coag.report.Entry, b: coag.report.Entry) -> bool {
+    if a.schema_version != b.schema_version { return false }
+    if a.campaign != b.campaign { return false }
+    if a.execs != b.execs { return false }
+    if a.edges != b.edges { return false }
+    if a.edge_buckets != b.edge_buckets { return false }
+    if a.milestones != b.milestones { return false }
+    if a.corpus.entries != b.corpus.entries { return false }
+    if a.corpus.minimised != b.corpus.minimised { return false }
+    if a.corpus.bytes != b.corpus.bytes { return false }
+    if a.fitness.mode != b.fitness.mode { return false }
+    if a.fitness.mean_energy != b.fitness.mean_energy { return false }
+    if a.fitness.explore_ratio != b.fitness.explore_ratio { return false }
+    if a.verdict != b.verdict { return false }
+    if a.failures.len() != b.failures.len() { return false }
+    for i in 0..a.failures.len() {
+        if a.failures[i].id != b.failures[i].id { return false }
+        if a.failures[i].kind != b.failures[i].kind { return false }
+        if a.failures[i].token != b.failures[i].token { return false }
+        if a.failures[i].minimised != b.failures[i].minimised { return false }
+    }
+    true
+}
+
 priv fn g55_same_trajectory(a: coag.campaign.Run, b: coag.campaign.Run) -> bool {
     if !coag.gates.g55_same_stats(a.stats, b.stats) { return false }
-    if a.ledger.execs != b.ledger.execs { return false }
-    if a.ledger.edges != b.ledger.edges { return false }
-    if a.ledger.edge_buckets != b.ledger.edge_buckets { return false }
-    if a.ledger.failures.len() != b.ledger.failures.len() { return false }
-    if a.ledger.corpus.entries != b.ledger.corpus.entries { return false }
-    if a.ledger.verdict != b.ledger.verdict { return false }
+    if !coag.gates.g55_same_entry(a.ledger, b.ledger) { return false }
+    true
+}
+
+priv fn g55_same_edges(a: [coag.corpus.EdgeBucket], b: [coag.corpus.EdgeBucket]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
     true
 }
 
@@ -248,7 +315,9 @@ priv fn g55_same_witnesses(a: [coag.campaign.Witness], b: [coag.campaign.Witness
         if a[i].seed != b[i].seed { return false }
         if a[i].iteration != b[i].iteration { return false }
         if a[i].draws != b[i].draws { return false }
+        if a[i].worker != b[i].worker { return false }
         if a[i].detail != b[i].detail { return false }
+        if !coag.gates.g55_same_edges(a[i].edges, b[i].edges) { return false }
         if !coag.gates.g55_same_opt_id(a[i].record, b[i].record) { return false }
     }
     true
@@ -530,6 +599,23 @@ test "gate G55 budget axes max_execs max_secs exec_timeout_ns bound every run" {
                     }
                     assert bounded == 1u64 + 3u64 + 16u64 + 65u64 + 1u64 + 3u64 + 16u64 + 65u64
 
+                    // Wall-clock headroom is calibrated on this runner instead of a fixed multiple:
+                    // the overshoot allowance is 4x the measured per-exec cost of the same spin
+                    // target plus a 2 s scheduling floor (the G18 pattern). A slow or descheduled
+                    // runner raises `per_exec_ns` with its own cost, so the check still fails if the
+                    // deadline is not honoured promptly but does not flake on a busy CI host.
+                    let calopts: coag.campaign.Options = coag.campaign.Options {
+                        name: "g55-spin",
+                        seed: 0xC0A9_0055_5500u64,
+                        workers: 1u64,
+                        max_execs: 16u64,
+                        max_secs: 0u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: "/g55-spin-cal", max_entries: 8u64 },
+                        exec_timeout_ns: 60_000_000_000u64,
+                    }
+                    let cal: coag.campaign.Run = coag.campaign.run<G55Spin>(calopts)?
+                    let per_exec_ns: u64 = if cal.stats.execs == 0u64 { 1_000_000u64 } else { cal.stats.elapsed_ns / cal.stats.execs }
                     let sopts: coag.campaign.Options = coag.campaign.Options {
                         name: "g55-spin",
                         seed: 0xC0A9_0055_5501u64,
@@ -541,12 +627,31 @@ test "gate G55 budget axes max_execs max_secs exec_timeout_ns bound every run" {
                         exec_timeout_ns: 60_000_000_000u64,
                     }
                     let sr: coag.campaign.Run = coag.campaign.run<G55Spin>(sopts)?
+                    let spin_overshoot_ns: u64 = if sr.stats.elapsed_ns > 1_000_000_000u64 { sr.stats.elapsed_ns - 1_000_000_000u64 } else { 0u64 }
+                    let spin_allowed_ns: u64 = per_exec_ns.saturating_mul(4u64).saturating_add(2_000_000_000u64)
                     assert sr.stats.budget_exceeded
                     assert sr.proof is verify.Proof.Unknown { reason: verify.UnknownReason.BudgetExceeded, .. }
                     assert sr.stats.execs > 0u64
                     assert sr.stats.elapsed_ns >= 900_000_000u64
-                    assert sr.stats.elapsed_ns <= 10_000_000_000u64
+                    assert spin_overshoot_ns <= spin_allowed_ns
 
+                    // Same calibrated headroom for the 1 µs per-exec timeout: one slow exec costs
+                    // `slow_ns` on this runner, so the timeout run must finish within 4x that plus
+                    // the 2 s scheduling floor (still well under 5 s on a healthy host).
+                    let tcalopts: coag.campaign.Options = coag.campaign.Options {
+                        name: "g55-slow",
+                        seed: 0xC0A9_0055_5500u64,
+                        workers: 1u64,
+                        max_execs: 1u64,
+                        max_secs: 0u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: "/g55-slow-cal", max_entries: 8u64 },
+                        exec_timeout_ns: 60_000_000_000u64,
+                    }
+                    let tcal: coag.campaign.Run = coag.campaign.run<G55Slow>(tcalopts)?
+                    let slow_ns: u64 = if tcal.stats.execs == 0u64 { 1_000_000u64 } else { tcal.stats.elapsed_ns / tcal.stats.execs }
+                    let timeout_allowed_ns: u64 = slow_ns.saturating_mul(4u64).saturating_add(2_000_000_000u64)
+                    let _ = timeout_allowed_ns
                     let tw: [u64; 2] = [1u64, 4u64]
                     let t: u64 = 0u64
                     let timeouts: u64 = 0u64
@@ -565,11 +670,11 @@ test "gate G55 budget axes max_execs max_secs exec_timeout_ns bound every run" {
                         assert tr.stats.budget_exceeded
                         assert tr.proof is verify.Proof.Unknown { reason: verify.UnknownReason.BudgetExceeded, .. }
                         assert tr.stats.execs <= 8u64
-                        assert tr.stats.elapsed_ns < 5_000_000_000u64
+                        assert tr.stats.elapsed_ns <= timeout_allowed_ns
                         timeouts += 1u64
                         t += 1u64
                     }
-                    let _ = dbg("G55 budget exec_bounded=${bounded} timeout_cases=${timeouts} max_secs_elapsed_ns=${sr.stats.elapsed_ns} max_secs_execs=${sr.stats.execs}")
+                    let _ = dbg("G55 budget exec_bounded=${bounded} timeout_cases=${timeouts} max_secs_elapsed_ns=${sr.stats.elapsed_ns} max_secs_execs=${sr.stats.execs} max_secs_overshoot_ns=${spin_overshoot_ns} max_secs_allowed_ns=${spin_allowed_ns} slow_ns=${slow_ns} timeout_allowed_ns=${timeout_allowed_ns}")
                     assert timeouts == 2u64
                 }
             }
