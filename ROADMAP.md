@@ -73,6 +73,7 @@ rows:
   - id: R70 status: gated gate: G70 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69]  est_agent_days: 0.5  lane: fit  # plan_round single-entry energy cache and inline lookups
   - id: R71 status: gated gate: G71 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70]  est_agent_days: 0.5  lane: campaign  # per-worker round scratch reuse
   - id: R72 status: gated gate: G72 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71]  est_agent_days: 0.5  lane: campaign  # parent arena swap and reused corpus id buffer
+  - id: R73 status: gated gate: G73 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71, R72]  est_agent_days: 0.5  lane: campaign  # worker-side coverage prefilter and derived trial specs
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1226,3 +1227,23 @@ records, witnesses, `FailureId`s and trajectories stay bit-identical.
 hostile target over 4,096 execs matches the std-tape campaign at 1, 4 and 8 workers on stats,
 ledger, corpus ids, witnesses, `bt1_` tokens and strict replays, with a repeated 4-worker
 determinism check.
+
+## R73 — worker-side coverage prefilter and derived trial specs
+
+**Lane:** campaign (`campaign/campaign.blood`, `gates/g73.blood`, `evidence/R73.md`).
+
+R70's sampled profile showed workers parked most of the time; a release round-level phase split
+on the 4M-exec 4-worker campaign showed the wall is 57% worker phase and 43% serial coordinator
+(plan 17%, fold 18%, setup 6%, post 2%). The fold almost never needs the payload: on the
+campaign, 39 novel edges are discovered across 4M trials. R73 gives each worker a round-start
+snapshot of the shadow class mask (resynced only after a round that raised a class) and has
+the slice helpers drop a passing trial's edge and used-draw payload when no edge can raise that
+mask and the trial did not fail — the coordinator fold then sees only candidates that could
+change coverage. The round setup also stops materialising a `TrialSpec` per trial: the picks
+carry a cumulative trial span and the workers derive the same specs from a pick cursor.
+Counts, trajectories, witnesses, corpus ids and `FailureId`s stay bit-identical.
+
+**Gate G73** — `blood test --release -k 'gate G73'`: the G69 every-fold-branch hostile target
+plus a shape that raises the same slots' buckets across rounds, at 1, 4 and 8 workers and on the
+std tape, on stats, ledger, corpus ids, witnesses, `bt1_` tokens and strict replays; a repeated
+4-worker determinism check; and an allocation-free `@budget(max_heap_allocs: 0)` helper loop.

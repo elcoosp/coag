@@ -1,0 +1,288 @@
+namespace coag.gates
+
+// Gate G73 — R73 moves the coverage novelty prefilter into the workers. Each worker compares a
+// trial's candidate edges against a per-worker snapshot of the shadow class mask taken at round
+// start (synced only when the previous round raised a class) and, when no edge can raise the
+// round-start mask and the trial did not fail, drops its edge and used-draw payload before the
+// slice copy. The coordinator fold therefore only sees candidates that could possibly change
+// coverage; every other result folds as if its edge list were empty, which has always been the
+// same outcome (the mask only grows, so a candidate below the round-start mask can never rise).
+// This gate drives the hostile fold-shape target (empty, bucket-0, out-of-map, duplicate uniform,
+// rising uniform, mixed, duplicate mixed, >8-edge long lists, failures, rejections and a shape
+// that raises the same slot's bucket across many rounds so the snapshot resyncs), and proves the
+// campaign stays worker-independent at 1, 4 and 8 workers, matches the std-tape trajectory, and
+// replays every witness strictly to the same FailureId.
+
+priv fn g73_mix(a: u64, b: u64) -> u64 {
+    a.wrapping_mul(0x9E37_79B9_7F4A_7C15u64).wrapping_add(b)
+}
+
+/// Emits one candidate edge list for the fold-shape cycle at `iteration`; returns the rejected
+/// flag drawn from the same tape afterwards.
+priv fn g73_shape_edges<T: coag.tape.Source>(mut tape: T, iteration: u64, mut out: Vec<coag.corpus.EdgeBucket>) -> bool {
+    out.clear()
+    let kind: u64 = iteration % 7u64
+    let base: u64 = tape.uint_span(0u64, 63u64)
+    if kind == 1u64 {
+        out.push(coag.corpus.EdgeBucket { slot: base.to_u32(), bucket: 0u8 })
+        out.push(coag.corpus.EdgeBucket { slot: 70000u32, bucket: 3u8 })
+        out.push(coag.corpus.EdgeBucket { slot: base.to_u32(), bucket: 2u8 })
+    } else if kind == 2u64 {
+        let s: u32 = base.to_u32()
+        out.push(coag.corpus.EdgeBucket { slot: s, bucket: 2u8 })
+        out.push(coag.corpus.EdgeBucket { slot: s, bucket: 2u8 })
+        out.push(coag.corpus.EdgeBucket { slot: ((base + 1u64) % 64u64).to_u32(), bucket: 2u8 })
+    } else if kind == 3u64 {
+        let cls: u8 = (1u64 + base % 8u64).to_u8()
+        out.push(coag.corpus.EdgeBucket { slot: base.to_u32(), bucket: cls })
+        out.push(coag.corpus.EdgeBucket { slot: ((base + 5u64) % 64u64).to_u32(), bucket: cls })
+    } else if kind == 4u64 {
+        out.push(coag.corpus.EdgeBucket { slot: base.to_u32(), bucket: 1u8 })
+        out.push(coag.corpus.EdgeBucket { slot: base.to_u32(), bucket: 5u8 })
+        out.push(coag.corpus.EdgeBucket { slot: ((base + 3u64) % 64u64).to_u32(), bucket: 9u8 })
+    } else if kind == 5u64 {
+        let i: u64 = 0u64
+        let n: u64 = 12u64 + tape.uint_span(0u64, 3u64)
+        while i < n {
+            let slot: u32 = ((base + i) % 64u64).to_u32()
+            let cls: u8 = (1u64 + (i + iteration) % 9u64).to_u8()
+            out.push(coag.corpus.EdgeBucket { slot: slot, bucket: cls })
+            i += 1u64
+        }
+    } else if kind == 6u64 {
+        let s: u32 = base.to_u32()
+        out.push(coag.corpus.EdgeBucket { slot: s, bucket: 0u8 })
+        out.push(coag.corpus.EdgeBucket { slot: s, bucket: 2u8 })
+        out.push(coag.corpus.EdgeBucket { slot: s, bucket: 7u8 })
+        out.push(coag.corpus.EdgeBucket { slot: s, bucket: 1u8 })
+        out.push(coag.corpus.EdgeBucket { slot: ((base + 8u64) % 64u64).to_u32(), bucket: 4u8 })
+    }
+    tape.bool()
+}
+
+priv fn g73_hit<T: coag.tape.Source>(mut tape: T) -> bool {
+    let a: u64 = tape.uint_span(0u64, 7u64)
+    let _ = tape.uint_span(0u64, 7u64)
+    a <= 2u64
+}
+
+priv fn g73_fail_id() -> verify.FailureId {
+    verify.FailureId.in_suite("coag.gates", "g73_hit", verify.FailureKind.Custom("hit"))
+}
+
+@derive(Copy)
+priv struct G73ShapeFast {}
+impl coag.campaign.Target for G73ShapeFast {
+    fn name() -> str { "g73-shape" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g73_shape_edges<std.Tape>(mut tape, ctx.iteration, mut edges)
+        if coag.gates.g73_hit<std.Tape>(mut tape) {
+            return coag.campaign.Coverage { edges: edges, failure: Option.Some(coag.campaign.Failure { id: coag.gates.g73_fail_id(), detail: "g73 hit" }), rejected: rej }
+        }
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g73_shape_edges<std.Tape>(mut tape, ctx.iteration, mut pool.edges)
+        if coag.gates.g73_hit<std.Tape>(mut tape) {
+            pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g73_fail_id(), detail: "g73 hit" })
+            return coag.campaign.PooledCoverage { rejected: rej }
+        }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
+    }
+    fn fast_tape() -> bool { true }
+    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g73_shape_edges<coag.tape.Tape>(mut tape, ctx.iteration, mut edges)
+        if coag.gates.g73_hit<coag.tape.Tape>(mut tape) {
+            return coag.campaign.Coverage { edges: edges, failure: Option.Some(coag.campaign.Failure { id: coag.gates.g73_fail_id(), detail: "g73 hit" }), rejected: rej }
+        }
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g73_shape_edges<coag.tape.Tape>(mut tape, ctx.iteration, mut pool.edges)
+        if coag.gates.g73_hit<coag.tape.Tape>(mut tape) {
+            pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g73_fail_id(), detail: "g73 hit" })
+            return coag.campaign.PooledCoverage { rejected: rej }
+        }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
+    }
+}
+
+@derive(Copy)
+priv struct G73ShapeStd {}
+impl coag.campaign.Target for G73ShapeStd {
+    fn name() -> str { "g73-shape" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let rej: bool = coag.gates.g73_shape_edges<std.Tape>(mut tape, ctx.iteration, mut edges)
+        if coag.gates.g73_hit<std.Tape>(mut tape) {
+            return coag.campaign.Coverage { edges: edges, failure: Option.Some(coag.campaign.Failure { id: coag.gates.g73_fail_id(), detail: "g73 hit" }), rejected: rej }
+        }
+        coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
+    }
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+        let rej: bool = coag.gates.g73_shape_edges<std.Tape>(mut tape, ctx.iteration, mut pool.edges)
+        if coag.gates.g73_hit<std.Tape>(mut tape) {
+            pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g73_fail_id(), detail: "g73 hit" })
+            return coag.campaign.PooledCoverage { rejected: rej }
+        }
+        pool.failure = Option.None
+        coag.campaign.PooledCoverage { rejected: rej }
+    }
+}
+
+priv fn g73_opts(workers: u64, dir: str, execs: u64) -> coag.campaign.Options {
+    coag.campaign.Options {
+        name: "g73-shape",
+        seed: 0xC0A9_0069u64,
+        workers: workers,
+        max_execs: execs,
+        max_secs: 0u64,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 128u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+}
+
+priv fn g73_same_trajectory(a: coag.campaign.Run, b: coag.campaign.Run) -> bool {
+    if a.stats.execs != b.stats.execs { return false }
+    if a.stats.accepted != b.stats.accepted { return false }
+    if a.stats.rejected != b.stats.rejected { return false }
+    if a.stats.failures != b.stats.failures { return false }
+    if a.stats.recorded != b.stats.recorded { return false }
+    if a.stats.replayed != b.stats.replayed { return false }
+    if a.stats.drifts != b.stats.drifts { return false }
+    if a.stats.novel_edges != b.stats.novel_edges { return false }
+    if a.stats.corpus_before != b.stats.corpus_before { return false }
+    if a.stats.corpus_after != b.stats.corpus_after { return false }
+    if a.ledger.edges != b.ledger.edges { return false }
+    if a.ledger.edge_buckets != b.ledger.edge_buckets { return false }
+    if a.ledger.corpus.entries != b.ledger.corpus.entries { return false }
+    if a.ledger.verdict != b.ledger.verdict { return false }
+    true
+}
+
+priv fn g73_corpus_ids(dir: str) -> Vec<coag.corpus.Id> needs { std.sys.Fs } fails { coag.corpus.Error } {
+    let opts: coag.corpus.Options = coag.corpus.Options { dir: dir.clone(), max_entries: 128u64 }
+    let s: coag.corpus.Store = coag.corpus.Store.open(opts)?
+    s.ids()
+}
+
+priv fn g73_same_witnesses(a: [coag.campaign.Witness], b: [coag.campaign.Witness]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].id != b[i].id || a[i].token != b[i].token || a[i].draws != b[i].draws { return false }
+        if a[i].seed != b[i].seed || a[i].iteration != b[i].iteration { return false }
+        if a[i].edges != b[i].edges { return false }
+    }
+    true
+}
+
+test "gate G73 fold merge matches the serial campaign across every edge shape at 1, 4 and 8 workers" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let execs: u64 = 1024u64
+                    let f1: coag.campaign.Run = coag.campaign.run<G73ShapeFast>(coag.gates.g73_opts(1u64, "/g73-f1", execs))?
+                    let f4: coag.campaign.Run = coag.campaign.run<G73ShapeFast>(coag.gates.g73_opts(4u64, "/g73-f4", execs))?
+                    let f8: coag.campaign.Run = coag.campaign.run<G73ShapeFast>(coag.gates.g73_opts(8u64, "/g73-f8", execs))?
+                    let s4: coag.campaign.Run = coag.campaign.run<G73ShapeStd>(coag.gates.g73_opts(4u64, "/g73-s4", execs))?
+                    assert f1.stats.execs == execs
+                    assert f4.stats.execs == execs
+                    assert f8.stats.execs == execs
+                    assert s4.stats.execs == execs
+                    assert f1.stats.novel_edges > 0u64
+                    assert f1.stats.recorded > 0u64
+                    assert f1.stats.rejected > 0u64
+                    assert f1.stats.accepted > 0u64
+                    assert f1.stats.failures > 0u64
+                    assert f1.ledger.verdict == "Violated"
+                    assert coag.gates.g73_same_trajectory(f1, f4)
+                    assert coag.gates.g73_same_trajectory(f1, f8)
+                    assert coag.gates.g73_same_trajectory(f1, s4)
+                    assert coag.gates.g73_same_witnesses(f1.failures.view_of(), f4.failures.view_of())
+                    assert coag.gates.g73_same_witnesses(f1.failures.view_of(), f8.failures.view_of())
+                    assert coag.gates.g73_same_witnesses(f1.failures.view_of(), s4.failures.view_of())
+                    assert coag.gates.g73_corpus_ids("/g73-f1")? == coag.gates.g73_corpus_ids("/g73-f4")?
+                    assert coag.gates.g73_corpus_ids("/g73-f1")? == coag.gates.g73_corpus_ids("/g73-f8")?
+                    assert coag.gates.g73_corpus_ids("/g73-f1")? == coag.gates.g73_corpus_ids("/g73-s4")?
+                    assert coag.gates.g73_corpus_ids("/g73-f1")?.len() == f4.stats.corpus_after
+                    let wi: u64 = 0u64
+                    while wi < f8.failures.len() {
+                        let w_id: verify.FailureId = f8.failures[wi].id.clone()
+                        let w_token: str = f8.failures[wi].token.clone()
+                        let w_seed: u64 = f8.failures[wi].seed
+                        let w_iter: u64 = f8.failures[wi].iteration
+                        let w_draws: Vec<u64> = f8.failures[wi].draws.clone()
+                        assert std.text.starts_with(w_token, "bt1_")
+                        let st: std.Tape = std.Tape.replaying_strict(w_draws)
+                        let sc: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: w_iter, seed: w_seed }
+                        let scov: coag.campaign.Coverage = coag.gates.G73ShapeStd.run(mut st, mut sc)
+                        match scov.failure {
+                            .Some(f) => assert f.id == w_id,
+                            .None => assert false,
+                        }
+                        assert std.tape.check_exact(st) is .None
+                        assert std.Tape.used_draws(st) == w_draws
+                        wi += 1u64
+                    }
+                    assert wi == f8.failures.len()
+                }
+            }
+        }
+    }
+}
+
+test "gate G73 four-worker fold over every edge shape is deterministic across fresh runs" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let a: coag.campaign.Run = coag.campaign.run<G73ShapeFast>(coag.gates.g73_opts(4u64, "/g73-da", 192u64))?
+                    let b: coag.campaign.Run = coag.campaign.run<G73ShapeFast>(coag.gates.g73_opts(4u64, "/g73-db", 192u64))?
+                    assert a.stats.execs == 192u64
+                    assert b.stats.execs == 192u64
+                    assert coag.gates.g73_same_trajectory(a, b)
+                    assert coag.gates.g73_same_witnesses(a.failures.view_of(), b.failures.view_of())
+                    assert a.stats.novel_edges > 0u64
+                    assert a.stats.failures > 0u64
+                    assert coag.gates.g73_corpus_ids("/g73-da")? == coag.gates.g73_corpus_ids("/g73-db")?
+                }
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn g73_hot_read(mut t: coag.tape.Tape, base: [u64], widths: [u64], off: u64, index: u64, mut out: Vec<u64>) -> u64 {
+    let seed: u64 = std.rand.splitmix_word(0xA5A5_0069u64, index + 1u64)
+    let state: u64 = std.rand.splitmix_word(seed ^ 0x9E37_79B9_7F4A_7C15u64, index + 1u64)
+    let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(base, widths, true, state, index % 4u64, index / 4u64, [])
+    t.replay_mutated(off, base.len(), plan.len, plan.at, plan.value)
+    let h: u64 = if plan.len > 0u64 { t.pick(16u64) } else { 0u64 }
+    let n: u64 = t.used_append(mut out)
+    h ^ n ^ plan.len ^ plan.at ^ plan.value
+}
+
+test "gate G73 arena read, used-draw append and mutation helpers stay allocation-free" {
+    let base: Vec<u64> = [5u64, 6u64, 7u64, 8u64, 9u64]
+    let widths: Vec<u64> = [8u64, 8u64, 8u64, 16u64, 16u64]
+    let arena: Vec<u64> = [101u64]
+    for x in base.view_of() { arena.push(x) }
+    let t: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
+    t.replay_arena(move arena)
+    let out: Vec<u64> = Vec.with_capacity(4096u64)
+    let h: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 96u64 {
+        let v: u64 = coag.gates.g73_hot_read(mut t, base.view_of(), widths.view_of(), 1u64, i, mut out)
+        h = g73_mix(h, v)
+        i += 1u64
+    }
+    assert h != 0u64
+    assert out.len() > 0u64
+}
