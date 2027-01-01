@@ -25,7 +25,7 @@ unchecked normalisation obligation recorded so the spec is honest.
 | H-NC-1 | `decode` ignores the `kind` byte (any `u8`) | `corpus/corpus.blood` `decode` | accepted; reserved kinds 1/3 remain wire values; invariant COR-02 covers only fail-closed on malformed headers |
 | H-NC-2 | `decode` ignores the `flags` byte and never checks it against the presence of spans/tags/edges/failure | `corpus/corpus.blood` `decode` | accepted; re-encode recomputes canonical flags |
 | H-NC-3 | `decode` does not require `tags` or `edges` to be sorted, and `encode` writes them in caller order | `corpus/corpus.blood` `encode`/`decode` | accepted; canonical-form guarantee is limited to encoder-produced records |
-| H-NC-4 | `encode`/`encode_into` truncate counts wider than the COG1 fields (`to_u32`/`to_u16`) with no failure surface | `corpus/corpus.blood` `encode_into` | `Store.put` validates widths and rejects with `Error.Corrupt`; the bare `encode` path is total and truncating (open finding F-01 in `evidence/G39.md`) |
+| H-NC-4 | **closed in R76**: `encode`/`encode_into` used to truncate counts wider than the COG1 fields (`to_u32`/`to_u16`) with no failure surface | `corpus/corpus.blood` `encode_into` | no longer a hole: the width guard moved into the encoder (`coag.corpus.fits_widths`), and `encode`, `encode_into`, `record_id` and `Store.put` all fail `Error.Corrupt` on an out-of-width record (invariant COR-09, gate G76) |
 | H-NC-5 | `id_of` returns BLAKE3 of the empty string for a buffer of ≤16 bytes instead of failing | `corpus/corpus.blood` `id_of` | total by design; only `encode` output is a valid input |
 | H-NC-6 | `decode` accepts spans with `len_slot`/`start` up to `draws.len()` but does not validate that later edits keep the span consistent | upstream `std.tape.Span` contract | upstream-owned; `ShrinkCursor` rejects drifted candidates |
 
@@ -87,7 +87,7 @@ Every assumption below is owned by an upstream package and is pinned by version/
 - **ReachTracker milestone wiring into the campaign** — `EdgeMap.finish` populates only the edge half
   today; the semantic term is exercised by unit tests and the `Fit` invariants, not by a campaign target.
 
-## 6. Open findings from the R39 audit (not fixed in R39 — no runtime change)
+## 6. Findings from the R39 audit (F-01 closed in R76; F-02 and F-03 open)
 
 | finding | detail | invariant affected |
 |---|---|---|
@@ -95,6 +95,6 @@ Every assumption below is owned by an upstream package and is pinned by version/
 | F-02 | `decode` accepts any `kind`/`flags` byte and unsorted `tags`/`edges`, so "canonical record" is an encoder property only | COR-02, COR-01 (documented as H-NC-1..3) |
 | F-03 | T4 rows are 37 of 47 invariants (7 T0, 3 T2, 37 T4; R58 raised RPT-04/RPT-05 with exhaustive small-domain proofs and R76 added COR-09); the strongest current enforcement is targeted tests, not model-checking or SMT. Tiers are honest, not aspirational. | all T4 rows |
 
-No invariant in `inv.json` is asserted false by the current tree; the three findings above are
-over-claims that the audit narrowed rather than failures of a checked invariant (see
-`evidence/G39.md` for the raw analysis).
+No invariant in `inv.json` is asserted false by the current tree. F-01 was a real silent-truncation
+defect and is now fixed (R76); F-02 and F-03 are over-claims the audit narrowed to what the tree
+checks (see `evidence/G39.md` for the raw analysis).
