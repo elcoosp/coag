@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+R62: adversarial campaign soak across the fast-tape paths (gate G55).
+
+### Added
+
+- `gates/g55.blood` (4 tests): randomised 1/4/8-worker campaign soak over the std tape, the
+  coag fast tape and the multi-worker slice arena override with a hostile target; budget-axis
+  bounds; hostile-store integrity; random corpus id order/uniqueness/idempotent puts.
+
 ## v0.3.3 — 2026-01-01
 
 R59 + R61: the timing gates are host-relative so CI passes on slow shared runners.
