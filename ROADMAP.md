@@ -65,6 +65,7 @@ rows:
   - id: R52 status: gated gate: G52 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50]  est_agent_days: 0.5  lane: campaign  # mutation operator cost audit: inline-always, bit-identical differential guard
   - id: R53 status: gated gate: G53 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52]  est_agent_days: 0.5  lane: campaign  # override-in-place fast replay: parent arena + read-time mutation override
   - id: R54 status: gated gate: G54 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53]  est_agent_days: 0.5  lane: campaign  # arena override on the multi-worker fast slices
+  - id: R62 status: gated gate: G55 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54]  est_agent_days: 0.5  lane: campaign  # adversarial campaign soak across the fast-tape paths
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1054,3 +1055,21 @@ arena override matches the copy-then-mutate slice path on a 9,216-trial randomis
 corpus across every mutation class and width; the slice arena is read-only after build; the plan +
 override helper is allocation-free; and witnesses, `FailureId`s, `bt1_` tokens and corpus trajectory
 match at 1/4/8 workers.
+
+## R62 — adversarial campaign soak across the fast-tape paths
+
+**Depends:** R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54. **Est:** 0.5 agent-day.
+**Lane:** campaign (`gates/g55.blood`, `evidence/R62.md`).
+
+A long randomised soak of the campaign across the std tape, the coag fast tape and the multi-worker
+slice arena override at 1, 4 and 8 workers. Seeds, `max_execs`, corpus `max_entries`,
+`stop_on_failure` and fitness mode vary per case while a hostile target emits out-of-range slots,
+buckets above 8, bucket 0, duplicate and empty edge lists, long failure details and rejected trials.
+Every campaign asserts worker-independent failure sets/stats/corpus trajectory (CAM-03), strict
+witness replay and `bt1_` decode (CAM-02), tape-only nondeterminism (CAM-04), budget-axis bounds
+(CAM-05), hostile-output containment (CAM-06) and corpus id order/uniqueness/idempotent puts
+(COR-04, COR-05).
+
+**Gate G55** — `blood test -k 'gate G55'`: 54 soak campaigns (6,672 execs, 204 witnesses, 219
+rejected, zero drifts), 12 hostile-store runs, budget-axis runs for `max_execs`/`max_secs`/
+`exec_timeout_ns`, and 6 randomised corpus stores (280 puts, 100 full rejections).
