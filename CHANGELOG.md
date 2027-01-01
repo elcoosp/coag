@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.3.9 — 2027-01-01
+
+R69: the coordinator's multi-worker fold reuses its scratch and commits through the shadow class.
+
+### Changed
+
+- `TrialResult` drops `edge_lo`/`used_lo` (48 bytes; offsets derived per slice), the multi-worker
+  fold commits short candidates through the 1-worker shadow-class check and long ones through
+  `shadow_commit_large` (`commit_candidate` removed), and the round scratch
+  (`specs`, `hit_by_idx`, `parent_lookup`) is reused across rounds.
+- Gate G69: hostile target covering every fold branch at 1/4/8 workers with witness edges compared.
+- `docs/decisions/README.md` now indexes ADR-023 (gate G19 was red on `main`).
+
+### Measured
+
+- Release profile delta (host load 40-80, no ABBA): 4.465B -> 4.433B instructions (-0.7%, inside
+  the PMU spread), allocation bytes 940.2 MiB -> 510.0 MiB (-45.7%).
+
 ## Unreleased — R69
 
 R69: the coordinator fold derives result offsets, merges short candidates through the shadow

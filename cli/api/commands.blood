@@ -274,7 +274,7 @@ pub enum CorpusCommand {
 
 /// The coag command tree.
 @derive(cli.Command)
-@cli.Command(name: "coag", about: "Persistent coverage-guided campaign engine for Blood", version: "0.3.8")
+@cli.Command(name: "coag", about: "Persistent coverage-guided campaign engine for Blood", version: "0.3.9")
 pub enum Command {
     @cli.Command(help: "Run the built-in example campaign and print its ledger summary")
     Run {
