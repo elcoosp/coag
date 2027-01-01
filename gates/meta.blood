@@ -242,10 +242,10 @@ test "meta M4 COG1 codec and cov bucket slot goldens match committed fixtures" {
         let golden: Vec<u8> = m4_read_bytes("gates/meta_cog1_golden.txt")?
         assert golden.len() == 128u64
         let rec: coag.corpus.Record = m4_record()
-        let enc: Vec<u8> = coag.corpus.encode(rec)
+        let enc: Vec<u8> = coag.corpus.encode(rec)?
         assert enc == golden
         let dec: coag.corpus.Record = coag.corpus.decode(golden.view_of())?
-        assert coag.corpus.encode(dec) == golden
+        assert coag.corpus.encode(dec)? == golden
         assert dec.failure == 0x1234_5678_9abc_def0u64
         let lines = m4_lines("cov/fixtures/golden.txt")?
         let seen_bucket: u64 = 0u64

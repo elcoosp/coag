@@ -35,17 +35,17 @@ priv fn small_record(draw: u64, failure: u64, slots: Vec<u32>) -> coag.corpus.Re
 }
 
 @budget(max_heap_allocs: 0)
-priv fn budget_encode_into(r: coag.corpus.Record, mut out: std.bytes.Bytes) -> u64 {
-    coag.corpus.encode_into(r, mut out)
+priv fn budget_encode_into(r: coag.corpus.Record, mut out: std.bytes.Bytes) -> u64 fails { coag.corpus.Error } {
+    coag.corpus.encode_into(r, mut out)?
 }
 
 test "COG1 encode and decode round-trip byte-identically" {
     let r: coag.corpus.Record = sample_record()
-    let enc: Vec<u8> = coag.corpus.encode(r)
+    let enc: Vec<u8> = coag.corpus.encode(r)?
     assert enc.len() > 16u64
     assert enc[0u8] == 'C' && enc[1u8] == 'O' && enc[2u8] == 'G' && enc[3u8] == '1'
     let dec: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
-    let again: Vec<u8> = coag.corpus.encode(dec)
+    let again: Vec<u8> = coag.corpus.encode(dec)?
     assert again == enc
     assert dec.draws == r.draws
     assert dec.tags == r.tags
@@ -58,7 +58,7 @@ test "COG1 encode and decode round-trip byte-identically" {
 }
 
 test "COG1 decode fails closed on malformed records" {
-    let enc: Vec<u8> = coag.corpus.encode(sample_record())
+    let enc: Vec<u8> = coag.corpus.encode(sample_record())?
     let bad_magic: Vec<u8> = enc.clone()
     bad_magic[0u8] = 'X'
     let bad_version: Vec<u8> = enc.clone()
@@ -83,18 +83,18 @@ test "COG1 decode fails closed on malformed records" {
 }
 
 test "content id is BLAKE3 over the COG1 body only" {
-    let enc: Vec<u8> = coag.corpus.encode(sample_record())
+    let enc: Vec<u8> = coag.corpus.encode(sample_record())?
     let body: [u8] = enc.view_of()[16u64 .. enc.len()]
     let digest: [u8; 32] = std.hash.blake3(body)
     assert digest[0u8] != 0u8
     let expected: coag.corpus.Id = coag.corpus.id_of(enc.view_of())
-    assert coag.corpus.record_id(sample_record()) == expected
+    assert coag.corpus.record_id(sample_record())? == expected
     let header_changed: Vec<u8> = enc.clone()
     header_changed[12u8] = 9u8
     assert coag.corpus.id_of(header_changed.view_of()) == expected
     let other: coag.corpus.Record = sample_record()
     other.energy = 8u32
-    assert coag.corpus.record_id(other) != expected
+    assert coag.corpus.record_id(other)? != expected
 }
 
 test "Store put is idempotent and survives reopen" {
@@ -213,9 +213,9 @@ test "promotion lines carry a replay_token-derived bt1 witness" {
 
 test "encode_into with a caller buffer performs zero heap allocations" {
     let r: coag.corpus.Record = sample_record()
-    let want: Vec<u8> = coag.corpus.encode(r)
+    let want: Vec<u8> = coag.corpus.encode(r)?
     let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512u64)
-    let n: u64 = budget_encode_into(r, mut buf)
+    let n: u64 = budget_encode_into(r, mut buf)?
     assert n == want.len()
     assert std.bytes.Bytes.view_of(buf) == want.view_of()
 }

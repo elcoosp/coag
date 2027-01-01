@@ -74,8 +74,10 @@ kinds `1` and `3` remain reserved wire values.
 - Magic, version (`1`), reserved byte (`0`), span bounds (`len_slot`, `start` ≤ `draws.len()`), missing
   bytes and trailing bytes are validated; a violation is `Error.Corrupt`.
 - Record counts must fit the COG1 widths (`draws` ≤ `u32::MAX`, `spans`/`tags`/`edges` ≤ `65535`).
-  `Store.put` rejects an oversized record with `Error.Corrupt`; the bare `encode`/`encode_into` total
-  functions truncate instead of failing (recorded in `PROOF_HOLES.md`).
+  `encode`, `encode_into`, `record_id` and `Store.put` all refuse an out-of-width record with
+  `Error.Corrupt { at: 0, why: "record exceeds COG1 field width" }`; `encode_into` writes no byte on
+  refusal, so a truncated count is never written (R76, closing audit finding F-01).
+  `coag.corpus.fits_widths(r)` is the single predicate every path checks.
 - Accepted non-canonical inputs (frozen as known holes, see `PROOF_HOLES.md`): `decode` ignores the
   `kind` and `flags` bytes and does not require `tags`/`edges` to be sorted; `encode` does not sort them
   either. Only the encoder's own output is canonical.
@@ -282,7 +284,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 46 invariants (7 T0, 3 T2, 36 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 3 T2, 37 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -301,6 +303,7 @@ match.
 | COR-06 | dedup group and ShortLex `kept` | T4 | T2 |
 | COR-07 | `encode_into` zero-allocation | T4 | T0 |
 | COR-08 | regress line `bt1_` from `replay_token` | T4 | T2 |
+| COR-09 | COG1 encoders refuse an out-of-width record | T4 | T0 |
 | CAM-01 | typed `Target` + `Proof` as only verdict | T0 | T0 |
 | CAM-02 | serial strict replay reproduces `FailureId` | T4 | T2 |
 | CAM-03 | same seed → same failures at any worker count | T4 | T2 |

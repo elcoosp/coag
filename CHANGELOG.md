@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Gate G16 uses `stop_on_failure: false`, so the grammar campaign's witness and shrink length are
+  seed-deterministic (the determinism invariant only covers a campaign that runs every planned
+  exec); the CI gate is no longer load-dependent.
+- `coag.corpus.encode`, `encode_into` and `record_id` fail closed with `Error.Corrupt` on a record
+  whose counts exceed the COG1 field widths instead of silently truncating them (audit finding
+  F-01, ADR-024, invariant COR-09, gate G76). `Store.put`/`put_many` reuse the shared
+  `coag.corpus.fits_widths` predicate.
+
+### Changed
+
+- `coag.cli.api.ids_bytes` measures a record with `coag.corpus.encoded_len` instead of encoding a
+  copy of it.
+
 ## v0.4.0 — 2027-01-01
 
 Blood **0.0.30** toolchain migration.

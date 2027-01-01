@@ -1,0 +1,98 @@
+namespace coag.gates
+
+// Gate G76 — COG1 encode fails closed on an out-of-width record (audit finding F-01).
+// Before R76 `encode`/`encode_into` silently truncated a count that did not fit its COG1
+// field width and wrote a record that decodes to something else; only `Store.put` validated.
+// The width check now lives in the encoder, so every entry point refuses the same record
+// with `Error.Corrupt` and writes nothing.
+
+priv fn g76_record(spans_len: u64) -> coag.corpus.Record {
+    let spans: Vec<std.tape.Span> = Vec.with_capacity(spans_len)
+    let i: u64 = 0u64
+    while i < spans_len {
+        spans.push(std.tape.Span { len_slot: 0u64, start: 0u64, end: 0u64 })
+        i += 1u64
+    }
+    let draws: Vec<u64> = [1u64, 2u64, 3u64]
+    let tags: Vec<u64> = [7u64]
+    let edges: Vec<coag.corpus.EdgeBucket> = [coag.corpus.EdgeBucket { slot: 3u32, bucket: 1u8 }]
+    coag.corpus.Record {
+        draws: draws,
+        spans: spans,
+        tags: tags,
+        edges: edges,
+        failure: 0u64,
+        energy: 1u32,
+        exec_ns: 0u64,
+    }
+}
+
+priv fn g76_encode_rejects(r: coag.corpus.Record) -> bool {
+    let refused: bool = try {
+        let _: Vec<u8> = coag.corpus.encode(r)?
+        false
+    } catch {
+        coag.corpus.Error.Corrupt { .. } => true,
+        coag.corpus.Error.NotFound => false,
+        coag.corpus.Error.Closed => false,
+        coag.corpus.Error.Io { .. } => false,
+        coag.corpus.Error.Full => false,
+    }
+    refused
+}
+
+priv fn g76_encode_into_writes_nothing(r: coag.corpus.Record) -> bool {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    out.push_byte('X')
+    let before: u64 = out.len()
+    let refused: bool = try {
+        let _: u64 = coag.corpus.encode_into(r, mut out)?
+        false
+    } catch {
+        coag.corpus.Error.Corrupt { .. } => true,
+        coag.corpus.Error.NotFound => false,
+        coag.corpus.Error.Closed => false,
+        coag.corpus.Error.Io { .. } => false,
+        coag.corpus.Error.Full => false,
+    }
+    refused && out.len() == before && out.byte(0u64) == 'X'
+}
+
+test "gate G76 COG1 encode refuses an out-of-width record instead of truncating it" {
+    let ok: coag.corpus.Record = g76_record(4u64)
+    assert coag.corpus.fits_widths(ok)
+
+    // 65535 spans is the widest record a COG1 u16 count can describe and it round-trips.
+    let widest: coag.corpus.Record = g76_record(65535u64)
+    assert coag.corpus.fits_widths(widest)
+    let enc: Vec<u8> = coag.corpus.encode(widest)?
+    let dec: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
+    assert dec.spans.len() == 65535u64
+    assert coag.corpus.encode(dec)? == enc
+
+    // 65536 spans overflows the u16 count: the encoder refuses rather than writing 0.
+    let over: coag.corpus.Record = g76_record(65536u64)
+    assert !coag.corpus.fits_widths(over)
+    assert g76_encode_rejects(over)
+    assert g76_encode_into_writes_nothing(over)
+}
+
+test "gate G76 Store.put refuses an out-of-width record through the encoder" {
+    provide { std.sys.MemFs } {
+        let store: coag.corpus.Store = coag.corpus.Store.open(
+            coag.corpus.Options { dir: "/g76-corpus", max_entries: 8u64 },
+        )?
+        let refused: bool = try {
+            let _: coag.corpus.Id = coag.corpus.Store.put(mut store, g76_record(65536u64))?
+            false
+        } catch {
+            coag.corpus.Error.Corrupt { .. } => true,
+            coag.corpus.Error.NotFound => false,
+            coag.corpus.Error.Closed => false,
+            coag.corpus.Error.Io { .. } => false,
+            coag.corpus.Error.Full => false,
+        }
+        assert refused
+        assert coag.corpus.Store.len(store) == 0u64
+    }
+}

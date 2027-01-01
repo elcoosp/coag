@@ -50,7 +50,7 @@ priv fn coverage(store: coag.corpus.Store, ids: [coag.corpus.Id]) -> Vec<u64> {
     out
 }
 
-priv fn roundtrip_ok(bytes: [u8]) -> bool {
+priv fn roundtrip_ok(bytes: [u8]) -> bool fails { coag.corpus.Error } {
     let rec: Option<coag.corpus.Record> = try {
         .Some(coag.corpus.decode(bytes)?)
     } catch {
@@ -61,18 +61,18 @@ priv fn roundtrip_ok(bytes: [u8]) -> bool {
         coag.corpus.Error.Full => Option<coag.corpus.Record>.None,
     }
     match rec {
-        .Some(r) => coag.corpus.encode(r) == bytes,
+        .Some(r) => coag.corpus.encode(r)? == bytes,
         .None => false,
     }
 }
 
-priv fn mutant_encode(r: coag.corpus.Record) -> Vec<u8> {
-    let b: Vec<u8> = coag.corpus.encode(r)
+priv fn mutant_encode(r: coag.corpus.Record) -> Vec<u8> fails { coag.corpus.Error } {
+    let b: Vec<u8> = coag.corpus.encode(r)?
     b[0u8] = b[0u8] ^ 0x01u8
     b
 }
 
-priv fn decode_reencode_ok(bytes: [u8], mutant: bool) -> bool {
+priv fn decode_reencode_ok(bytes: [u8], mutant: bool) -> bool fails { coag.corpus.Error } {
     let rec: Option<coag.corpus.Record> = try {
         .Some(coag.corpus.decode(bytes)?)
     } catch {
@@ -86,7 +86,7 @@ priv fn decode_reencode_ok(bytes: [u8], mutant: bool) -> bool {
         .Some(r) => {
             let bad: coag.corpus.Record = r
             if mutant { bad.exec_ns = bad.exec_ns + 1u64 }
-            coag.corpus.encode(bad) == bytes
+            coag.corpus.encode(bad)? == bytes
         },
         .None => false,
     }
@@ -106,27 +106,27 @@ priv fn proof_of(ok: bool, op: str) -> verify.Proof<u64> {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn budget_encode_into(r: coag.corpus.Record, mut out: std.bytes.Bytes) -> u64 {
-    coag.corpus.encode_into(r, mut out)
+priv fn budget_encode_into(r: coag.corpus.Record, mut out: std.bytes.Bytes) -> u64 fails { coag.corpus.Error } {
+    coag.corpus.encode_into(r, mut out)?
 }
 
 test "gate G1 corpus codec store cmin dedup corrupt mutation and budget" {
     // M4/golden: COG1 round-trip on a representative record.
     let sample: coag.corpus.Record = sample_record()
-    let enc: Vec<u8> = coag.corpus.encode(sample)
-    assert roundtrip_ok(enc.view_of())
+    let enc: Vec<u8> = coag.corpus.encode(sample)?
+    assert roundtrip_ok(enc.view_of())?
 
     // Mutation gate (M1): mutants of encode, decode and cmin must be caught by verify.breaks.
-    let enc_sound: verify.Proof<u64> = proof_of(roundtrip_ok(enc.view_of()), "encode_roundtrip")
-    let enc_mut: verify.Proof<u64> = proof_of(roundtrip_ok(mutant_encode(sample).view_of()), "encode_roundtrip")
-    let dec_sound: verify.Proof<u64> = proof_of(decode_reencode_ok(enc.view_of(), false), "decode_roundtrip")
-    let dec_mut: verify.Proof<u64> = proof_of(decode_reencode_ok(enc.view_of(), true), "decode_roundtrip")
+    let enc_sound: verify.Proof<u64> = proof_of(roundtrip_ok(enc.view_of())?, "encode_roundtrip")
+    let enc_mut: verify.Proof<u64> = proof_of(roundtrip_ok(mutant_encode(sample)?.view_of())?, "encode_roundtrip")
+    let dec_sound: verify.Proof<u64> = proof_of(decode_reencode_ok(enc.view_of(), false)?, "decode_roundtrip")
+    let dec_mut: verify.Proof<u64> = proof_of(decode_reencode_ok(enc.view_of(), true)?, "decode_roundtrip")
     assert verify.breaks("sound_control", enc_sound, .{}) is verify.BreakVerdict.Survived { .. }
     assert verify.breaks("sound_control", dec_sound, .{}) is verify.BreakVerdict.Survived { .. }
 
     // M3 budget: encode into a caller-provided buffer must not allocate.
     let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1024u64)
-    let n: u64 = budget_encode_into(sample, mut buf)
+    let n: u64 = budget_encode_into(sample, mut buf)?
     assert n == enc.len()
 
     provide { std.sys.MemFs } {

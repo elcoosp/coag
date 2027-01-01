@@ -103,21 +103,35 @@ pub fn coag.corpus.id_of(encoded: [u8]) -> Id {
 }
 
 /// The content id of `r` (encodes then hashes the body).
-pub fn coag.corpus.record_id(r: Record) -> Id {
-    let bytes: Vec<u8> = coag.corpus.encode(r)
+pub fn coag.corpus.record_id(r: Record) -> Id fails { Error } {
+    let bytes: Vec<u8> = coag.corpus.encode(r)?
     coag.corpus.id_of(bytes.view_of())
 }
 
+/// Whether every count in `r` fits its COG1 field width (draws in u32, spans/tags/edges in u16).
+pub fn coag.corpus.fits_widths(r: view Record) -> bool {
+    r.draws.len() <= std.u32.MAX.to_u64()
+        && r.spans.len() <= 65535u64
+        && r.tags.len() <= 65535u64
+        && r.edges.len() <= 65535u64
+}
+
 /// Encodes `r` into a fresh COG1 record buffer: fixed 16-byte header plus the canonical body.
-pub fn coag.corpus.encode(r: Record) -> Vec<u8> {
+/// Fails closed with `Error.Corrupt` when a count exceeds its COG1 field width instead of
+/// truncating the count and writing a record that decodes to something else.
+pub fn coag.corpus.encode(r: Record) -> Vec<u8> fails { Error } {
     let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64 + r.draws.len() * 8u64 + r.edges.len() * 5u64 + r.tags.len() * 8u64 + r.spans.len() * 8u64)
-    let _: u64 = coag.corpus.encode_into(r, mut out)
+    let _: u64 = coag.corpus.encode_into(r, mut out)?
     std.bytes.Bytes.into_vec(move out)
 }
 
 /// Appends the COG1 encoding of `r` to the caller-provided buffer and returns the bytes written.
-/// Performs zero heap allocations when `out` has spare capacity for the record.
-pub fn coag.corpus.encode_into(r: Record, mut out: std.bytes.Bytes) -> u64 {
+/// Performs zero heap allocations when `out` has spare capacity for the record. Fails closed
+/// with `Error.Corrupt` on an out-of-width count, writing nothing.
+pub fn coag.corpus.encode_into(r: Record, mut out: std.bytes.Bytes) -> u64 fails { Error } {
+    if !coag.corpus.fits_widths(r) {
+        fail Error.Corrupt { at: 0u64, why: "record exceeds COG1 field width" }
+    }
     let start: u64 = out.len()
     out.push_byte('C')
     out.push_byte('O')
@@ -585,14 +599,7 @@ pub fn coag.corpus.Store.open(options: Options) -> Store needs { std.sys.Fs } fa
 
 /// Stores `r`, returning its content id. Idempotent: a record already present is not written.
 pub fn coag.corpus.Store.put(mut s: Store, move r: Record) -> Id needs { std.sys.Fs } fails { Error } {
-    if r.draws.len() > std.u32.MAX.to_u64()
-        || r.spans.len() > 65535u64
-        || r.tags.len() > 65535u64
-        || r.edges.len() > 65535u64
-    {
-        fail Error.Corrupt { at: 0u64, why: "record exceeds COG1 field width" }
-    }
-    let body: Vec<u8> = coag.corpus.encode(r)
+    let body: Vec<u8> = coag.corpus.encode(r)?
     let id: Id = coag.corpus.id_of(body.view_of())
     if coag.corpus.find_index(s, id) is .Some { return id }
     if s.ids.len() >= s.max_entries { fail Error.Full }
@@ -631,15 +638,8 @@ pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std
     let i: u64 = 0u64
     while i < rs.len() {
         let r: view Record = rs[i]
-        if r.draws.len() > std.u32.MAX.to_u64()
-            || r.spans.len() > 65535u64
-            || r.tags.len() > 65535u64
-            || r.edges.len() > 65535u64
-        {
-            fail Error.Corrupt { at: 0u64, why: "record exceeds COG1 field width" }
-        }
         body.clear()
-        let written: u64 = coag.corpus.encode_into(r, mut body)
+        let written: u64 = coag.corpus.encode_into(r, mut body)?
         let id: Id = coag.corpus.id_of(body.view_of())
         if coag.corpus.find_index(s, id) is .None && !has_id(pending_ids.view_of(), id) {
             if s.ids.len() + fresh_idx.len() >= s.max_entries {

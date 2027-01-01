@@ -66,14 +66,14 @@ test "gate G32 mutated COG1 bytes never escape the decoder error set and re-enco
     let accepted: u64 = 0u64
     let refused: u64 = 0u64
     for i in 0..rounds {
-        let base: Vec<u8> = coag.corpus.encode(g32_record(seed, i))
+        let base: Vec<u8> = coag.corpus.encode(g32_record(seed, i))?
         for j in 0..per_round {
             let mutated: Vec<u8> = g32_mutate(base, seed, i * per_round + j)
             let outcome: u8 = try {
                 let rec: coag.corpus.Record = coag.corpus.decode(mutated.view_of())?
-                let enc: Vec<u8> = coag.corpus.encode(rec)
+                let enc: Vec<u8> = coag.corpus.encode(rec)?
                 let rec2: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
-                let enc2: Vec<u8> = coag.corpus.encode(rec2)
+                let enc2: Vec<u8> = coag.corpus.encode(rec2)?
                 assert enc2 == enc
                 0u8
             } catch {

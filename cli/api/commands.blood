@@ -216,8 +216,7 @@ priv fn ids_bytes(store: view coag.corpus.Store, ids: [coag.corpus.Id]) -> u64 {
     for i in 0..ids.len() {
         match coag.corpus.Store.get(store, ids[i]) {
             .Some(rec) => {
-                let encoded: Vec<u8> = coag.corpus.encode(coag.cli.api.copy_record(rec))
-                total += encoded.len()
+                total += coag.corpus.encoded_len(rec)
             },
             .None => (),
         }

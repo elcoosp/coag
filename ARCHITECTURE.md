@@ -301,11 +301,12 @@ pub fn Store.minimise(s: Store, Slots) -> Minimised          // greedy set-cover
 pub fn Store.duplicates(s: Store, u64, TopSig) -> Vec<Id>    // crash dedup key (record failure key)
 pub fn Store.kept(s: Store, u64, TopSig) -> Option<Id>       // ShortLex-smallest of a dedup group
 
-pub fn coag.corpus.encode(Record) -> Vec<u8>                 // COG1 header + body
-pub fn coag.corpus.encode_into(Record, mut out: std.bytes.Bytes) -> u64  // caller buffer, 0 allocs
+pub fn coag.corpus.fits_widths(view Record) -> bool          // counts fit the COG1 widths
+pub fn coag.corpus.encode(Record) -> Vec<u8> fails { Error }  // COG1 header + body
+pub fn coag.corpus.encode_into(Record, mut out: std.bytes.Bytes) -> u64 fails { Error }  // caller buffer, 0 allocs
 pub fn coag.corpus.decode([u8]) -> Record fails { Error }
 pub fn coag.corpus.id_of([u8]) -> Id                         // BLAKE3 of bytes[16..]
-pub fn coag.corpus.record_id(Record) -> Id
+pub fn coag.corpus.record_id(Record) -> Id fails { Error }
 pub fn coag.corpus.top_sig([EdgeBucket]) -> TopSig
 pub fn coag.corpus.regress_line(str, u64, Record) -> str     // bt1_ token from std.tape.replay_token
 pub fn coag.corpus.append_regress(str, str, u64, Record) needs { std.sys.Fs } fails { Error }

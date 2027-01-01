@@ -101,9 +101,9 @@ test "gate G31 COG1 round trip is byte identical over random records" {
     let checked: u64 = 0u64
     for i in 0..records {
         let r: coag.corpus.Record = g31_record(seed, i)
-        let enc: Vec<u8> = coag.corpus.encode(r)
+        let enc: Vec<u8> = coag.corpus.encode(r)?
         let dec: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
-        let enc2: Vec<u8> = coag.corpus.encode(dec)
+        let enc2: Vec<u8> = coag.corpus.encode(dec)?
         assert enc2.len() == enc.len()
         assert enc2 == enc
         assert coag.corpus.id_of(enc2.view_of()) == coag.corpus.id_of(enc.view_of())
@@ -122,13 +122,13 @@ test "gate G31 store put is idempotent and minimise ignores insertion order" {
 
         for i in 0..n {
             let id: coag.corpus.Id = a.put(g31_record(seed, i))?
-            assert id == coag.corpus.record_id(g31_record(seed, i))
+            assert id == coag.corpus.record_id(g31_record(seed, i))?
         }
         assert a.len() == n
 
         // Idempotence: re-putting a stored record keeps one entry and returns the same id.
         let again: coag.corpus.Id = a.put(g31_record(seed, 0u64))?
-        assert again == coag.corpus.record_id(g31_record(seed, 0u64))
+        assert again == coag.corpus.record_id(g31_record(seed, 0u64))?
         assert a.len() == n
 
         // Same record set inserted in a shuffled order.
@@ -146,7 +146,7 @@ test "gate G31 store put is idempotent and minimise ignores insertion order" {
         for p in 0..n {
             let idx: u64 = perm[p]
             let id: coag.corpus.Id = b.put(g31_record(seed, idx))?
-            assert id == coag.corpus.record_id(g31_record(seed, idx))
+            assert id == coag.corpus.record_id(g31_record(seed, idx))?
         }
         assert b.len() == n
 

@@ -21,7 +21,26 @@
         "coag.corpus.id_of",
         "coag.corpus.record_id",
         "coag.corpus.top_sig",
-        "coag.corpus.TopSig"
+        "coag.corpus.TopSig",
+        "coag.corpus.fits_widths"
+      ]
+    },
+    {
+      "id": "COR-09",
+      "statement": "Every COG1 encoder path refuses an out-of-width record with Error.Corrupt and writes nothing: encode, encode_into, record_id and Store.put share the single fits_widths predicate, so no count is ever silently truncated.",
+      "tier": "T4",
+      "target": "T0",
+      "mechanism": "one width predicate checked before any byte is written, asserted by gate G76 on a 65535-span record that round-trips, a 65536-span record that encode, encode_into and Store.put all refuse, and a Store that stays empty after the refusal",
+      "artifact": "gates/g76.blood",
+      "gate": "G76",
+      "status": "enforced",
+      "justification": "The guard is a total predicate over four vector lengths and is tested at the exact boundary (65535 accepted, 65536 refused) rather than enumerated; a T0 proof needs a dependent count type the COG1 wire widths do not yet have in the Record struct, which is why the boundary witness is the shipped residue.",
+      "apis": [
+        "coag.corpus.fits_widths",
+        "coag.corpus.encode",
+        "coag.corpus.encode_into",
+        "coag.corpus.record_id",
+        "coag.corpus.Store.put"
       ]
     },
     {

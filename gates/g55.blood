@@ -786,7 +786,7 @@ test "gate G55 random corpus puts stay idempotent sorted unique and capped" {
                 let idx: u64 = perm[p]
                 let before: u64 = coag.corpus.Store.len(store)
                 let rec: coag.corpus.Record = coag.gates.g55_record(seed, idx)
-                let want: coag.corpus.Id = coag.corpus.record_id(rec)
+                let want: coag.corpus.Id = coag.corpus.record_id(rec)?
                 let put: Option<coag.corpus.Id> = try {
                     .Some(store.put(rec)?)
                 } catch {

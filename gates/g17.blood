@@ -96,18 +96,18 @@ test "gate G17: COG1 header, version byte and content id over the body match sec
         energy: 3u32,
         exec_ns: 9u64,
     }
-    let enc: Vec<u8> = coag.corpus.encode(r)
+    let enc: Vec<u8> = coag.corpus.encode(r)?
     assert enc.len() >= 16u64
     assert enc[0] == 67u8 && enc[1] == 79u8 && enc[2] == 71u8 && enc[3] == 49u8
     assert enc[4] == 1u8
     let back: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
-    let enc2: Vec<u8> = coag.corpus.encode(back)
+    let enc2: Vec<u8> = coag.corpus.encode(back)?
     assert enc2.len() == enc.len()
     for i in 0..enc.len() {
         assert enc2[i] == enc[i]
     }
     let id1: coag.corpus.Id = coag.corpus.id_of(enc.view_of())
-    let id2: coag.corpus.Id = coag.corpus.record_id(r)
+    let id2: coag.corpus.Id = coag.corpus.record_id(r)?
     assert id1 == id2
     let header_edited: Vec<u8> = enc.clone()
     header_edited[1] = 96u8

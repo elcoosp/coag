@@ -126,7 +126,7 @@ test "gate G42 encoded_len, Store.bytes and mutate_draws preserve their contract
             edges: [coag.corpus.EdgeBucket { slot: 3u32, bucket: 2u8 }, coag.corpus.EdgeBucket { slot: 9u32, bucket: 1u8 }],
             failure: 0u64, energy: 5u32, exec_ns: 0u64,
         }
-        let encoded: Vec<u8> = coag.corpus.encode(rec)
+        let encoded: Vec<u8> = coag.corpus.encode(rec)?
         let decoded: coag.corpus.Record = coag.corpus.decode(encoded.view_of())?
         assert coag.corpus.encoded_len(decoded) == encoded.len()
         let s: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: "/g42-bytes", max_entries: 16u64 })?
