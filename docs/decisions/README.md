@@ -27,3 +27,4 @@ never by renaming a file.
 | [ADR-019](ADR-019-overhead3-fast-paths.md) | third coordinator-overhead pass (`EdgeMap.commit_edges`, store index/fingerprint, `Fit.plan_round`) | accepted | R44 (campaign) |
 | [ADR-021](ADR-021-pooled-target-execution.md) | pooled `Target` execution: caller-owned edge and scratch buffers | accepted | R48 (campaign) |
 | [ADR-022](ADR-022-fast-tape.md) | coag-owned fast tape behind an additive `Target` opt-in (experiment) | experiment | R49 (campaign) |
+| [ADR-023](ADR-023-pooled-failure-slot.md) | pooled failure slot: `ExecPool.failure`, bulk edge append, direct arena `used_append` | accepted | R68 (campaign) |

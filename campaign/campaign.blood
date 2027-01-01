@@ -242,10 +242,8 @@ priv struct TrialResult {
     priv index: u64,
     priv pick_index: u64,
     priv rejected: bool,
-    priv edge_lo: u64,
     priv edge_len: u64,
     priv fail_at: u64,
-    priv used_lo: u64,
     priv used_len: u64,
 }
 
@@ -377,6 +375,7 @@ priv const CLOCK_SAMPLE_MIN_NS: u64 = 1_000_000_000u64
 /// Commits a mixed or all-zero short candidate against the shadow class buffer, then syncs
 /// the canonical `EdgeMap` only when a slot actually rose. Returns `(novel, mask)` exactly as
 /// `EdgeMap.commit_edges` would (the shadow mirrors the map's per-slot highest class).
+@inline(never)
 priv fn shadow_commit_mixed(
     cand: [coag.corpus.EdgeBucket],
     mut cls: [u8],
@@ -419,6 +418,7 @@ priv fn shadow_commit_mixed(
 }
 
 /// Commits a long candidate (> 8 edges) through the mark map and updates the shadow classes.
+@inline(never)
 priv fn shadow_commit_large(
     cand: [coag.corpus.EdgeBucket],
     mut cls: [u8],
@@ -441,24 +441,6 @@ priv fn shadow_commit_large(
         }
     }
     r
-}
-
-/// Multi-worker fold commit: long lists use the mark map, short lists the canonical edge commit.
-priv fn commit_candidate(
-    mut em: coag.cov.EdgeMap,
-    cand: [coag.corpus.EdgeBucket],
-    mut marks: Vec<u8>,
-    mut touched: Vec<u32>,
-    mut novel_slots: Vec<u32>,
-) -> (u64, u64) {
-    novel_slots.clear()
-    if cand.len() > SMALL_EDGE_LIST {
-        coag.campaign.mark_edges(cand, mut marks, mut touched)
-        let r: (u64, u64) = em.commit_marked(touched.view_of(), mut marks, mut novel_slots)
-        touched.clear()
-        return r
-    }
-    em.commit_edges(cand, mut novel_slots)
 }
 
 priv fn normalise_edges(cand: [coag.corpus.EdgeBucket]) -> Vec<coag.corpus.EdgeBucket> {
@@ -523,10 +505,8 @@ priv fn slice_trial_std<T: Target>(
     pool.edges.clear()
     pool.scratch.clear()
     let cov: PooledCoverage = T.run_pooled(mut tape, mut ctx, mut pool)
-    let edge_lo: u64 = slice_edges.len()
     let edge_len: u64 = pool.edges.len()
     slice_edges.append_copy(pool.edges)
-    let used_lo: u64 = slice_used.len()
     let ud: Vec<u64> = std.Tape.used_draws(tape)
     for i in 0..ud.len() { slice_used.push(ud[i]) }
     let rejected: bool = cov.rejected
@@ -545,10 +525,8 @@ priv fn slice_trial_std<T: Target>(
         index: spec.index,
         pick_index: spec.pick_index,
         rejected: rejected,
-        edge_lo: edge_lo,
         edge_len: edge_len,
         fail_at: fail_at,
-        used_lo: used_lo,
         used_len: ud.len(),
     })
     fail_at != std.u64.MAX
@@ -587,10 +565,8 @@ priv fn slice_trial_fast<T: Target>(
     pool.edges.clear()
     pool.scratch.clear()
     let cov: PooledCoverage = T.run_pooled_fast(mut ftape, mut ctx, mut pool)
-    let edge_lo: u64 = slice_edges.len()
     let edge_len: u64 = pool.edges.len()
     slice_edges.append_copy(pool.edges)
-    let used_lo: u64 = slice_used.len()
     let used_len: u64 = ftape.used_append(mut slice_used)
     let rejected: bool = cov.rejected
     let fail_at: u64 = std.u64.MAX
@@ -608,10 +584,8 @@ priv fn slice_trial_fast<T: Target>(
         index: spec.index,
         pick_index: spec.pick_index,
         rejected: rejected,
-        edge_lo: edge_lo,
         edge_len: edge_len,
         fail_at: fail_at,
-        used_lo: used_lo,
         used_len: used_len,
     })
     fail_at != std.u64.MAX
@@ -1044,6 +1018,9 @@ pub fn coag.campaign.run<T: Target>(
     let parent_refs: Vec<ParentRef> = []
     let class_seen: u64 = 0u64
     let no_tags: Vec<u64> = []
+    let specs: Vec<TrialSpec> = []
+    let hit_by_idx: Vec<u64> = []
+    let parent_lookup: Vec<u64> = []
     while !round_done && !cancel_tok.is_cancelled() && !budget_exceeded {
         if deadline_ns > 0u64 && run_timer.elapsed_ns() >= deadline_ns {
             budget_exceeded = true
@@ -1062,10 +1039,11 @@ pub fn coag.campaign.run<T: Target>(
         round_energy.clear()
         round_pslot.clear()
         let round_cids: Vec<coag.corpus.Id> = coag.corpus.Store.ids(store)
-        let hit_by_idx: Vec<u64> = Vec.filled(round_cids.len(), 0u64)
-        let cap_hint: u64 = if options.max_execs > 0u64 && remaining < batch * 4u64 { remaining } else { batch * 4u64 }
-        let specs: Vec<TrialSpec> = Vec.with_capacity(if workers > 1u64 { cap_hint } else { 0u64 })
-        let parent_lookup: Vec<u64> = Vec.filled(round_cids.len(), std.u64.MAX)
+        hit_by_idx.clear()
+        for _ in 0..round_cids.len() { hit_by_idx.push(0u64) }
+        parent_lookup.clear()
+        for _ in 0..round_cids.len() { parent_lookup.push(std.u64.MAX) }
+        specs.clear()
         let planned: u64 = coag.fit.plan_round(
             mut fit, options.fitness, store, batch, remaining, options.max_execs > 0u64,
             mut round_cidx, mut round_energy,
@@ -1131,8 +1109,7 @@ pub fn coag.campaign.run<T: Target>(
                 assigned += take
             }
         }
-        let cur_pick: u64 = 0u64
-        let have_pick: bool = false
+        let cur_pick: u64 = std.u64.MAX
         let round_execs: u64 = 0u64
         let round_rejected: u64 = 0u64
         let round_novel: u64 = 0u64
@@ -1442,6 +1419,7 @@ pub fn coag.campaign.run<T: Target>(
             }
             }
         } else {
+            let cov_cls: [u8] = cov_classes.view_of_mut()
             let slices: Vec<TrialSlice> = std.tasks.run_workers<TrialSlice>(workers, |w: u64| -> TrialSlice {
                 worker_slice<T>(
                     specs.view_of(),
@@ -1464,54 +1442,90 @@ pub fn coag.campaign.run<T: Target>(
                 let failures: Vec<Failure> = slice.failures
                 let slice_edges: [coag.corpus.EdgeBucket] = slice.edges.view_of()
                 let slice_used: [u64] = slice.used.view_of()
+                let edge_cap: u64 = slice_edges.len()
+                let used_cap: u64 = slice_used.len()
+                round_execs += results.len()
+                let epos: u64 = 0u64
+                let upos: u64 = 0u64
                 for ri in 0..results.len() {
-                    let r_index: u64 = results[ri].index
-                    let r_pick: u64 = results[ri].pick_index
-                    let r_rej: bool = results[ri].rejected
-                    let r_fail: u64 = results[ri].fail_at
-                    let r_failed: bool = r_fail != std.u64.MAX
-                    let r_lo: u64 = results[ri].edge_lo
-                    let r_len: u64 = results[ri].edge_len
-                    let r_edges: [coag.corpus.EdgeBucket] = if r_lo <= slice_edges.len() && r_len <= slice_edges.len() - r_lo { slice_edges[r_lo..r_lo + r_len] } else { [] }
-                    let u_lo: u64 = results[ri].used_lo
-                    let u_len: u64 = results[ri].used_len
-                    let r_used: [u64] = if u_lo <= slice_used.len() && u_len <= slice_used.len() - u_lo { slice_used[u_lo..u_lo + u_len] } else { [] }
-                    if r_len > SMALL_EDGE_LIST && edge_marks.len() == 0u64 {
-                        edge_marks = Vec.filled(coag.cov.EDGE_SLOTS, 0u8)
+                    let tr: TrialResult = results[ri]
+                    let r_pick: u64 = tr.pick_index
+                    let r_rej: bool = tr.rejected
+                    let r_fail: u64 = tr.fail_at
+                    let r_len: u64 = tr.edge_len
+                    let r_edges: [coag.corpus.EdgeBucket] = if epos <= edge_cap && r_len <= edge_cap - epos { slice_edges[epos..epos + r_len] } else { [] }
+                    epos = epos.wrapping_add(r_len)
+                    let u_start: u64 = upos
+                    let u_len: u64 = tr.used_len
+                    upos = upos.wrapping_add(u_len)
+                    if novel_slots.len() > 0u64 { novel_slots.clear() }
+                    let nov_edges: u64 = 0u64
+                    if r_len > 0u64 && r_len <= SMALL_EDGE_LIST {
+                        let first_b: u8 = r_edges[0u64].bucket
+                        let stored_b: u8 = if first_b > 8u8 { 8u8 } else { first_b }
+                        let uniform: bool = true
+                        let rises: bool = false
+                        if stored_b > 0u8 {
+                            for e in r_edges {
+                                if e.bucket != first_b { uniform = false; break }
+                                let eidx: u64 = e.slot.to_u64()
+                                if eidx < coag.cov.EDGE_SLOTS && stored_b > cov_cls[eidx] { rises = true }
+                            }
+                        } else {
+                            for e in r_edges {
+                                if e.bucket != first_b { uniform = false; break }
+                            }
+                        }
+                        if !uniform {
+                            let committed: (u64, u64) = coag.campaign.shadow_commit_mixed(r_edges, mut cov_cls, mut em, mut novel_slots)
+                            nov_edges = committed.0
+                            class_seen = class_seen | committed.1
+                        } else if rises {
+                            let ri2: u64 = 0u64
+                            while ri2 < r_len {
+                                let e: coag.corpus.EdgeBucket = r_edges[ri2]
+                                let eidx: u64 = e.slot.to_u64()
+                                if eidx < coag.cov.EDGE_SLOTS && stored_b > cov_cls[eidx] { cov_cls[eidx] = stored_b }
+                                ri2 += 1u64
+                            }
+                            if novel_slots.len() > 0u64 { novel_slots.clear() }
+                            let committed: (u64, u64) = em.commit_edges(r_edges, mut novel_slots)
+                            nov_edges = committed.0
+                            class_seen = class_seen | committed.1
+                        }
+                    } else if r_len > 0u64 {
+                        if edge_marks.len() == 0u64 { edge_marks = Vec.filled(coag.cov.EDGE_SLOTS, 0u8) }
+                        let committed: (u64, u64) = coag.campaign.shadow_commit_large(r_edges, mut cov_cls, mut em, mut edge_marks, mut edge_touched, mut novel_slots)
+                        nov_edges = committed.0
+                        class_seen = class_seen | committed.1
                     }
-                    let committed: (u64, u64) = coag.campaign.commit_candidate(
-                        mut em,
-                        r_edges,
-                        mut edge_marks,
-                        mut edge_touched,
-                        mut novel_slots,
-                    )
-                    let nov_edges: u64 = committed.0
-                    class_seen = class_seen | committed.1
-                    if have_pick && r_pick != cur_pick {
-                        let tc: u64 = round_cidx[cur_pick]
-                        if tc < hit_by_idx.len() { hit_by_idx[tc] += 1u64 }
+                    if r_pick != cur_pick {
+                        if cur_pick != std.u64.MAX {
+                            let tc: u64 = round_cidx[cur_pick]
+                            if tc < hit_by_idx.len() { hit_by_idx[tc] += 1u64 }
+                        }
+                        cur_pick = r_pick
                     }
-                    cur_pick = r_pick
-                    have_pick = true
-                    round_execs += 1u64
                     if r_rej { round_rejected += 1u64 }
                     round_novel += nov_edges
-                    let pick_energy: u32 = if r_pick < round_energy.len() { round_energy[r_pick] } else { 1u32 }
-                    if r_failed {
+                    if r_fail != std.u64.MAX {
+                        let pick_energy: u32 = if r_pick < round_energy.len() { round_energy[r_pick] } else { 1u32 }
                         let fail: Failure = if r_fail < failures.len() {
                             Failure { id: failures[r_fail].id.clone(), detail: failures[r_fail].detail.clone() }
                         } else {
                             Failure { id: verify.FailureId.invariant("none", verify.FailureKind.Custom("none")), detail: "" }
                         }
+                        let r_used: [u64] = if u_start <= used_cap && u_len <= used_cap - u_start { slice_used[u_start..u_start + u_len] } else { [] }
                         let trial: FailureCase = FailureCase {
-                            suite: suite.clone(), plan_ws: plan_ws, trial_index: r_index, pick_energy: pick_energy,
+                            suite: suite.clone(), plan_ws: plan_ws, trial_index: tr.index, pick_energy: pick_energy,
                             edges: r_edges, canon: std.slice.to_vec(r_used), fail: move fail,
                         }
                         coag.campaign.handle_failure<T>(
                             mut trial, mut store, mut stats, mut witnesses, mut pending, mut novel_slots,
                         )
                     } else if !r_rej && nov_edges > 0u64 {
+                        let pick_energy: u32 = if r_pick < round_energy.len() { round_energy[r_pick] } else { 1u32 }
+                        let r_used: [u64] = if u_start <= used_cap && u_len <= used_cap - u_start { slice_used[u_start..u_start + u_len] } else { [] }
                         pending.push(coag.campaign.make_record(
                             std.slice.to_vec(r_used),
                             no_tags.clone(),
@@ -1527,7 +1541,7 @@ pub fn coag.campaign.run<T: Target>(
             stats.recorded += coag.campaign.put_batch(mut store, pending.view_of())
             pending.clear()
         }
-        if have_pick {
+        if cur_pick != std.u64.MAX {
             let tc: u64 = round_cidx[cur_pick]
             if tc < hit_by_idx.len() { hit_by_idx[tc] += 1u64 }
         }
