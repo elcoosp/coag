@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.3.7 — 2027-01-01
+
+R67: slim the multi-worker trial result and the tape read path.
+
+### Changed
+
+- `TrialResult` is `Copy` with `fail_at: u64` indexing a per-slice `failures: Vec<Failure>`, so
+  the per-execution 120-byte `Option<Failure>` copy is gone (~800 B of copies per exec).
+- Slices append their results directly, `T.fast_tape()` is hoisted out of the slice loop, and
+  `tape_get` tests `i < app_base` before the override slot.
+- Gate G67 covers the arena read path, the allocation-free helper, a half-failing target at
+  1/4/8 workers and a host-relative 4-worker rate cell.
+
+### Measured
+
+- Release profile delta (host load 71-76, no ABBA): 4.624B -> 4.433B instructions (-4.1%),
+  `worker_slice` self time 14.5% -> 3.1%.
+
 ## Unreleased — R67
 
 R67: the multi-worker slice bookkeeping stops copying a failure payload per trial and the fast

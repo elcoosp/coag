@@ -1,6 +1,6 @@
 Package {
     name: "coag.report"
-    version: "0.3.6"
+    version: "0.3.7"
     caps: [.Fs]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
 }

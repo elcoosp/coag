@@ -212,7 +212,7 @@ test "argv parses through aorte with the shipped command metadata" {
     }
     assert ok
     assert coag.cli.ext().name == "coag"
-    assert coag.cli.ext().version == "0.3.6"
+    assert coag.cli.ext().version == "0.3.7"
     assert coag.cli.ext().explain
     let explained = aorte.directive<coag.cli.api.Command>(coag.cli.ext(), ["--aorte-explain", "run"])
     assert explained.is_some()

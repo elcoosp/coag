@@ -7,7 +7,7 @@ namespace coag.gates
 priv fn g34_ext() -> aorte.Ext {
     aorte.Ext.new("coag")
         .about("Persistent coverage-guided campaign engine for Blood")
-        .version("0.3.6")
+        .version("0.3.7")
         .with_explain()
 }
 
