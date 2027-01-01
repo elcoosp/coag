@@ -1087,6 +1087,7 @@ pub fn coag.campaign.run<T: Target>(
     let round_energy: Vec<u32> = []
     let round_pslot: Vec<u64> = []
     let arena_buf: Vec<u64> = []
+    let ftape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
     let parents: Vec<PickParent> = []
     let parent_refs: Vec<ParentRef> = []
     let class_seen: u64 = 0u64
@@ -1191,7 +1192,6 @@ pub fn coag.campaign.run<T: Target>(
             if T.fast_tape() {
             let timer: std.time.Timer = std.time.Timer.start()
             let pool: ExecPool = ExecPool { edges: [], scratch: [], failure: Option.None }
-            let ftape: coag.tape.Tape = coag.tape.Tape.fresh(0u64)
             let arena: Vec<u64> = move arena_buf
             arena.clear()
             let poff: Vec<u64> = Vec.with_capacity(parents.len())
