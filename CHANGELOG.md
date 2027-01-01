@@ -20,7 +20,8 @@ class map, and reuses round scratch buffers.
   `commit_candidate` is removed.
 - The fold defers the used-draw slice and pick energy into failure/novelty branches, counts
   `round_execs` per slice, drops `have_pick` for a `cur_pick` sentinel, and reuses `specs`,
-  `hit_by_idx` and `parent_lookup` across rounds (specs grown to the planned count).
+  `hit_by_idx` and `parent_lookup` across rounds (their buffers are cleared and refilled, no
+  per-round re-allocation).
 
 ### Measured
 
