@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3.4 — 2026-01-01
+
+R62: adversarial campaign soak (gate G55).
+
+### Added
+
+- Gate G55: 54 randomised campaigns over the std tape, the coag fast tape and the multi-worker
+  arena path at 1/4/8 workers against a hostile target (out-of-range slots, buckets > 8, bucket 0,
+  duplicate slots, ~12 KB failure details, rejected trials), asserting strict witness replay and
+  `bt1_` decoding, cross-worker determinism, budget axes, store containment and corpus id
+  order/idempotence. 6,672 execs, 204 witnesses, 219 rejected, 0 drifts; no defect found.
+
 ## Unreleased
 
 R62: adversarial campaign soak across the fast-tape paths (gate G55).
