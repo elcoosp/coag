@@ -73,6 +73,9 @@ pub struct Fit {
     priv cache_semantic: f64,
     priv cache_tag_lo: u64,
     priv cache_tag_hi: u64,
+    priv cache_skip: u64,
+    priv cache_magic: u64,
+    priv cache_pow2: bool,
 }
 
 /// A fresh selector whose stream starts at `seed` (the campaign seed).
@@ -93,6 +96,9 @@ pub fn Fit.new(seed: u64) -> Fit {
         cache_semantic: 0.0,
         cache_tag_lo: 0u64,
         cache_tag_hi: 0u64,
+        cache_skip: 0u64,
+        cache_magic: 0u64,
+        cache_pow2: false,
     }
 }
 
@@ -487,26 +493,79 @@ priv fn sync_cache(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> boo
         f.cache_semantic = s.semantic
         f.cache_tag_lo = tag.0
         f.cache_tag_hi = tag.1
+        let pow2: bool = (n & (n - 1u64)) == 0u64
+        f.cache_pow2 = pow2
+        if pow2 {
+            f.cache_skip = 0u64
+            f.cache_magic = 0u64
+        } else {
+            let q: u64 = std.u64.MAX / n
+            let rr: u64 = std.u64.MAX % n
+            let up: bool = rr + 1u64 == n
+            f.cache_magic = if up { q + 1u64 } else { q }
+            f.cache_skip = if up { 0u64 } else { rr + 1u64 }
+        }
     }
     true
 }
 
-/// Draws one parent index from an already-synchronised cache (`sync_cache` returned true).
-priv fn select_synced(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> u64 {
+/// Integer threshold `t` such that `(word >> 11) < t` is exactly `Rng.unit() < ratio` for the
+/// SplitMix64 word `word`: both sides scale `word >> 11` by the exact power of two `2^-53`, so
+/// the float comparison is the integer comparison against `ceil(ratio * 2^53)`.
+@inline(always)
+priv fn explore_threshold(ratio: f64) -> u64 {
+    let two53: f64 = 9007199254740992.0
+    if !(ratio > 0.0) { return 0u64 }
+    if ratio >= 1.0 { return 9007199254740992u64 }
+    let c: f64 = std.f64.ceil(ratio * two53)
+    if c >= two53 { return 9007199254740992u64 }
+    c.to_u64()
+}
+
+/// `Rng.below(n)` using the rejection skip and Barrett reciprocal that `sync_cache` precomputes
+/// for the cache length: same draws, same rejection, same rng words as `Rng.below(n)`. Exact
+/// because `floor(2^64 / n)` bounds the quotient from below by at most one.
+@inline(always)
+priv fn below_synced(mut f: Fit, n: u64) -> u64 {
+    let skip: u64 = f.cache_skip
+    let pow2: bool = f.cache_pow2
+    let magic: u64 = f.cache_magic
+    loop (x: u64 = f.rng.next()) {
+        if x >= skip {
+            if pow2 { break x & (n - 1u64) }
+            let q: u64 = std.u64.mul_hi(magic, x)
+            let r0: u64 = x - q * n
+            let r: u64 = if r0 >= n { r0 - n } else { r0 }
+            break r
+        } else {
+            continue(f.rng.next())
+        }
+    }
+}
+
+/// Draws one parent index from an already-synchronised cache (`sync_cache` returned true), using
+/// the round-hoisted explore threshold.
+@inline(always)
+priv fn select_synced_pre(mut f: Fit, s: Schedule, corp: view coag.corpus.Store, thresh: u64) -> u64 {
     let n: u64 = f.cache_len
     if s.mode == .Explore {
         let at: u64 = f.cursor % n
         f.cursor += 1u64
         at
-    } else if f.rng.unit() < s.explore_ratio {
+    } else if (f.rng.next() >> 11u64) < thresh {
         if s.mode == .Rare {
             rarest_index(f, corp, f.ids_cache.view_of())
         } else {
-            f.rng.below(n)
+            coag.fit.below_synced(mut f, n)
         }
     } else {
         max_energy_index(s, mut f)
     }
+}
+
+/// Draws one parent index from an already-synchronised cache (`sync_cache` returned true).
+priv fn select_synced(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> u64 {
+    coag.fit.select_synced_pre(mut f, s, corp, coag.fit.explore_threshold(s.explore_ratio))
 }
 
 /// Chooses the next parent index in the sorted corpus id list, or `std.u64.MAX` when the
@@ -547,6 +606,7 @@ pub fn coag.fit.plan_round(
     let has_any: bool = coag.fit.sync_cache(mut f, s, corp)
     let planned: u64 = 0u64
     let k: u64 = 0u64
+    let thresh: u64 = coag.fit.explore_threshold(s.explore_ratio)
     while k < batch {
         if has_cap && planned >= remaining { break }
         if !has_any {
@@ -556,7 +616,7 @@ pub fn coag.fit.plan_round(
             k += 1u64
             continue
         }
-        let idx: u64 = coag.fit.select_synced(mut f, s, corp)
+        let idx: u64 = coag.fit.select_synced_pre(mut f, s, corp, thresh)
         let e: u32 = coag.fit.energy_at(mut f, s, idx)
         cidx_out.push(idx)
         energy_out.push(e)

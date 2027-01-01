@@ -74,6 +74,7 @@ rows:
   - id: R71 status: gated gate: G71 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70]  est_agent_days: 0.5  lane: campaign  # per-worker round scratch reuse
   - id: R72 status: gated gate: G72 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71]  est_agent_days: 0.5  lane: campaign  # parent arena swap and reused corpus id buffer
   - id: R73 status: gated gate: G73 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71, R72]  est_agent_days: 0.5  lane: campaign  # worker-side coverage prefilter and derived trial specs
+  - id: R74 status: gated gate: G74 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71, R72, R73]  est_agent_days: 0.5  lane: fit  # plan_round selection fast path: hoisted explore threshold and precomputed division
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1247,3 +1248,24 @@ Counts, trajectories, witnesses, corpus ids and `FailureId`s stay bit-identical.
 plus a shape that raises the same slots' buckets across rounds, at 1, 4 and 8 workers and on the
 std tape, on stats, ledger, corpus ids, witnesses, `bt1_` tokens and strict replays; a repeated
 4-worker determinism check; and an allocation-free `@budget(max_heap_allocs: 0)` helper loop.
+
+## R74 — plan_round selection fast path: hoisted explore threshold and precomputed division
+
+**Lane:** fit (`fit/fit.blood`, `gates/g74.blood`, `evidence/R74.md`).
+
+R73's release split left `plan_round` at 30.5 ms (20% of wall) as the largest coag-owned serial
+cell. A release micro-driver (256-record store, 1024-pick rounds) with ablation builds split it:
+selection is ~65% of instructions and ~85% of cycles (the `Rng.unit() < explore_ratio` test plus
+`Rng.below(n)` on the explore path), `energy_at` ~27% of instructions, the pick loop and output
+pushes ~18%, and `sync_cache` ~0.2% once warm. R74 precomputes what the round loop proved
+invariant: `sync_cache` derives the cache length's rejection skip, power-of-two mask and Barrett
+reciprocal (`std.u64.mul_hi`), and `plan_round` hoists an integer threshold `ceil(ratio * 2^53)`
+for the `Rng.unit() < explore_ratio` test — exact because both sides scale `word >> 11` by
+`2^-53`. Picks, energies, hit counts, selection order, round schedule and tie-breaks stay
+bit-identical.
+
+**Gate G74** — `blood test --release -k 'gate G74'`: a verbatim copy of the old planner (single
+`EnergyEntry` cache, `Rng.unit`/`Rng.below` selection) compared against `plan_round` over
+8 schedules x 4 corpora x 3 seeds x 5 rounds with interleaved `record_hits` and `next_at`
+probes; boundary explore ratios (-0.5 to 1.5); and an allocation-free
+`@budget(max_heap_allocs: 0)` loop.

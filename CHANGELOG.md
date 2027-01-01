@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased — R74
+
+R74: `plan_round` selection fast path — hoisted explore threshold and precomputed division.
+
+### Changed
+
+- `sync_cache` precomputes the cache length's rejection skip, power-of-two mask and Barrett
+  reciprocal; `Rng.below` in the planner becomes an exact multiply-high reduction with the same
+  rejection behaviour and draws.
+- `plan_round` hoists the `Rng.unit() < explore_ratio` test to an integer threshold on
+  `word >> 11` (exact for every ratio, including 0, 1, negatives and boundary values).
+- Gate G74: verbatim old planner differential over 8 schedules x 4 corpora x 3 seeds x 5 rounds,
+  boundary ratios, and an allocation-free loop.
+
+### Measured
+
+- Release micro-driver (100k rounds x 1024 picks, 200-record store): 2.01B -> 1.60B cycles
+  (-20%, IPC 2.75 -> 3.84); the 4M-exec 4-worker campaign drops 3.508B -> 3.400B instructions
+  (-3.1%) with unchanged allocations (4.4K / 3.2 MiB).
+
 ## v0.3.13 — 2027-01-01
 
 R73: workers skip the per-trial slice copies for candidates that cannot raise a coverage class.
