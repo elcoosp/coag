@@ -96,7 +96,10 @@ kinds `1` and `3` remain reserved wire values.
   bytes), skips duplicates, and fails `Error.Full` before writing when the batch would pass
   `max_entries`.
 - `Store.get(id)` returns the record view, `Store.len()` the record count, `Store.ids()` all ids in a
-  **sorted total order by content id** (every scan/tie-break sorts by content id).
+  **sorted total order by content id** (every scan/tie-break sorts by content id); `Store.ids_into(out)`
+  fills a caller buffer with the same order.
+- `coag.tape.Tape.replay_arena_swap(arena)` loads a parent arena and returns the previous arena buffer
+  for reuse, matching `replay_arena` draw-for-draw.
 - The store is single-writer (the campaign coordinator). Reads are mmap-free slices.
 - `Store.minimise(target)` is a deterministic greedy set-cover over `(slot, bucket)` pairs restricted
   to `Slots` (empty = every slot), tie-broken by content id: same input set → same output list on

@@ -72,6 +72,7 @@ rows:
   - id: R69 status: gated gate: G69 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68]  est_agent_days: 0.5  lane: campaign  # coordinator fold offsets, shadow merge and reused round buffers
   - id: R70 status: gated gate: G70 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69]  est_agent_days: 0.5  lane: fit  # plan_round single-entry energy cache and inline lookups
   - id: R71 status: gated gate: G71 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70]  est_agent_days: 0.5  lane: campaign  # per-worker round scratch reuse
+  - id: R72 status: gated gate: G72 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71]  est_agent_days: 0.5  lane: campaign  # parent arena swap and reused corpus id buffer
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1203,3 +1204,25 @@ trajectories, witnesses and `FailureId`s stay bit-identical.
 lists, rejections, periodic failures) over 4,096 execs (many reused rounds) matches the serial
 campaign at 1, 4 and 8 workers on stats, ledger, corpus trajectory, witnesses and `bt1_` tokens;
 a repeated 4-worker campaign over 2,048 execs replays identically.
+
+## R72 — parent arena swap and reused corpus id buffer
+
+**Lane:** campaign (`campaign/campaign.blood`, `tape/tape.blood`, `corpus/corpus.blood`,
+`gates/g72.blood`, `evidence/R72.md`).
+
+R71 left the per-round parent arena (`std.buf.reserve` 11.8 MiB, 15,654 allocs on a 4M-exec
+4-worker campaign in the R72 profile) and the round `Store.ids` snapshot (3.8 MiB, 3,907 allocs)
+as the top allocation sites. R72 adds `coag.tape.Tape.replay_arena_swap`, which installs a new
+parent arena and returns the previous arena buffer for reuse (mirroring `replay_swap`), so each
+worker's `WorkerScratch` keeps an arena buffer that alternates across rounds instead of
+allocating one per round; and `coag.corpus.Store.ids_into`, which fills a caller buffer with the
+same sorted id order, so the coordinator's `round_cids` buffer is reused across rounds. Draws,
+records, witnesses, `FailureId`s and trajectories stay bit-identical.
+
+**Gate G72** — `blood test --release -k 'gate G72'`: `replay_arena_swap` is draw-identical to
+`replay_arena` over 48 mutation plans and returns the previous arena intact; warm swap and
+`ids_into` helpers allocate nothing under `@budget(max_heap_allocs: 0)`; `ids_into` equals
+`Store.ids` across insertion-order permutations and overwrites a dirty buffer; and a fast-tape
+hostile target over 4,096 execs matches the std-tape campaign at 1, 4 and 8 workers on stats,
+ledger, corpus ids, witnesses, `bt1_` tokens and strict replays, with a repeated 4-worker
+determinism check.

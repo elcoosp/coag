@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased — R72
+
+R72: the per-round parent arena and the round corpus id snapshot are reused instead of allocated.
+
+### Added
+
+- `coag.tape.Tape.replay_arena_swap(mut t, move arena) -> Vec<u64>` installs the parent draw arena
+  and returns the previous arena buffer for reuse (mirrors `replay_swap`).
+- `coag.corpus.Store.ids_into(s, mut out)` fills a caller buffer with the sorted content ids,
+  clearing it first and reusing its allocation (same order as `Store.ids`).
+- Gate G72: swap-vs-arena draw differential, zero-allocation warm paths, `ids_into` permutation
+  differential, and a 4,096-exec hostile campaign matching the std-tape path at 1, 4 and 8
+  workers, strict replays and repeat determinism.
+
+### Changed
+
+- `WorkerScratch` carries the parent arena buffer; `worker_slice` (and the serial fast path in
+  `run`) fills it and swaps it into the fast tape, keeping the returned previous arena for the
+  next round instead of allocating a new arena per round.
+- The coordinator keeps `round_cids` across rounds and fills it with `Store.ids_into`.
+- inv.json TAPE-01/COR-05 register the two new public APIs.
+
+### Measured
+
+- `blood profile --alloc` on the 4M-exec 4-worker campaign (load 40-44, no ABBA): allocations
+  23.9K → 4.4K, bytes 18.6 MiB → 3.3 MiB; the per-round arena site (15,654 allocs) and the
+  `Store.ids` snapshot (3,907 allocs) are gone, leaving the stdlib per-round `<std.rt>` slots
+  (3,905 allocs, 1.7 MiB) as the top site.
+
 ## v0.3.11 — 2027-01-01
 
 R71: the multi-worker campaign reuses one scratch set per worker instead of allocating per round.

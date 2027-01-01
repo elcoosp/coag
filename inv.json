@@ -92,7 +92,8 @@
         "coag.corpus.Store.minimise",
         "coag.corpus.Slots",
         "coag.corpus.Minimised",
-        "coag.corpus.Overview"
+        "coag.corpus.Overview",
+        "coag.corpus.Store.ids_into"
       ]
     },
     {
@@ -856,7 +857,7 @@
     },
     {
       "id": "TAPE-01",
-      "statement": "coag.tape.Tape is draw-for-draw equivalent to std.Tape on the shared draw surface: same draw sequence and width clamping for a seed or replay record, same strict-replay drift sentences, same used-draw prefix, in-place reset/replay-into reuses its buffer with identical results, and replaying a single-slot mutation override over a parent arena produces the same draw stream and used draws as replaying a mutated copy.",
+      "statement": "coag.tape.Tape is draw-for-draw equivalent to std.Tape on the shared draw surface: same draw sequence and width clamping for a seed or replay record, same strict-replay drift sentences, same used-draw prefix, in-place reset/replay-into reuses its buffer with identical results, replaying an arena swap reuses the previous arena buffer with identical results, and replaying a single-slot mutation override over a parent arena produces the same draw stream and used draws as replaying a mutated copy.",
       "tier": "T4",
       "target": "T2",
       "mechanism": "black-box differential corpus against std.Tape over seeds, operation sequences, clamping and strict replay, plus in-place reset equivalence and a zero-allocation warm-path budget wrapper",
@@ -899,7 +900,8 @@
         "coag.tape.Tape.adopt_used",
         "coag.tape.Tape.replay_arena",
         "coag.tape.Tape.replay_mutated",
-        "coag.tape.Tape.used_append"
+        "coag.tape.Tape.used_append",
+        "coag.tape.Tape.replay_arena_swap"
       ]
     }
   ]

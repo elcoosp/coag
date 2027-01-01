@@ -712,6 +712,14 @@ pub fn coag.corpus.Store.ids(s: Store) -> Vec<Id> {
     out
 }
 
+/// Fills `out` with every content id in the store, sorted ascending, clearing `out` first and
+/// reusing its allocation. The contents are the same total order `Store.ids` returns; no
+/// allocation happens when `out` has spare capacity for the id count.
+pub fn coag.corpus.Store.ids_into(s: Store, mut out: Vec<Id>) {
+    out.clear()
+    for i in 0..s.ord.len() { out.push(s.ids[s.ord[i]]) }
+}
+
 priv fn slots_contains(slots: [u32], slot: u32) -> bool {
     for i in 0..slots.len() {
         if slots[i] == slot { return true }
