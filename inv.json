@@ -659,13 +659,13 @@
     {
       "id": "GRM-04",
       "statement": "A grammar campaign finds, shrinks and replays a planted parser bug, and one-span deletion shrinks a derivation in one probe.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "grammar campaign end-to-end test with witness shrink and strict replay",
-      "artifact": "gates/g16.blood",
-      "gate": "G16",
+      "mechanism": "bounded exhaustive enumeration (gate G105): the grammar S = \"a\" | \"b\" S | \"c\" with a planted checker bug (rejects any derivation longer than one byte) over seed in {0,1} x max_execs in {8,16} = 4 campaign configurations; each asserts the campaign finds at least one witness, the token starts bt1_, the witness replayed, its length never grew under shrinking, its shrunk input still fails the checker with the same FailureId, and a strict replay of the token reproduces that FailureId; plus a one-span deletion probe that shortens a derivation in a single step. The JSON mutant campaign stays in gate G16",
+      "artifact": "gates/g105.blood",
+      "gate": "G105",
       "status": "enforced",
-      "justification": "The target parser is arbitrary; the residue is the planted-bug campaign and the T2 step is an exhaustive small-grammar campaign model.",
+      "justification": "Exhaustive over the small seed x budget campaign grid and the small grammar; the JSON-subset mutant campaign, deeper grammars and larger budgets stay the residue in gate G16.",
       "apis": [
         "coag.gram.Check",
         "coag.gram.Target",

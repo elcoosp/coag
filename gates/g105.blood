@@ -1,0 +1,131 @@
+namespace coag.gates
+
+// Gate G105 — GRM-04 raised from T4 to T2: the grammar campaign's find / shrink / replay cycle on
+// a small grammar with a planted parser bug, over a bounded seed x budget grid, plus the one-span
+// deletion probe.
+//
+// GRM-04: a grammar campaign finds, shrinks and replays a planted parser bug, and one-span
+// deletion shrinks a derivation in one probe.
+//
+// Grammar `S = "a" | "b" S | "c" ;` (language b* (a | c)). Planted bug: the checker rejects any
+// derived input longer than one byte, though the reference accepts it — so a failing witness is
+// any derivation starting with `b`. Domain: seed in {0, 1} x max_execs in {8, 16} = 4 campaign
+// configurations. For each the gate asserts the campaign found a witness, that the witness
+// strictly replays through its `bt1_` token to the same FailureId, that its length never grew
+// under shrinking, and that the shrunk input still fails the checker. A second test pins the
+// one-span deletion: a deletion probe shortens the derivation in a single step.
+
+priv const G105_GRAM: str = r#"S = "a" | "b" S | "c" ;"#;
+
+@derive(Copy)
+priv struct G105Small {}
+
+impl coag.gram.Check for G105Small {
+    fn name() -> str { "g105-small" }
+    fn grammar() -> str { G105_GRAM }
+    fn max_depth() -> u32 { 8u32 }
+    fn check(input: [u8]) -> Option<coag.campaign.Failure> {
+        if input.len() >= 2u64 {
+            let id: verify.FailureId = verify.FailureId.in_suite(
+                "coag.gates", "g105_small", verify.FailureKind.Custom("rejects-long-derivation"),
+            )
+            return Option.Some(coag.campaign.Failure {
+                id: id,
+                detail: "planted bug: the checker rejects a derivation longer than one byte",
+            })
+        }
+        Option.None
+    }
+}
+
+priv fn g105_run(seed: u64, execs: u64) -> coag.gram.Report needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { coag.campaign.Error } {
+    let opts: coag.campaign.Options = coag.campaign.Options {
+        name: "g105-small",
+        seed: seed,
+        workers: 1u64,
+        max_execs: execs,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: "/g105-corpus-${seed}-${execs}", max_entries: 64u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+    coag.gram.run<G105Small>(opts)?
+}
+
+test "gate G105 every bounded grammar campaign finds, shrinks and strictly replays its planted bug" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let campaigns: u64 = 0u64
+                    let witnesses: u64 = 0u64
+                    for code in 0..4u64 {
+                        let seed: u64 = code % 2u64
+                        let execs: u64 = if code < 2u64 { 8u64 } else { 16u64 }
+                        let report: coag.gram.Report = g105_run(seed, execs)?
+                        campaigns += 1u64
+                        assert report.witnesses.len() >= 1u64
+                        for i in 0..report.witnesses.len() {
+                            let w: coag.gram.Sighting = report.witnesses[i]
+                            witnesses += 1u64
+                            assert w.token.starts_with("bt1_")
+                            assert w.replayed
+                            assert w.length_after <= w.length_before
+                            let again: Option<coag.campaign.Failure> = G105Small.check(w.input.view_of())
+                            match again {
+                                .Some(f) => assert f.id == w.failure.id,
+                                .None => assert false,
+                            }
+                            let replay_opts: coag.campaign.Options = coag.campaign.Options {
+                                name: "g105-small",
+                                seed: seed,
+                            }
+                            let replayed: coag.campaign.Run = coag.campaign.replay<coag.gram.Target<G105Small>>(
+                                replay_opts, w.token.clone(),
+                            )
+                            assert replayed.failures.len() == 1u64
+                            assert replayed.failures[0u64].id == w.failure.id
+                        }
+                    }
+                    assert campaigns == 4u64
+                    assert witnesses >= 4u64
+                }
+            }
+        }
+    }
+}
+
+test "gate G105 one-span deletion shrinks a derivation in one probe" {
+    let g: coag.gram.Grammar = coag.gram.Grammar.parse(G105_GRAM)?
+    let chosen: u64 = 0u64
+    let found: bool = false
+    for seed in 0..64u64 {
+        let t = std.tape.fresh(seed)
+        let bytes: Vec<u8> = coag.gram.dir(g, mut t, 8u32)
+        if bytes.len() >= 4u64 {
+            chosen = seed
+            found = true
+            break
+        }
+    }
+    assert found
+    let t0 = std.tape.fresh(chosen)
+    let first: Vec<u8> = match coag.gram.derive<G105Small>(mut t0) {
+        .Some(bytes) => bytes,
+        .None => [],
+    }
+    let cursor = std.tape.ShrinkCursor.new(t0, 64u64)
+    let .Some(seed_cand) = cursor.next_candidate() else { assert false; return }
+    let seed_bytes: Vec<u8> = match coag.gram.derive<G105Small>(mut seed_cand) {
+        .Some(bytes) => bytes,
+        .None => [],
+    }
+    assert seed_bytes == first
+    let _ = cursor.record_tape(move seed_cand)
+    let .Some(del_cand) = cursor.next_candidate() else { assert false; return }
+    let del_bytes: Vec<u8> = match coag.gram.derive<G105Small>(mut del_cand) {
+        .Some(bytes) => bytes,
+        .None => [],
+    }
+    assert del_bytes.len() < first.len()
+    assert del_bytes.len() >= 1u64
+}

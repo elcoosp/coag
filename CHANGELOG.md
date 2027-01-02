@@ -68,6 +68,11 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant GRM-04 raised from T4 to T2: gate G105 runs the grammar campaign on
+  `S = "a" | "b" S | "c"` with a planted checker bug over seed {0,1} x max_execs {8,16}, asserting
+  the campaign finds, shrinks (length never grows, shrunk input still fails) and strictly replays
+  each witness to the same FailureId, plus a one-span deletion probe. Registry distribution is now
+  7 T0 / 27 T2 / 13 T4.
 - Invariant SCH-05 raised from T4 to T2: gate G104 runs one two-worker body per owned primitive
   (Lock mutual-exclusion increment, unlocked Cell increment, two sends into a capacity-2 Chan)
   over steps {64,128} x mode {Pct, Dpor}, deciding every complete history with the
