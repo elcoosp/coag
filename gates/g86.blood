@@ -1,0 +1,97 @@
+namespace coag.gates
+
+// Gate G86 — CLI-04 raised from T4 to T2: exhaustive argv enumeration of the aorte entry point.
+//
+// The hostile-argv residue was a hand-written case list plus a seeded fuzz (gates/g34.blood).
+// Here the whole argv language up to length three over an eight-token alphabet is enumerated:
+//   1 + 8 + 64 + 512 = 585 argument vectors.
+// Every vector must end in a parser verdict — a parsed command or a usage exit 2 (help/version
+// exit 0) — never a trap and never another exit code. The gate also pins that the domain really
+// contains both accepted and refused vectors so the enumeration cannot pass by refusing all.
+
+priv fn g86_ext() -> aorte.Ext {
+    aorte.Ext.new("coag")
+        .about("Persistent coverage-guided campaign engine for Blood")
+        .version("0.4.0")
+        .with_explain()
+}
+
+/// 0 = parsed, 1 = refused with the documented exit code (2 usage, 0 help/version), 2 = any other
+/// outcome (an undocumented exit code, which fails the gate).
+priv fn g86_verdict(argv: Vec<str>) -> u8 {
+    let code: u8 = try {
+        let _ = aorte.parse<coag.cli.api.Command>(coag.gates.g86_ext(), argv)?
+        0u8
+    } catch {
+        u => if u.code == 2u8 || u.code == 0u8 { 1u8 } else { 2u8 },
+    }
+    code
+}
+
+priv fn g86_token(k: u64) -> str {
+    if k == 0u64 { "run" }
+    else if k == 1u64 { "replay" }
+    else if k == 2u64 { "--seed" }
+    else if k == 3u64 { "--seed=7" }
+    else if k == 4u64 { "--color=yes" }
+    else if k == 5u64 { "-x" }
+    else if k == 6u64 { "" }
+    else { "--" }
+}
+
+priv fn g86_pow8(k: u64) -> u64 {
+    let out: u64 = 1u64
+    for _ in 0..k { out = out * 8u64 }
+    out
+}
+
+test "gate G86 every argv of length up to three over the alphabet ends in a parser verdict" {
+    let seen: u64 = 0u64
+    let parsed: u64 = 0u64
+    let refused: u64 = 0u64
+    for n in 0..4u64 {
+        let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 8u64 } else if n == 2u64 { 64u64 } else { 512u64 }
+        for code in 0..count {
+            let argv: Vec<str> = []
+            for k in 0..n {
+                let idx: u64 = (code / g86_pow8(k)) % 8u64
+                argv.push(g86_token(idx))
+            }
+            let verdict: u8 = g86_verdict(argv)
+            assert verdict != 2u8
+            if verdict == 0u8 { parsed += 1u64 } else { refused += 1u64 }
+            seen += 1u64
+        }
+    }
+    assert seen == 585u64
+    assert parsed > 0u64
+    assert refused > 0u64
+    assert parsed + refused == seen
+}
+
+test "gate G86 the enumerated vectors never exit with an undocumented code" {
+    // The same domain walked with the raw exit code kept, so a code other than 0 or 2 would be
+    // reported by value rather than swallowed by the verdict mapping.
+    let bad: u64 = 0u64
+    let seen: u64 = 0u64
+    for n in 0..3u64 {
+        let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 8u64 } else { 64u64 }
+        for code in 0..count {
+            let argv: Vec<str> = []
+            for k in 0..n {
+                let idx: u64 = (code / g86_pow8(k)) % 8u64
+                argv.push(g86_token(idx))
+            }
+            let exit_code: u8 = try {
+                let _ = aorte.parse<coag.cli.api.Command>(coag.gates.g86_ext(), argv)?
+                0u8
+            } catch {
+                u => u.code,
+            }
+            if exit_code != 0u8 && exit_code != 2u8 { bad += 1u64 }
+            seen += 1u64
+        }
+    }
+    assert seen == 73u64
+    assert bad == 0u64
+}

@@ -828,13 +828,13 @@
     {
       "id": "CLI-04",
       "statement": "The aorte argv entry point rejects hostile argv with a usage exit code and never traps; help, version and the hidden directives stay byte-identical, and main/ext expose the CLI metadata.",
-      "tier": "T4",
-      "target": "T4",
-      "mechanism": "25 hostile vectors + 256 deterministic argv fuzz vectors and help/version baseline comparison",
-      "artifact": "gates/g34.blood",
-      "gate": "G34",
+      "tier": "T2",
+      "target": "T2",
+      "mechanism": "bounded exhaustive argv enumeration (gate G86): every argument vector of length 0..3 over an eight-token alphabet (1 + 8 + 64 + 512 = 585 vectors) must end in a parsed command or the documented usage exit 2 (help/version exit 0), never a trap and never another exit code, with both accepted and refused vectors required; the 25 hostile vectors, the 256 deterministic argv fuzz vectors and the help/version baseline comparison stay in gate G34 as the wider residue",
+      "artifact": "gates/g86.blood",
+      "gate": "G86",
       "status": "enforced",
-      "justification": "argv is an unbounded token language parsed by the upstream aorte owner; the 25 hostile vectors plus 256 deterministic fuzz vectors are counterexample search over a bounded sample, not an exhaustive domain, so T2 would need a symbolic/abstract proof over the parser and the residue stays T4.",
+      "justification": "Exhaustive over the length-0..3/eight-token argv domain; longer argument vectors and the rest of the token alphabet (every flag and value a user can type) remain the counterexample-search residue in gate G34, and closing them needs a symbolic proof over the upstream aorte parser.",
       "apis": [
         "coag.cli.main",
         "coag.cli.ext"

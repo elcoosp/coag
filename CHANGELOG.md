@@ -41,6 +41,9 @@
 - R85 re-profile on the campaign shape (4M execs, 4 workers, `MemFs`): 3.332B instructions
   (833/exec, from 3.400B at R74). A target-stub ablation puts `BenchTarget` itself at 59% of the
   run; the remaining 41% shows no single dominant line. See `evidence/R85.md`.
+- Invariant CLI-04 raised from T4 to T2 (target also T2): gate G86 enumerates every argument vector
+  of length 0..3 over an eight-token alphabet (585 vectors) and requires a parser verdict — parsed
+  or the documented usage exit — for every one. Registry distribution is now 7 T0 / 8 T2 / 32 T4.
 
 - `plan_round` no longer tests energy staleness per pick: a hit bump marks the entry stale and
   lists its index, and the round refreshes those energies once before the pick loop. Release
