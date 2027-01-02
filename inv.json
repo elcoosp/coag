@@ -368,11 +368,11 @@
       "statement": "The owned primitives Cell, Chan and Lock bracket every access with a yield point and produce histories the linearizability oracle can decide; no access occurs outside Sched.",
       "tier": "T2",
       "target": "T2",
-      "mechanism": "bounded exhaustive enumeration (gate G104): one two-worker body per primitive (Lock mutual-exclusion increment, unlocked Cell increment, two sends into a capacity-2 Chan) over the plan grid steps in {64,128} x mode in {Pct, Dpor} = 4 points each, visited with a 16-interleaving budget; every complete two-call history is decided by Spec.try_linearizable, Lock and Chan histories are never violated, and the unlocked Cell body shows at least one violated history (the lost update). Primitive protocol edge cases stay in gate G3",
+      "mechanism": "bounded exhaustive enumeration (gate G104): one two-worker body per primitive (Lock mutual-exclusion increment, unlocked Cell increment, two sends into a capacity-2 Chan) over the plan grid steps in {64,128} x mode in {Pct, Dpor} = 4 points each, visited with a 16-interleaving budget; every complete two-call history is decided by Spec.try_linearizable, Lock and Chan histories are never violated, and the unlocked Cell body shows at least one violated history (the lost update). Primitive protocol edge cases are not covered by G104 (they are exercised by the scheduler unit tests)",
       "artifact": "gates/g104.blood",
       "gate": "G104",
       "status": "enforced",
-      "justification": "Exhaustive over the small plan grid and the one-op-per-worker bodies of the three primitives; longer protocols, blocking Chan recv and multi-object histories stay the residue in gate G3.",
+      "justification": "Exhaustive over the small plan grid and the one-op-per-worker bodies of the three primitives; longer protocols, blocking Chan recv and multi-object histories are the residue, exercised by the scheduler unit tests.",
       "apis": [
         "coag.sched.Cell",
         "coag.sched.Cell.new",

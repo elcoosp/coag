@@ -14,8 +14,8 @@ namespace coag.gates
 //     grid as a whole must contain at least one violation (the lost update);
 //   - Chan: two sends into a capacity-2 channel — the oracle must decide every history and find
 //     no violation.
-// Domain: mode in {Pct, Dpor} x steps in {12, 16} = 4 plan points per body, visited with a
-// 16-interleaving budget.
+// Domain: mode in {Pct, Dpor} x steps in {64, 128} = 4 plan points per body, visited with a
+// 16-interleaving budget. Only complete two-call histories are judged, and none may be undecided.
 
 @derive(Eq, Ord, Hash, Copy)
 pub enum IncOp104 { Inc { got: u64 }, Send { ok: bool } }
@@ -88,9 +88,10 @@ priv fn g104_verdict(move calls: Vec<verify.Call<IncOp104>>) -> u8 {
 }
 
 // Runs one primitive body over the 4-point plan grid; returns (decided, violated) counts.
-priv fn g104_grid(which: u64) -> (u64, u64) {
+priv fn g104_grid(which: u64) -> (u64, u64, u64) {
     let decided: u64 = 0u64
     let violated: u64 = 0u64
+    let undecided: u64 = 0u64
     let found: u64 = 0u64
     for code in 0..4u64 {
         let dpor: bool = code % 2u64 == 1u64
@@ -137,22 +138,26 @@ priv fn g104_grid(which: u64) -> (u64, u64) {
                     let v: u8 = g104_verdict(calls.clone())
                     if v == 0u8 { decided += 1u64 }
                     if v == 1u8 { violated += 1u64; decided += 1u64 }
+                    if v == 2u8 { undecided += 1u64 }
                 }
                 seen += 1u64
                 seen < 16u64
             })
     }
-    (decided, violated)
+    (decided, violated, undecided)
 }
 
 test "gate G104 every primitive's history is decided by the linearizability oracle over the plan grid" {
-    let lock_histories: (u64, u64) = g104_grid(0u64)
-    let cell_histories: (u64, u64) = g104_grid(1u64)
-    let chan_histories: (u64, u64) = g104_grid(2u64)
+    let lock_histories = g104_grid(0u64)
+    let cell_histories = g104_grid(1u64)
+    let chan_histories = g104_grid(2u64)
     assert lock_histories.0 > 0u64
     assert lock_histories.1 == 0u64
+    assert lock_histories.2 == 0u64
     assert cell_histories.0 > 0u64
     assert cell_histories.1 > 0u64
+    assert cell_histories.2 == 0u64
     assert chan_histories.0 > 0u64
     assert chan_histories.1 == 0u64
+    assert chan_histories.2 == 0u64
 }
