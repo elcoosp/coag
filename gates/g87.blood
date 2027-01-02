@@ -29,17 +29,11 @@ priv fn g87_kind(k: u64) -> str {
     else { "host\"ile\nkind" }
 }
 
-/// The JSON-escaped form of a kind: the gate's alphabet carries only a quote and a newline that
-/// need escaping.
-priv fn g87_escape(kind: str) -> str {
-    let out: str = ""
-    for i in 0..kind.len() {
-        let b: u8 = std.text.byte(kind, i)
-        if b == '"' { out.push_byte('\\'); out.push_byte('"') }
-        else if b == '\n' { out.push_byte('\\'); out.push_byte('n') }
-        else { out.push_byte(b) }
-    }
-    out
+/// The `ruleId` a result carries for `kind`, with the one hostile kind's quote and newline in
+/// their JSON-escaped form.
+priv fn g87_rule(kind: str) -> str {
+    if kind == "host\"ile\nkind" { "\"ruleId\":\"host\\\"ile\\nkind\"" }
+    else { "\"ruleId\":\"${kind}\"" }
 }
 
 priv fn g87_pow4(k: u64) -> u64 {
@@ -100,8 +94,7 @@ test "gate G87 every kind sequence up to length three yields one rule per distin
             }
             assert g87_count(doc, "\"shortDescription\":") == distinct.len()
             for i in 0..kinds.len() {
-                let rule: str = "\"ruleId\":\"${g87_escape(kinds[i])}\""
-                assert doc.contains(rule)
+                assert doc.contains(g87_rule(kinds[i]))
             }
             if n == 0u64 { empty_docs += 1u64 }
             seen += 1u64
