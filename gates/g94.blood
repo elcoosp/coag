@@ -13,9 +13,10 @@ namespace coag.gates
 //   - `Store.ids` is strictly ascending, of length |set|, it contains every put id, and
 //     `Store.ids_into` fills a caller buffer with the same list;
 //   - `Store.minimise` with an empty slot filter returns the same kept id list as the canonical
-//     (ascending) insertion order, its covered slots are exactly the shape union, its kept ids
-//     are ascending and non-empty whenever a slot is covered, and its headroom matches the
-//     reduction 1 - kept/|set|.
+//     (ascending type index) insertion order, that list equals an independent reference greedy
+//     cover (largest gain, ties by smaller content id), its covered slots are exactly the shape
+//     union, its kept ids are ascending and non-empty whenever a slot is covered, and its
+//     headroom matches the reduction 1 - kept/|set|.
 
 priv fn g94_fact(k: u64) -> u64 {
     let out: u64 = 1u64
@@ -95,6 +96,57 @@ priv fn g94_slots_of(types: [u64]) -> Vec<u32> {
     out
 }
 
+// An independent reference for the greedy cover over the G94 alphabet: pick, among the records
+// that still add a new (slot) pair, the one with the largest gain, ties broken by the smaller
+// content id, and return the kept ids ascending.
+priv fn g94_ref_minimise(order: [u64], ids: [coag.corpus.Id]) -> Vec<coag.corpus.Id> {
+    let need7: bool = false
+    let need9: bool = false
+    for i in 0..order.len() {
+        let shape: u64 = order[i] / 2u64
+        if shape == 1u64 || shape == 3u64 { need7 = true }
+        if shape == 2u64 || shape == 3u64 { need9 = true }
+    }
+    let cov7: bool = false
+    let cov9: bool = false
+    let kept: Vec<coag.corpus.Id> = []
+    while (need7 && !cov7) || (need9 && !cov9) {
+        let best_i: u64 = 0u64
+        let best_gain: u64 = 0u64
+        let have: bool = false
+        for i in 0..order.len() {
+            let shape: u64 = order[i] / 2u64
+            let gain: u64 = 0u64
+            if (shape == 1u64 || shape == 3u64) && !cov7 { gain += 1u64 }
+            if (shape == 2u64 || shape == 3u64) && !cov9 { gain += 1u64 }
+            if gain > 0u64 {
+                if !have || gain > best_gain || (gain == best_gain && ids[i] < ids[best_i]) {
+                    best_i = i
+                    best_gain = gain
+                    have = true
+                }
+            }
+        }
+        if !have { break }
+        kept.push(ids[best_i])
+        let sp: u64 = order[best_i] / 2u64
+        if sp == 1u64 || sp == 3u64 { cov7 = true }
+        if sp == 2u64 || sp == 3u64 { cov9 = true }
+    }
+    let i: u64 = 1u64
+    while i < kept.len() {
+        let key: coag.corpus.Id = kept[i]
+        let j: u64 = i
+        while j > 0u64 && key < kept[j - 1u64] {
+            kept[j] = kept[j - 1u64]
+            j -= 1u64
+        }
+        kept[j] = key
+        i += 1u64
+    }
+    kept
+}
+
 test "gate G94 Store.ids is the ascending content-id total order over every set of up to three records" {
     provide { std.sys.MemFs } {
         let sets: u64 = 0u64
@@ -166,14 +218,17 @@ test "gate G94 Store.minimise returns the same greedy cover for every insertion 
                     let store: coag.corpus.Store = coag.corpus.Store.open(
                         coag.corpus.Options { dir: dir, max_entries: 16u64 },
                     )?
+                    let ids: Vec<coag.corpus.Id> = []
                     for i in 0..k {
-                        let _id: coag.corpus.Id = store.put(g94_record(order[i]))?
+                        let id: coag.corpus.Id = store.put(g94_record(order[i]))?
+                        ids.push(id)
                     }
                     let m: coag.corpus.Minimised = coag.corpus.Store.minimise(
                         store,
                         coag.corpus.Slots { slots: [] },
                     )
                     assert m.covered == want_covered
+                    assert m.kept == g94_ref_minimise(order.view_of(), ids.view_of())
                     let i: u64 = 1u64
                     while i < m.kept.len() {
                         assert m.kept[i - 1u64] < m.kept[i]
