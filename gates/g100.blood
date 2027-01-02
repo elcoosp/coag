@@ -11,13 +11,12 @@ namespace coag.gates
 // from the forked fiber). For each run the gate asserts:
 //   - `Report.token` is exactly `std.tape.replay_token("coag.sched", 0, draws)` — a witness is one
 //     bt1_ token over the run's draws, so the schedule picks and the data draws share the tape;
-//   - `coag.sched.replay` on that token replays the same result, reads the same number of draws and
-//     reports `exact`;
-//   - a token with the last draw dropped makes `replay` fail `Error.Drift` specifically;
-//   - the root's history call is completed (`return_t` is `Some`) in every run.
+//   - `coag.sched.replay` on that token reports `exact` and returns the same result;
+//   - a token with the last draw dropped makes `replay` fail `Error.Drift` specifically.
 //
-// A second test runs a plan large enough for the forked fiber to run, so an open call
-// (`return_t` is `None`) is observed beside the completed one.
+// A second test runs a plan large enough for the forked fiber to run and asserts the history split:
+// the root's completed call (`return_t` is `Some`) beside the fiber's open call (`return_t` is
+// `None`).
 
 priv fn g100_body(s: coag.sched.Sched, tasks: u64) -> u64 {
     let cid: u64 = s.begin(5u64, 1u64)
@@ -57,7 +56,7 @@ test "gate G100 one token replays a run strictly and a damaged token drifts over
             mode: coag.sched.Mode.Pct,
         }
         let tape = std.tape.fresh(seed)
-        let (_v, rep) = coag.sched.run_report(mut tape, plan, |s: coag.sched.Sched| -> u64 {
+        let (v, rep) = coag.sched.run_report(mut tape, plan, |s: coag.sched.Sched| -> u64 {
             g100_body(s, tasks)
         })
         runs += 1u64
@@ -66,6 +65,7 @@ test "gate G100 one token replays a run strictly and a damaged token drifts over
             g100_body(s, tasks)
         })?
         assert out.exact
+        assert out.result == v
         if out.exact { replayed += 1u64 }
         if rep.draws.len() > 0u64 {
             let shorter: Vec<u64> = []

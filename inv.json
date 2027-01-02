@@ -314,7 +314,7 @@
       "artifact": "gates/g100.blood",
       "gate": "G100",
       "status": "enforced",
-      "justification": "Exhaustive over the bounded plan grid of the one-tape witness and replay contract; multi-fiber KV witnesses, frame shrinking and the malformed-token corpus of larger plans stay the residue in gate G3.",
+      "justification": "Exhaustive over the bounded plan grid of the one-tape witness and replay contract; multi-fiber KV witnesses and frame shrinking stay the residue in gate G3, and the malformed and too-short token corpus stays in gate G33.",
       "apis": [
         "coag.sched.replay",
         "coag.sched.Replayed",
