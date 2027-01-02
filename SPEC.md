@@ -284,7 +284,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 16 T2, 24 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 17 T2, 23 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -300,7 +300,7 @@ match.
 | COR-03 | store append-only, CRC, fail-closed open | T2 | T2 |
 | COR-04 | `put` idempotent content-addressed, `Full` cap | T2 | T2 |
 | COR-05 | `ids` sorted, `minimise` deterministic set-cover | T2 | T2 |
-| COR-06 | dedup group and ShortLex `kept` | T4 | T2 |
+| COR-06 | dedup group and ShortLex `kept` | T2 | T2 |
 | COR-07 | `encode_into` zero-allocation | T4 | T0 |
 | COR-08 | regress line `bt1_` from `replay_token` | T2 | T2 |
 | COR-09 | COG1 encoders refuse an out-of-width record | T2 | T0 |

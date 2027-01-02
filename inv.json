@@ -118,13 +118,13 @@
     {
       "id": "COR-06",
       "statement": "Failure dedup keeps the ShortLex-smallest draws in each (failure key, top-8 edge signature) group; duplicates returns the whole group and kept returns the canonical member.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "dedup and ShortLex tie-break tests over a seeded store",
-      "artifact": "gates/g1.blood",
-      "gate": "G1",
+      "mechanism": "bounded exhaustive enumeration (gate G95): the record alphabet is the seven draw sequences of length 0..2 over {0,1} crossed with two salts (different energy, so a different content id for the same draws) = 14 records; every subset of size 0..3 (470 groups) is stored with two outsiders (failure key 6 with the same signature, failure key 5 with signature slots: [4]) and the gate asserts duplicates returns exactly the group sorted by content id, that the two outsiders are excluded by the key component they differ in, and that kept returns the ShortLex-smallest draws with the smaller content id on a tie (None for the empty group). Groups larger than three records stay in gate G1",
+      "artifact": "gates/g95.blood",
+      "gate": "G95",
       "status": "enforced",
-      "justification": "The group universe is unbounded; the residue is seeded dedup tests and the T2 step is a bounded-exhaustive model over draw sequences of short length.",
+      "justification": "Exhaustive over every dedup group of size <= 3 over draw sequences of length <= 2; groups larger than three records and longer draw sequences stay the residue in gate G1.",
       "apis": [
         "coag.corpus.Store.duplicates",
         "coag.corpus.Store.kept",

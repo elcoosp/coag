@@ -68,6 +68,12 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant COR-06 raised from T4 to T2: gate G95 enumerates every dedup group of size 0..3 over a
+  14-record alphabet (the seven draw sequences of length 0..2 over {0,1} x two salts = 470 groups),
+  each stored with a failure-key outsider and a signature outsider: `Store.duplicates` returns
+  exactly the group sorted by content id and excludes both outsiders, and `Store.kept` returns the
+  ShortLex-smallest draws with the smaller content id on a tie (`None` for an empty group).
+  Registry distribution is now 7 T0 / 17 T2 / 23 T4.
 - Invariant COR-05 raised from T4 to T2: gate G94 enumerates every record set of size 0..3 over an
   eight-record alphabet (four edge-set shapes x two salts = 93 sets) and every insertion order of
   each set (401 orders, each on its own store), asserting `Store.ids` is the strictly ascending

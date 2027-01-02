@@ -1,0 +1,187 @@
+namespace coag.gates
+
+// Gate G95 — COR-06 raised from T4 to T2: exhaustive enumeration of every crash-dedup group of
+// size up to three over a fourteen-record alphabet.
+//
+// COR-06: failure dedup groups the records by (failure key, top-8 edge signature),
+// `Store.duplicates` returns the whole group sorted by content id, and `Store.kept` returns the
+// canonical member of the group — the ShortLex-smallest draws, ties broken by content id.
+//
+// Alphabet: the seven draw sequences of length 0..2 over {0,1} — [], [0], [1], [0,0], [0,1],
+// [1,0], [1,1] — each with two salts (a different `energy`, so a different content id for the
+// same draws): 14 records, all with failure key 5 and edge signature `slots: [3]`. Every subset
+// of size 0..3 of that alphabet is enumerated (1 + 14 + 91 + 364 = 470 groups). Each group is
+// stored alongside two outsiders — one with failure key 6 and the same signature, one with the
+// same failure key and signature `slots: [4]` — so the gate also asserts that the group filter
+// uses both key components.
+
+priv fn g95_draws(c: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if c == 1u64 {
+        out.push(0u64)
+    } else if c == 2u64 {
+        out.push(1u64)
+    } else if c == 3u64 {
+        out.push(0u64)
+        out.push(0u64)
+    } else if c == 4u64 {
+        out.push(0u64)
+        out.push(1u64)
+    } else if c == 5u64 {
+        out.push(1u64)
+        out.push(0u64)
+    } else if c == 6u64 {
+        out.push(1u64)
+        out.push(1u64)
+    }
+    out
+}
+
+priv fn g95_record(t: u64) -> coag.corpus.Record {
+    let c: u64 = t / 2u64
+    let salt: u64 = t % 2u64
+    coag.corpus.Record {
+        draws: g95_draws(c),
+        spans: [],
+        tags: [],
+        edges: [coag.corpus.EdgeBucket { slot: 3u32, bucket: 1u8 }],
+        failure: 5u64,
+        energy: 1u32 + salt.to_u32(),
+        exec_ns: 100u64 + t,
+    }
+}
+
+priv fn g95_outsider_failure() -> coag.corpus.Record {
+    coag.corpus.Record {
+        draws: [0u64],
+        spans: [],
+        tags: [],
+        edges: [coag.corpus.EdgeBucket { slot: 3u32, bucket: 1u8 }],
+        failure: 6u64,
+        energy: 1u32,
+        exec_ns: 900u64,
+    }
+}
+
+priv fn g95_outsider_sig() -> coag.corpus.Record {
+    coag.corpus.Record {
+        draws: [0u64],
+        spans: [],
+        tags: [],
+        edges: [coag.corpus.EdgeBucket { slot: 4u32, bucket: 1u8 }],
+        failure: 5u64,
+        energy: 1u32,
+        exec_ns: 901u64,
+    }
+}
+
+priv fn g95_sig() -> coag.corpus.TopSig {
+    coag.corpus.TopSig { slots: [3u32] }
+}
+
+// Index of the canonical member: the ShortLex-smallest draws, ties broken by the smaller content
+// id. `ids` is parallel to `types`.
+priv fn g95_ref_kept(types: [u64], ids: [coag.corpus.Id]) -> u64 {
+    let best: u64 = 0u64
+    for i in 1..types.len() {
+        let cand_draws: Vec<u64> = g95_draws(types[i] / 2u64)
+        let best_draws: Vec<u64> = g95_draws(types[best] / 2u64)
+        if std.tape.shortlex_lt(cand_draws, best_draws) {
+            best = i
+        } else if cand_draws == best_draws && ids[i] < ids[best] {
+            best = i
+        }
+    }
+    best
+}
+
+test "gate G95 duplicates returns the whole dedup group sorted by content id over every group of up to three records" {
+    provide { std.sys.MemFs } {
+        let groups: u64 = 0u64
+        for mask in 0..16384u64 {
+            let types: Vec<u64> = []
+            for t in 0..14u64 {
+                if ((mask >> t) & 1u64) == 1u64 { types.push(t) }
+            }
+            if types.len() <= 3u64 {
+                groups += 1u64
+                let dir: str = "/g95-dup-m${mask}"
+                let store: coag.corpus.Store = coag.corpus.Store.open(
+                    coag.corpus.Options { dir: dir, max_entries: 32u64 },
+                )?
+                let group_ids: Vec<coag.corpus.Id> = []
+                for i in 0..types.len() {
+                    let id: coag.corpus.Id = store.put(g95_record(types[i]))?
+                    group_ids.push(id)
+                }
+                let outsider_f: coag.corpus.Id = store.put(g95_outsider_failure())?
+                let outsider_s: coag.corpus.Id = store.put(g95_outsider_sig())?
+
+                let dups: Vec<coag.corpus.Id> = store.duplicates(5u64, g95_sig())
+                assert dups.len() == types.len()
+                let i: u64 = 1u64
+                while i < dups.len() {
+                    assert dups[i - 1u64] < dups[i]
+                    i += 1u64
+                }
+                for i in 0..types.len() {
+                    let found: bool = false
+                    for j in 0..dups.len() {
+                        if dups[j] == group_ids[i] { found = true }
+                    }
+                    assert found
+                }
+                let other_key: Vec<coag.corpus.Id> = store.duplicates(6u64, g95_sig())
+                assert other_key.len() == 1u64
+                assert other_key[0] == outsider_f
+                let other_sig: Vec<coag.corpus.Id> = store.duplicates(
+                    5u64,
+                    coag.corpus.TopSig { slots: [4u32] },
+                )
+                assert other_sig.len() == 1u64
+                assert other_sig[0] == outsider_s
+            }
+        }
+        assert groups == 470u64
+    }
+}
+
+test "gate G95 kept returns the ShortLex-smallest draws of the group with content-id tie-break" {
+    provide { std.sys.MemFs } {
+        let groups: u64 = 0u64
+        for mask in 0..16384u64 {
+            let types: Vec<u64> = []
+            for t in 0..14u64 {
+                if ((mask >> t) & 1u64) == 1u64 { types.push(t) }
+            }
+            if types.len() <= 3u64 {
+                groups += 1u64
+                let dir: str = "/g95-kept-m${mask}"
+                let store: coag.corpus.Store = coag.corpus.Store.open(
+                    coag.corpus.Options { dir: dir, max_entries: 32u64 },
+                )?
+                let group_ids: Vec<coag.corpus.Id> = []
+                for i in 0..types.len() {
+                    let id: coag.corpus.Id = store.put(g95_record(types[i]))?
+                    group_ids.push(id)
+                }
+                let _f: coag.corpus.Id = store.put(g95_outsider_failure())?
+                let _s: coag.corpus.Id = store.put(g95_outsider_sig())?
+
+                if types.len() == 0u64 {
+                    match store.kept(5u64, g95_sig()) {
+                        .Some(_) => assert false,
+                        .None => assert true,
+                    }
+                } else {
+                    let want: u64 = g95_ref_kept(types.view_of(), group_ids.view_of())
+                    match store.kept(5u64, g95_sig()) {
+                        .Some(got) => assert got == group_ids[want],
+                        .None => assert false,
+                    }
+                }
+            }
+        }
+        assert groups == 470u64
+    }
+}
