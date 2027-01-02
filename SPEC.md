@@ -81,8 +81,10 @@ kinds `1` and `3` remain reserved wire values.
 - Accepted non-canonical inputs (frozen as known holes, see `PROOF_HOLES.md`): `decode` ignores the
   `kind` and `flags` bytes and does not require `tags`/`edges` to be sorted; `encode` does not sort them
   either. Only the encoder's own output is canonical.
-- `encode_into(r, out)` appends the same bytes to a caller buffer and returns their count, with zero
-  heap allocations.
+- `encode_into(r, out)` appends the same bytes to a caller buffer and returns their count. It is
+  allocation-free by contract (`@budget(max_heap_allocs: 0)` on the public body): `out` must have
+  `encoded_len(r)` spare bytes of capacity, otherwise the call fails `Error.Full` without writing a
+  byte (R113, ADR-026).
 
 ---
 
@@ -285,7 +287,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 33 T2, 7 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (8 T0, 33 T2, 6 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -302,7 +304,7 @@ match.
 | COR-04 | `put` idempotent content-addressed, `Full` cap | T2 | T2 |
 | COR-05 | `ids` sorted, `minimise` deterministic set-cover | T2 | T2 |
 | COR-06 | dedup group and ShortLex `kept` | T2 | T2 |
-| COR-07 | `encode_into` zero-allocation | T4 | T0 |
+| COR-07 | `encode_into` zero-allocation | T0 | T0 |
 | COR-08 | regress line `bt1_` from `replay_token` | T2 | T2 |
 | COR-09 | COG1 encoders refuse an out-of-width record | T2 | T0 |
 | CAM-01 | typed `Target` + `Proof` as only verdict | T0 | T0 |

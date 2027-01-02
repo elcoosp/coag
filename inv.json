@@ -134,13 +134,13 @@
     {
       "id": "COR-07",
       "statement": "encode_into writes a record into a caller buffer without a heap allocation and returns the exact byte count.",
-      "tier": "T4",
+      "tier": "T0",
       "target": "T0",
-      "mechanism": "@budget(max_heap_allocs: 0) wrapper around the encode path",
-      "artifact": "gates/g1.blood",
-      "gate": "G1",
+      "mechanism": "compiler `@budget(max_heap_allocs: 0)` annotation directly on the public `coag.corpus.encode_into` body (any heap allocation inside traps with `heap_budget_exceeded` on every call); the buffer contract it implies is pinned by gate G113: the 16 records of {0,1} draws x spans x tags x edges encode into an exactly-sized buffer returning `encoded_len(r)` bytes equal to `encode(r)`, fail `Error.Full` with the buffer bytes untouched when one byte short, an out-of-width record still fails `Error.Corrupt` in a tiny buffer, and the source carries the annotation directly above the public definition. Gate G1 keeps the private wrapper on the same path",
+      "artifact": "gates/g113.blood",
+      "gate": "G113",
       "status": "enforced",
-      "justification": "The zero-allocation contract is checked through a private test wrapper, not by a compiler @budget on the public body; the T0 target is the direct @budget annotation.",
+      "justification": "Enforced by construction: the annotation sits on the public body, so the compiler traps any allocation on every call; the byte-boundary contract is small-domain exhaustive in gate G113.",
       "apis": [
         "coag.corpus.encode_into"
       ]

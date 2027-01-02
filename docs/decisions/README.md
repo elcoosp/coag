@@ -30,3 +30,4 @@ never by renaming a file.
 | [ADR-023](ADR-023-pooled-failure-slot.md) | pooled failure slot: `ExecPool.failure`, bulk edge append, direct arena `used_append` | accepted | R68 (campaign) |
 | [ADR-024](ADR-024-encode-fails-closed.md) | COG1 encoders fail closed on an out-of-width record (`fits_widths`, `encode`/`encode_into`/`record_id` gain `fails { Error }`) | accepted | R76 (corpus) |
 | [ADR-025](ADR-025-sorted-novelty.md) | `EdgeMap.finish` leaves the novelty set sorted (`novel_slots` ascending) | accepted | R96 (cov) |
+| [ADR-026](ADR-026-encode-into-fails-full.md) | `encode_into` fails `Error.Full` on a short buffer and carries `@budget(max_heap_allocs: 0)` on its public body | accepted | R113 (corpus) |

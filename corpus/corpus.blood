@@ -126,11 +126,16 @@ pub fn coag.corpus.encode(r: Record) -> Vec<u8> fails { Error } {
 }
 
 /// Appends the COG1 encoding of `r` to the caller-provided buffer and returns the bytes written.
-/// Performs zero heap allocations when `out` has spare capacity for the record. Fails closed
+/// Allocation-free by contract (`@budget(max_heap_allocs: 0)`): `out` must have `encoded_len(r)`
+/// spare bytes of capacity, otherwise the call fails `Error.Full`, writing nothing. Fails closed
 /// with `Error.Corrupt` on an out-of-width count, writing nothing.
+@budget(max_heap_allocs: 0)
 pub fn coag.corpus.encode_into(r: Record, mut out: std.bytes.Bytes) -> u64 fails { Error } {
     if !coag.corpus.fits_widths(r) {
         fail Error.Corrupt { at: 0u64, why: "record exceeds COG1 field width" }
+    }
+    if out.cap() - out.len() < coag.corpus.encoded_len(r) {
+        fail Error.Full
     }
     let start: u64 = out.len()
     out.push_byte('C')
@@ -639,6 +644,9 @@ pub fn coag.corpus.Store.put_many(mut s: Store, rs: [Record]) -> u64 needs { std
     while i < rs.len() {
         let r: view Record = rs[i]
         body.clear()
+        if body.cap() < coag.corpus.encoded_len(r) {
+            body.reserve(coag.corpus.encoded_len(r))
+        }
         let written: u64 = coag.corpus.encode_into(r, mut body)?
         let id: Id = coag.corpus.id_of(body.view_of())
         if coag.corpus.find_index(s, id) is .None && !has_id(pending_ids.view_of(), id) {

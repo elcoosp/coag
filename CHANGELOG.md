@@ -68,6 +68,12 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant COR-07 raised from T4 to T0: `coag.corpus.encode_into` carries
+  `@budget(max_heap_allocs: 0)` on its public body and now fails `Error.Full` (writing nothing) when
+  the caller buffer has fewer than `encoded_len(r)` spare bytes instead of growing it (ADR-026);
+  `Store.put_many` reserves `encoded_len(r)` per record. Gate G113 pins the byte boundary (16
+  exact-fit records, 16 one-byte-short refusals, an out-of-width record still `Error.Corrupt`, and
+  the annotation on the public body). Registry distribution is now 8 T0 / 33 T2 / 6 T4.
 - Invariant CLI-03 raised from T4 to T2: gate G112 is a bounded command-flow model over MemFs
   (run seed {1,2} x execs {8,16} x workers {1,2}, replay of every failing run, corpus cmin over
   those corpora, a 6-pair ratchet matrix exiting 1 only on a drop, the demo from seed {1,2}, and

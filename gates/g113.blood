@@ -1,0 +1,123 @@
+namespace coag.gates
+
+// Gate G113 — COR-07 raised from T4 (private `@budget` wrapper) to T0: the allocation-free
+// guarantee is a compiler `@budget(max_heap_allocs: 0)` annotation on the public `encode_into`
+// body, and the buffer contract it implies is pinned at the byte boundary.
+//
+// Domain A: the 16 records of {0,1} draws x {0,1} spans x {0,1} tags x {0,1} edges encode into an
+// exactly-sized caller buffer, returning `encoded_len(r)` bytes equal to `encode(r)`.
+// Domain B: with exactly one spare byte fewer than `encoded_len(r)` the call fails `Error.Full`
+// and leaves the buffer's bytes untouched, for all 16 records.
+// Domain C: an out-of-width record (65536 tags) still fails `Error.Corrupt`, not `Error.Full`, in
+// a tiny buffer — the width check runs before the capacity check.
+// Domain D: the source of `corpus/corpus.blood` carries the annotation directly above the public
+// definition, so the T0 claim names the body the compiler checks.
+
+priv fn g113_record(draws: u64, spans: u64, tags: u64, edges: u64) -> coag.corpus.Record {
+    let ds: Vec<u64> = []
+    for i in 0..draws { ds.push(i + 1u64) }
+    let ss: Vec<std.tape.Span> = []
+    for i in 0..spans { ss.push(std.tape.Span { len_slot: i, start: i, end: i }) }
+    let ts: Vec<u64> = []
+    for i in 0..tags { ts.push(i + 7u64) }
+    let es: Vec<coag.corpus.EdgeBucket> = []
+    for i in 0..edges {
+        es.push(coag.corpus.EdgeBucket { slot: i.to_u32(), bucket: 3u8 })
+    }
+    coag.corpus.Record {
+        draws: ds,
+        spans: ss,
+        tags: ts,
+        edges: es,
+        failure: 0u64,
+        energy: 0u32,
+        exec_ns: 0u64,
+    }
+}
+
+test "gate G113 encode_into fills an exactly-sized buffer over the bounded record family" {
+    let checked: u64 = 0u64
+    for b0 in 0..2u64 {
+        for b1 in 0..2u64 {
+            for b2 in 0..2u64 {
+                for b3 in 0..2u64 {
+                    let r: coag.corpus.Record = g113_record(b0, b1, b2, b3)
+                    let need: u64 = coag.corpus.encoded_len(r)
+                    let want: Vec<u8> = coag.corpus.encode(r)?
+                    assert want.len() == need
+                    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(need)
+                    let n: u64 = coag.corpus.encode_into(r, mut buf)?
+                    assert n == need
+                    assert std.bytes.Bytes.view_of(buf) == want.view_of()
+                    checked += 1u64
+                }
+            }
+        }
+    }
+    assert checked == 16u64
+    let _ = dbg("G113 domain A exact-fit records=${checked}")
+}
+
+test "gate G113 encode_into fails Error.Full on a one-byte-short buffer and writes nothing" {
+    let checked: u64 = 0u64
+    for b0 in 0..2u64 {
+        for b1 in 0..2u64 {
+            for b2 in 0..2u64 {
+                for b3 in 0..2u64 {
+                    let r: coag.corpus.Record = g113_record(b0, b1, b2, b3)
+                    let need: u64 = coag.corpus.encoded_len(r)
+                    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(need + 8u64)
+                    while buf.cap() - buf.len() > need - 1u64 { buf.push_byte(65u8) }
+                    assert buf.cap() - buf.len() == need - 1u64
+                    let before: u64 = buf.len()
+                    let snapshot: Vec<u8> = []
+                    for i in 0..before { snapshot.push(std.bytes.Bytes.byte(buf, i)) }
+                    let refused: bool = try {
+                        let _: u64 = coag.corpus.encode_into(r, mut buf)?
+                        false
+                    } catch {
+                        coag.corpus.Error.Full => true,
+                        coag.corpus.Error.Corrupt { .. } => false,
+                        coag.corpus.Error.NotFound => false,
+                        coag.corpus.Error.Closed => false,
+                        coag.corpus.Error.Io { .. } => false,
+                    }
+                    assert refused
+                    assert buf.len() == before
+                    for i in 0..before { assert std.bytes.Bytes.byte(buf, i) == snapshot[i] }
+                    checked += 1u64
+                }
+            }
+        }
+    }
+    assert checked == 16u64
+    let _ = dbg("G113 domain B short-buffer records=${checked}")
+}
+
+test "gate G113 an out-of-width record still fails Error.Corrupt in a tiny buffer" {
+    let wide: coag.corpus.Record = g113_record(0u64, 0u64, 65536u64, 0u64)
+    assert !coag.corpus.fits_widths(wide)
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4u64)
+    let refused: bool = try {
+        let _: u64 = coag.corpus.encode_into(wide, mut buf)?
+        false
+    } catch {
+        coag.corpus.Error.Corrupt { .. } => true,
+        coag.corpus.Error.Full => false,
+        coag.corpus.Error.NotFound => false,
+        coag.corpus.Error.Closed => false,
+        coag.corpus.Error.Io { .. } => false,
+    }
+    assert refused
+    assert buf.len() == 0u64
+    let _ = dbg("G113 domain C out-of-width refused as corrupt")
+}
+
+test "gate G113 the budget annotation sits directly above the public encode_into body" {
+    provide { std.sys.SystemFs } {
+        let source: str = std.sys.Fs.read_text("corpus/corpus.blood")?
+        let marker: str = "@budget(max_heap_allocs: 0)\npub fn coag.corpus.encode_into("
+        assert source.contains(marker)
+        let _ = dbg("G113 domain D annotation on the public body")
+    }
+}
