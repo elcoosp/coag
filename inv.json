@@ -716,7 +716,7 @@
       "statement": "SARIF output is schema 2.1.0 with one rule per present FailureKind and each witness token in its result properties; hostile strings stay escaped.",
       "tier": "T2",
       "target": "T2",
-      "mechanism": "bounded exhaustive kind-sequence enumeration (gate G87): every failure-kind sequence of length 0..3 over a four-kind alphabet (three real kinds plus one hostile kind carrying a quote and a newline) = 85 sequences, each asserting schema 2.1.0, exactly one rule per distinct kind present, one result and one token per failure, the matching ruleId, and a single escaped JSON line for the hostile kind; the SARIF structure assertions over the sample entry stay in gate G7 as the wider residue",
+      "mechanism": "bounded exhaustive kind-sequence enumeration (gate G87): every failure-kind sequence of length 0..3 over a four-kind alphabet (three real kinds plus one hostile kind carrying a quote and a newline) = 85 sequences, each asserting schema 2.1.0, exactly one rule per distinct kind present, one result and one token per failure, a ruleId equal to that failure's escaped kind, and a single escaped JSON line for the hostile kind; the SARIF structure assertions over the sample entry stay in gate G7 as the wider residue",
       "artifact": "gates/g87.blood",
       "gate": "G87",
       "status": "enforced",
