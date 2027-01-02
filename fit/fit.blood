@@ -152,7 +152,9 @@ pub fn coag.fit.semantic_delta(novelty: coag.cov.Novelty) -> f64 {
     novelty.milestones.len().to_f64()
 }
 
-/// Hybrid fitness: edge novelty plus semantic watermark deltas. Allocation-free.
+/// Hybrid fitness: edge novelty plus semantic watermark deltas. Allocation-free by contract
+/// (`@budget(max_heap_allocs: 0)`).
+@budget(max_heap_allocs: 0)
 pub fn coag.fit.score(s: Schedule, novelty: coag.cov.Novelty) -> f64 {
     s.edges * novelty.edges.to_f64() + s.semantic * coag.fit.semantic_delta(novelty)
 }
@@ -177,6 +179,7 @@ pub fn coag.fit.energy(s: Schedule, hits: u64, raw_score: f64) -> u32 {
 /// Bitmask for draw slot `idx`: width `w` maps to `w - 1`; absent slots stay unmasked and width
 /// 0 maps to 0 without underflow (lifted from `compiler/runner/fuzz.blood`'s `fuzz_width_mask`).
 @inline
+@budget(max_heap_allocs: 0)
 pub fn coag.fit.width_mask(widths: [u64], idx: u64) -> u64 {
     if idx >= widths.len() { return std.u64.MAX }
     let w: u64 = widths[idx]
@@ -200,6 +203,7 @@ pub struct MutationPlan {
 /// (rest), all width-masked. Allocation-free and copy-free; `coag.fit.mutate_draws` materialises
 /// its result and `coag.tape.Tape.replay_mutated` applies it as an in-place override.
 @inline(always)
+@budget(max_heap_allocs: 0)
 pub fn coag.fit.mutate_plan(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64]) -> MutationPlan {
     let n: u64 = base.len()
     if n == 0u64 { return MutationPlan { swept: false, len: 0u64, at: std.u64.MAX, value: 0u64 } }
@@ -247,8 +251,11 @@ pub fn coag.fit.mutate_plan(base: [u64], widths: [u64], has_tape: bool, state: u
 /// byte sweep (60%), bit-flip (10%), byte-havoc (10%), arithmetic ±1..16 (12%), splice from
 /// `other` (5%), trim/extend on a tape target (rest), all width-masked. `state` is the
 /// per-attempt SplitMix64 word, `slot` the round-robin draw index, `sweep` the sweep value.
+/// Allocation-free by contract (`@budget(max_heap_allocs: 0)`): `out` must have `base.len() + 1`
+/// spare slots, otherwise the call traps the heap budget.
 @inline(always)
-pub fn coag.fit.mutate_draws(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64], mut out: Vec<u64>) -> bool {
+@budget(max_heap_allocs: 0)
+pub fn coag.fit.mutate_draws(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64], mut out: Vec<u64>) -> bool requires base.len() == 0u64 || out.cap() - out.len() >= base.len() + 1u64 {
     let n: u64 = base.len()
     if n == 0u64 { return false }
     for x in base { out.push(x) }
@@ -302,7 +309,7 @@ pub fn coag.fit.mutate_draws(base: [u64], widths: [u64], has_tape: bool, state: 
 pub fn coag.fit.mutate(base: [u64], widths: [u64], has_tape: bool, state: u64, slot: u64, sweep: u64, other: [u64]) -> Mutation {
     let n: u64 = base.len()
     if n == 0u64 { return Mutation { draws: [], swept: false } }
-    let draws: Vec<u64> = []
+    let draws: Vec<u64> = Vec.with_capacity(n + 1u64)
     let swept: bool = coag.fit.mutate_draws(base, widths, has_tape, state, slot, sweep, other, mut draws)
     Mutation { draws: draws, swept: swept }
 }

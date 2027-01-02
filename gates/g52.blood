@@ -221,8 +221,8 @@ test "gate G52 mutate_draws matches the reference operator on a randomised corpu
                 j += 1u64
             }
             let prefill: u64 = if v == 5u64 { 3u64 } else { 0u64 }
-            let out_a: Vec<u64> = []
-            let out_b: Vec<u64> = []
+            let out_a: Vec<u64> = Vec.with_capacity(prefill + n + 2u64)
+            let out_b: Vec<u64> = Vec.with_capacity(prefill + n + 2u64)
             let p: u64 = 0u64
             while p < prefill {
                 out_a.push(0xABCD_0000u64 + p)

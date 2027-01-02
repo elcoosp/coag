@@ -573,13 +573,13 @@
     {
       "id": "FIT-03",
       "statement": "score and the copy-free mutation plan are allocation-free (0 heap allocations), mutate stays width-masked to the tape's used width across every mutation operator, and the plan's single-slot override reproduces the mutate_draws result.",
-      "tier": "T4",
+      "tier": "T0",
       "target": "T0",
-      "mechanism": "@budget(max_heap_allocs: 0) wrapper on score and width-masked mutation tests",
-      "artifact": "gates/g5.blood",
-      "gate": "G5",
+      "mechanism": "compiler `@budget(max_heap_allocs: 0)` annotation directly on the public bodies of `coag.fit.score`, `width_mask`, `mutate_plan` and `mutate_draws` (any heap allocation traps with `heap_budget_exceeded` on every call; `mutate_draws` carries `requires` for `base.len() + 1` spare slots and `mutate` pre-reserves them). Gate G114 pins the source markers, the bounded matrix (18 scores, 12 masks, 30 plans, 36 mutate_draws calls equal to `mutate`); gate G5 keeps the width-masking and plan-equivalence tests",
+      "artifact": "gates/g114.blood",
+      "gate": "G114",
       "status": "enforced",
-      "justification": "Zero-allocation is currently a private wrapper test rather than a compiler @budget on the public body; the T0 target is the annotation plus IR gate.",
+      "justification": "Enforced by construction: the annotation sits on the public bodies, so the compiler traps any allocation on every call; the bounded matrices are in gate G114.",
       "apis": [
         "coag.fit.mutate",
         "coag.fit.width_mask",

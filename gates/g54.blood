@@ -148,6 +148,7 @@ test "gate G54 multi-worker slice arena replay matches the copy-then-mutate slic
                 let state: u64 = std.rand.splitmix_word(trial_seed ^ G54_MUT_SALT, index + 1u64)
                 // Old multi-worker fast slice: copy the parent and mutate the copy.
                 mut_buf.clear()
+                if mut_buf.cap() < pdraws.len() + 1u64 { mut_buf.reserve(pdraws.len() + 1u64) }
                 let old_sw: bool = coag.fit.mutate_draws(pdraws, pwidths, true, state, index % 4u64, index / 4u64, [], mut mut_buf)
                 let mutated_ref: Vec<u64> = []
                 for x in mut_buf.view_of() { mutated_ref.push(x) }
@@ -279,7 +280,7 @@ test "gate G54 slice arena stays read-only across reused override replays at eve
         let state: u64 = std.rand.splitmix_word(0x51F3_0054u64, i)
         let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(pdraws, widths.view_of(), true, state, i % 7u64, i, [])
         t.replay_mutated(offs[ri], pdraws.len(), plan.len, plan.at, plan.value)
-        let mutated: Vec<u64> = []
+        let mutated: Vec<u64> = Vec.with_capacity(pdraws.len() + 1u64)
         let _sw: bool = coag.fit.mutate_draws(pdraws, widths.view_of(), true, state, i % 7u64, i, [], mut mutated)
         let r: coag.tape.Tape = coag.tape.Tape.replaying(mutated)
         let h: u64 = g54_drive(mut t, 0x77u64 ^ i, 64u64)

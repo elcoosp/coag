@@ -547,6 +547,9 @@ priv fn slice_trial_std<T: Target>(
     let tape: std.Tape = if spec.parent_slot < parents.len() && parents[spec.parent_slot].has_parent {
         let state: u64 = std.rand.splitmix_word(seed ^ MUT_SEED_SALT, spec.index + 1u64)
         mut_buf.clear()
+        if mut_buf.cap() < parents[spec.parent_slot].draws.len() + 1u64 {
+            mut_buf.reserve(parents[spec.parent_slot].draws.len() + 1u64)
+        }
         let _swept: bool = coag.fit.mutate_draws(
             parents[spec.parent_slot].draws.view_of(),
             parents[spec.parent_slot].widths.view_of(),
@@ -1432,6 +1435,9 @@ pub fn coag.campaign.run<T: Target>(
                     let tape: std.Tape = if has_parent {
                         let state: u64 = std.rand.splitmix_word(seed ^ MUT_SEED_SALT, idx + 1u64)
                         mut_buf.clear()
+                        if mut_buf.cap() < pdraws.len() + 1u64 {
+                            mut_buf.reserve(pdraws.len() + 1u64)
+                        }
                         let _swept: bool = coag.fit.mutate_draws(
                             pdraws,
                             pwidths,

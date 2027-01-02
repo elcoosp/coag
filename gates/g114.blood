@@ -1,0 +1,115 @@
+namespace coag.gates
+
+// Gate G114 — FIT-03 raised from T4 to T0: the fit hot helpers are allocation-free by compiler
+// annotation on their public bodies, and the caller-buffer contract of `mutate_draws` is met.
+//
+// Domain A: `fit/fit.blood` carries `@budget(max_heap_allocs: 0)` directly above each of the four
+// public definitions — `score`, `width_mask`, `mutate_plan`, `mutate_draws`.
+// Domain B: `score`, `width_mask` and `mutate_plan` over the bounded matrix (schedule weights
+// {0,1,2} x edges {0,1,7} x milestones {0,2} = 18 scores; widths {0,1,8,u64::MAX} x idx {0,1,4} =
+// 12 masks; bases of length {0,1,3} with `roll` classes) never allocate — the annotation traps if
+// they do.
+// Domain C: `mutate_draws` into a buffer with exactly `base.len() + 1` spare slots produces the
+// same sequence as the `mutate` wrapper over the same bounded matrix (base lengths {1,3,5} x
+// widths {unmasked, 8} x has_tape {false,true} x states {1,2,3} = 36 calls).
+
+priv fn g114_base(n: u64, fill: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n { out.push(fill + i * 7u64) }
+    out
+}
+
+test "gate G114 every fit hot helper carries the budget annotation on its public body" {
+    provide { std.sys.SystemFs } {
+        let source: str = std.sys.Fs.read_text("fit/fit.blood")?
+        let markers: Vec<str> = [
+            "@budget(max_heap_allocs: 0)\npub fn coag.fit.score(",
+            "@budget(max_heap_allocs: 0)\npub fn coag.fit.width_mask(",
+            "@budget(max_heap_allocs: 0)\npub fn coag.fit.mutate_plan(",
+            "@budget(max_heap_allocs: 0)\npub fn coag.fit.mutate_draws(",
+        ]
+        for i in 0..markers.len() {
+            assert source.contains(markers[i])
+        }
+        let _ = dbg("G114 domain A annotated public bodies=${markers.len()}")
+    }
+}
+
+test "gate G114 score width_mask and mutate_plan are allocation-free over the bounded matrix" {
+    let scores: u64 = 0u64
+    let schedules: Vec<coag.fit.Schedule> = [
+        coag.fit.Schedule { edges: 0.0, semantic: 0.0 },
+        coag.fit.Schedule { edges: 1.0, semantic: 0.5 },
+        coag.fit.Schedule { edges: 2.0, semantic: 1.0 },
+    ]
+    let edge_values: Vec<u64> = [0u64, 1u64, 7u64]
+    let milestone_counts: Vec<u64> = [0u64, 2u64]
+    for si in 0..3u64 {
+        for ei in 0..3u64 {
+            for mi in 0..2u64 {
+                let ms: Vec<u64> = Vec.with_capacity(milestone_counts[mi])
+                for k in 0..milestone_counts[mi] { ms.push(k) }
+                let n: coag.cov.Novelty = coag.cov.Novelty { edges: edge_values[ei], histogram: [0u64; 9], milestones: ms }
+                let sc: f64 = coag.fit.score(schedules[si], n)
+                assert sc >= 0.0
+                scores += 1u64
+            }
+        }
+    }
+    assert scores == 18u64
+    let width_values: Vec<u64> = [0u64, 1u64, 8u64, std.u64.MAX]
+    let masks: u64 = 0u64
+    for wi in 0..4u64 {
+        let ws: Vec<u64> = [width_values[wi]]
+        for idx in 0..3u64 {
+            let m: u64 = coag.fit.width_mask(ws.view_of(), idx)
+            if idx == 0u64 {
+                assert m == if width_values[wi] == 0u64 || width_values[wi] == 1u64 { 0u64 } else if width_values[wi] == std.u64.MAX { std.u64.MAX } else { width_values[wi] - 1u64 }
+            } else {
+                assert m == std.u64.MAX
+            }
+            masks += 1u64
+        }
+    }
+    assert masks == 12u64
+    let plans: u64 = 0u64
+    for n in 1..6u64 {
+        let base: Vec<u64> = g114_base(n, 11u64)
+        let widths: Vec<u64> = Vec.with_capacity(n)
+        for i in 0..n { widths.push(8u64) }
+        for has_tape in 0..2u64 {
+            for st in 0..3u64 {
+                let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(base.view_of(), widths.view_of(), has_tape == 1u64, 0x9E37u64 * (st + 1u64), st % n, st, [])
+                assert plan.len <= n + 1u64
+                plans += 1u64
+            }
+        }
+    }
+    assert plans == 30u64
+    let _ = dbg("G114 domain B scores=${scores} masks=${masks} plans=${plans}")
+}
+
+test "gate G114 mutate_draws with base.len()+1 spare slots matches the mutate wrapper" {
+    let calls: u64 = 0u64
+    for n in 1..4u64 {
+        let base: Vec<u64> = g114_base(n * 2u64 - 1u64, 5u64)
+        for unmasked in 0..2u64 {
+            let widths: Vec<u64> = Vec.with_capacity(base.len())
+            for i in 0..base.len() { widths.push(if unmasked == 1u64 { std.u64.MAX } else { 8u64 }) }
+            for has_tape in 0..2u64 {
+                for st in 0..3u64 {
+                    let state: u64 = 0x51F3u64 * (st + 1u64) + n
+                    let out: Vec<u64> = Vec.with_capacity(base.len() + 1u64)
+                    let swept: bool = coag.fit.mutate_draws(base.view_of(), widths.view_of(), has_tape == 1u64, state, 1u64, 7u64, [], mut out)
+                    let m: coag.fit.Mutation = coag.fit.mutate(base.view_of(), widths.view_of(), has_tape == 1u64, state, 1u64, 7u64, [])
+                    assert swept == m.swept
+                    assert out.len() == m.draws.len()
+                    for i in 0..out.len() { assert out[i] == m.draws[i] }
+                    calls += 1u64
+                }
+            }
+        }
+    }
+    assert calls == 36u64
+    let _ = dbg("G114 domain C mutate_draws calls=${calls}")
+}

@@ -68,6 +68,11 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant FIT-03 raised from T4 to T0: `coag.fit.score`, `width_mask`, `mutate_plan` and
+  `mutate_draws` carry `@budget(max_heap_allocs: 0)` on their public bodies; `mutate_draws`
+  requires `base.len() + 1` spare slots in the caller vector (pre-reserved by `mutate` and by the
+  campaign paths). Gate G114 pins the source markers and the bounded matrices. Registry
+  distribution is now 9 T0 / 33 T2 / 5 T4.
 - Invariant COR-07 raised from T4 to T0: `coag.corpus.encode_into` carries
   `@budget(max_heap_allocs: 0)` on its public body and now fails `Error.Full` (writing nothing) when
   the caller buffer has fewer than `encoded_len(r)` spare bytes instead of growing it (ADR-026);

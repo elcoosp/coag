@@ -250,7 +250,7 @@ test "gate G39 every invariant's gate and artifact exist in the tree and the SPE
             assert artifact.len() > 0u64
             assert std.text.contains(spec, inv.id)
         }
-        assert std.text.contains(spec, "Registry: 47 invariants (8 T0, 33 T2, 6 T4, 0 T1/T3)")
+        assert std.text.contains(spec, "Registry: 47 invariants (9 T0, 33 T2, 5 T4, 0 T1/T3)")
     }
 }
 

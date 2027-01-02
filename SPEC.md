@@ -224,7 +224,11 @@ kinds `1` and `3` remain reserved wire values.
 - Mutation operators are the VM runner's (sweep, bit-flip, byte-havoc, arith ±1..16, splice,
   trim/extend), width-masked to the tape's used width.
 - The per-bucket EWMA (`Fit.watermark`, α = 0.25) is diagnostic and does not steer selection in v1.
-- `score` is allocation-free (`@budget(max_heap_allocs: 0)` wrapper).
+- `score`, `width_mask` and `mutate_plan` are allocation-free by contract
+  (`@budget(max_heap_allocs: 0)` on their public bodies). `mutate_draws` appends into a caller
+  vector and is allocation-free too: `out` must have `base.len() + 1` spare slots
+  (`requires`), otherwise the call traps the heap budget while `mutate` pre-reserves the buffer it
+  returns.
 
 ---
 
@@ -287,7 +291,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (8 T0, 33 T2, 6 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (9 T0, 33 T2, 5 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -327,7 +331,7 @@ match.
 | COV-05 | differential engine tuple and divergence detection | T2 | T2 |
 | FIT-01 | seeded selection reproducible | T2 | T2 |
 | FIT-02 | energy formula matches oracle, mutants caught | T2 | T2 |
-| FIT-03 | `score` allocation-free, width-masked mutate | T4 | T0 |
+| FIT-03 | `score` allocation-free, width-masked mutate | T0 | T0 |
 | FIT-04 | `.Fast` beats `.Explore` on reference targets | T4 | T4 |
 | GRM-01 | grammar resource caps are constants | T0 | T0 |
 | GRM-02 | bounded derivation work on any grammar | T2 | T2 |

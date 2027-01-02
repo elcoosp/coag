@@ -290,7 +290,7 @@ test "gate G53 replay_arena replay_mutated matches the mutate_draws copy path on
                 other.push(std.rand.splitmix_word(seed, 1200u64 + v * 100u64 + j))
                 j += 1u64
             }
-            let mutated: Vec<u64> = []
+            let mutated: Vec<u64> = Vec.with_capacity(base.len() + 1u64)
             let old_sw: bool = coag.fit.mutate_draws(base.view_of(), widths.view_of(), has_tape, state, slot, sweep, other.view_of(), mut mutated)
             let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(base.view_of(), widths.view_of(), has_tape, state, slot, sweep, other.view_of())
             assert plan.swept == old_sw
@@ -383,7 +383,7 @@ test "gate G53 reused arena tape resets overrides and appended tails across repe
         let state: u64 = std.rand.splitmix_word(seed, i)
         let slot: u64 = i % 7u64
         let plan: coag.fit.MutationPlan = coag.fit.mutate_plan(base.view_of(), widths.view_of(), true, state, slot, i, [])
-        let mutated: Vec<u64> = []
+        let mutated: Vec<u64> = Vec.with_capacity(base.len() + 1u64)
         let _sw: bool = coag.fit.mutate_draws(base.view_of(), widths.view_of(), true, state, slot, i, [], mut mutated)
         t.replay_mutated(0u64, 5u64, plan.len, plan.at, plan.value)
         let h: u64 = g53_drive<coag.tape.Tape>(mut t, seed ^ i, 96u64)
