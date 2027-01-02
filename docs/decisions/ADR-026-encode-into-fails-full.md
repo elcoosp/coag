@@ -3,7 +3,7 @@
 - Status: accepted (R113)
 - Date: 2027-01-02
 - Invariant: COR-07 (tier T0)
-- Consumers: `coag.corpus` (`encode`, `Store.put_many`), `coag.cli`, gates G1 and G113
+- Consumers: `coag.corpus` (`encode`, `Store.put_many`), gates G1 and G113
 
 ## Context
 
