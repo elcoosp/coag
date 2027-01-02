@@ -75,7 +75,7 @@ rows:
   - id: R72 status: gated gate: G72 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71]  est_agent_days: 0.5  lane: campaign  # parent arena swap and reused corpus id buffer
   - id: R73 status: gated gate: G73 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71, R72]  est_agent_days: 0.5  lane: campaign  # worker-side coverage prefilter and derived trial specs
   - id: R74 status: gated gate: G74 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71, R72, R73]  est_agent_days: 0.5  lane: fit  # plan_round selection fast path: hoisted explore threshold and precomputed division
-  - id: R116 status: todo gate: G116 deps: [R115]  est_agent_days: 1.5  lane: corpus  # bounded-count newtypes on Record (COR-09 to T0)
+  - id: R116 status: todo gate: G116 deps: []  est_agent_days: 1.5  lane: corpus  # bounded-count newtypes on Record (COR-09 to T0)
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
