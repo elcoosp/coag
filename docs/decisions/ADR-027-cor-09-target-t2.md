@@ -1,6 +1,6 @@
 # ADR-027 — COR-09's target is corrected from T0 to T2
 
-- Status: accepted (R115)
+- Status: accepted (R115); superseded by ADR-029 (R117, COR-09 raised to T0)
 - Date: 2027-01-02
 - Invariant: COR-09 (tier T2, target T2)
 - Follow-up: R117 (bounded-count newtypes on `coag.corpus.Record`) in `ROADMAP.md`
