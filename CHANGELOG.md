@@ -68,6 +68,11 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant FIT-01 raised from T4 to T2: gate G98 enumerates the seeded selection grid (4 modes x
+  corpus size {0,1,2} x seed {0,1,2} = 36 combinations, four selections each, two Fit instances
+  compared step by step) and the fitness arithmetic grid (mode x hits{0..4} x edges{0,1,2} x
+  milestones{0,1,2} x max_energy{0,1,64} = 540 evaluations), pinning the score identity, the energy
+  bounds and its monotonicity in hits and score. Registry distribution is now 7 T0 / 20 T2 / 20 T4.
 - Invariant SCH-01 raised from T4 to T2: gate G97 enumerates the boundary grid of the clamped plan
   state space (threads x steps in {0,1,2} x depth x tasks x seed = 216 plans) plus the max-u32
   step boundary (24 task-free plans), running each twice and asserting steps <= max(1,

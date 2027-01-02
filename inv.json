@@ -530,13 +530,13 @@
     {
       "id": "FIT-01",
       "statement": "Fitness selection is reproducible from the seed alone: next/record keep the score, energy and hit counters deterministic and cooperative with the corpus snapshot.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "seeded selection sequence replay, score oracle comparison and fit state tests",
-      "artifact": "gates/g5.blood",
-      "gate": "G5",
+      "mechanism": "bounded exhaustive enumeration (gate G98): mode in {Explore, Exploit, Fast, Rare} x corpus size in {0,1,2} records x seed in {0,1,2} = 36 combinations, each run four selection steps on two Fit instances from the same seed and asserting identical parent, mutations and energy per step, next == next_at on the first pick, mutations == max(1, energy), parent .Some iff the corpus is non-empty, and hits_of(id) equal to the number of picks of that id after record; plus the fitness arithmetic grid mode x hits{0..4} x edges{0,1,2} x milestones{0,1,2} x max_energy{0,1,64} = 540 evaluations asserting the score identity, energy in [0, max_energy] (0 when the cap is 0), energy non-increasing in hits and non-decreasing in the score. Long campaigns and the mutation operators stay in gate G5",
+      "artifact": "gates/g98.blood",
+      "gate": "G98",
       "status": "enforced",
-      "justification": "Selection draws over an unbounded corpus; the residue is seeded sequences and the T2 step is an exhaustive small-corpus selection model.",
+      "justification": "Exhaustive over the small-corpus selection grid and the score/energy arithmetic grid; selection over corpora larger than two records, the mutation operators and long campaigns stay the residue in gate G5.",
       "apis": [
         "coag.fit.Mode",
         "coag.fit.Schedule",

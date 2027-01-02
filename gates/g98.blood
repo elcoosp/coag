@@ -1,0 +1,190 @@
+namespace coag.gates
+
+// Gate G98 — FIT-01 raised from T4 to T2: the seeded selection sequence enumerated over a small
+// corpus, and the fitness arithmetic checked over a bounded grid.
+//
+// FIT-01: fitness selection is reproducible from the seed alone — next/record keep the score,
+// energy and hit counters deterministic and cooperative with the corpus snapshot.
+//
+// Domain 1 (seeded selection): mode in {Explore, Exploit, Fast, Rare} x corpus size in {0, 1, 2}
+// records x seed in {0, 1, 2} = 36 combinations. Each runs four selection steps on two `Fit`
+// instances created from the same seed and fed the same novelties, and asserts:
+//   - the two instances return the same parent, mutation count and energy at every step, so a
+//     fresh `Fit` reproduces the sequence (the selection is a function of the seed and corpus);
+//   - `next` and `next_at` agree on the first pick of each sequence;
+//   - `mutations == max(1, energy)`;
+//   - the parent is `.Some` exactly when the corpus is non-empty;
+//   - after `record`, `hits_of(id)` equals the number of picks that returned `id` (a hit counter
+//     that never drifts), and the two instances report the same hit counts and watermarks.
+//
+// Domain 2 (fitness arithmetic): mode x hits in {0..4} x edge count in {0, 1, 2} x milestone count
+// in {0, 1, 2} x max_energy in {0, 1, 64} = 540 evaluations, asserting the score identity
+// `edges * |novelty edges| + semantic * |milestones|`, an energy inside [0, max_energy] (0 when
+// max_energy is 0), energy non-increasing in hits and non-decreasing in the score.
+
+priv fn g98_mode(i: u64) -> coag.fit.Mode {
+    if i == 0u64 {
+        coag.fit.Mode.Explore
+    } else if i == 1u64 {
+        coag.fit.Mode.Exploit
+    } else if i == 2u64 {
+        coag.fit.Mode.Fast
+    } else {
+        coag.fit.Mode.Rare
+    }
+}
+
+priv fn g98_sched(mode: coag.fit.Mode) -> coag.fit.Schedule {
+    coag.fit.Schedule {
+        mode: mode,
+        explore_ratio: 0.7f64,
+        decay: 0.05f64,
+        max_energy: 64u32,
+        edges: 1.0f64,
+        semantic: 2.0f64,
+    }
+}
+
+priv fn g98_corpus(dir: str, n: u64) -> coag.corpus.Store needs { std.sys.Fs } fails { coag.corpus.Error } {
+    let store: coag.corpus.Store = coag.corpus.Store.open(
+        coag.corpus.Options { dir: dir.clone(), max_entries: 8u64 },
+    )?
+    for i in 0..n {
+        let rec: coag.corpus.Record = coag.corpus.Record {
+            draws: [i, 7u64],
+            spans: [],
+            tags: [],
+            edges: [coag.corpus.EdgeBucket { slot: i.to_u32(), bucket: 1u8 }],
+            failure: 0u64,
+            energy: 1u32,
+            exec_ns: 10u64 + i,
+        }
+        let _id: coag.corpus.Id = store.put(rec)?
+    }
+    store
+}
+
+priv fn g98_novelty(edges: u64, milestones: u64) -> coag.cov.Novelty {
+    let ms: Vec<u64> = []
+    for i in 0..milestones { ms.push(7u64 + i) }
+    coag.cov.Novelty { edges: edges, histogram: [0u64; 9], milestones: ms }
+}
+
+priv fn g98_index(ids: [coag.corpus.Id], id: coag.corpus.Id) -> u64 {
+    for i in 0..ids.len() {
+        if ids[i] == id { return i }
+    }
+    std.u64.MAX
+}
+
+test "gate G98 the seeded selection sequence is a function of the seed and the corpus over a bounded grid" {
+    provide { std.sys.MemFs } {
+        let combos: u64 = 0u64
+        let steps: u64 = 0u64
+        let picks: u64 = 0u64
+        for code in 0..36u64 {
+            let mode: coag.fit.Mode = g98_mode(code % 4u64)
+            let n: u64 = (code / 4u64) % 3u64
+            let seed: u64 = code / 12u64
+            let sched: coag.fit.Schedule = g98_sched(mode)
+            let dir: str = "/g98-s${code}"
+            let store: coag.corpus.Store = g98_corpus(dir, n)?
+            let ids: Vec<coag.corpus.Id> = store.ids()
+            let fa: coag.fit.Fit = coag.fit.Fit.new(seed)
+            let fb: coag.fit.Fit = coag.fit.Fit.new(seed)
+            let counts: Vec<u64> = Vec.filled(n, 0u64)
+            combos += 1u64
+            for step in 0..4u64 {
+                steps += 1u64
+                let pa: coag.fit.Pick = coag.fit.next(mut fa, sched, store)
+                let pb: coag.fit.Pick = coag.fit.next(mut fb, sched, store)
+                assert pa.parent == pb.parent
+                assert pa.mutations == pb.mutations
+                assert pa.energy == pb.energy
+                if n == 0u64 {
+                    assert pa.parent is .None
+                } else {
+                    assert pa.parent is .Some
+                    assert pa.mutations == if pa.energy == 0u32 { 1u32 } else { pa.energy }
+                }
+                match pa.parent {
+                    .Some(id) => {
+                        let at: u64 = g98_index(ids.view_of(), id)
+                        assert at < n
+                        counts[at] += 1u64
+                        picks += 1u64
+                    }
+                    .None => (),
+                }
+                let nov: coag.cov.Novelty = if step % 2u64 == 0u64 {
+                    g98_novelty(1u64, 1u64)
+                } else {
+                    g98_novelty(0u64, 0u64)
+                }
+                coag.fit.record(mut fa, pa, nov)
+                coag.fit.record(mut fb, pb, nov)
+            }
+            for i in 0..n {
+                assert fa.hits_of(ids[i]) == counts[i]
+                assert fb.hits_of(ids[i]) == counts[i]
+            }
+            assert fa.watermark(7u64) == fb.watermark(7u64)
+            let fd: coag.fit.Fit = coag.fit.Fit.new(seed)
+            let fe: coag.fit.Fit = coag.fit.Fit.new(seed)
+            let (pc, at_c) = coag.fit.next_at(mut fd, sched, store)
+            let pd: coag.fit.Pick = coag.fit.next(mut fe, sched, store)
+            assert pc.parent == pd.parent
+            assert pc.mutations == pd.mutations
+            assert pc.energy == pd.energy
+            assert at_c < n || n == 0u64
+        }
+        assert combos == 36u64
+        assert steps == 144u64
+    }
+}
+
+test "gate G98 the fitness score and energy satisfy their bounds over the whole small grid" {
+    let evals: u64 = 0u64
+    for code in 0..540u64 {
+        let mode: coag.fit.Mode = g98_mode(code % 4u64)
+        let hits: u64 = (code / 4u64) % 5u64
+        let edges: u64 = (code / 20u64) % 3u64
+        let milestones: u64 = (code / 60u64) % 3u64
+        let cap: u32 = if (code / 180u64) % 3u64 == 0u64 {
+            0u32
+        } else if (code / 180u64) % 3u64 == 1u64 {
+            1u32
+        } else {
+            64u32
+        }
+        let sched: coag.fit.Schedule = coag.fit.Schedule {
+            mode: mode,
+            explore_ratio: 0.7f64,
+            decay: 0.05f64,
+            max_energy: cap,
+            edges: 1.0f64,
+            semantic: 2.0f64,
+        }
+        let nov: coag.cov.Novelty = g98_novelty(edges, milestones)
+        let sc: f64 = coag.fit.score(sched, nov)
+        assert sc == edges.to_f64() * 1.0f64 + milestones.to_f64() * 2.0f64
+        let e: u32 = coag.fit.energy(sched, hits, sc)
+        if cap == 0u32 {
+            assert e == 0u32
+        } else {
+            assert e >= 1u32
+            assert e <= cap
+        }
+        if hits < 4u64 {
+            let more: u32 = coag.fit.energy(sched, hits + 1u64, sc)
+            assert more <= e
+        }
+        if edges < 2u64 {
+            let bigger: f64 = coag.fit.score(sched, g98_novelty(edges + 1u64, milestones))
+            let up: u32 = coag.fit.energy(sched, hits, bigger)
+            assert up >= e
+        }
+        evals += 1u64
+    }
+    assert evals == 540u64
+}

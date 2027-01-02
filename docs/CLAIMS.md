@@ -12,7 +12,7 @@ Every public claim in the README points at a measurement committed in this repos
 | `.Fast` beats `.Explore` | 109 vs 106 bucket classes across 3 seeds | [evidence/G5.md](../evidence/G5.md) |
 | Grammar witnesses shrink | 715 bytes → 2 bytes, 23 shrink steps | [evidence/G16.md](../evidence/G16.md) |
 | Ratchet fails on a coverage drop | drop 7181 → 7139 → `Regress { field: "edges" }`, exit 1 | [evidence/G7.md](../evidence/G7.md) |
-| Gate suite | 228 gate tests (`-k 'gate G'`) + 5 meta-gates (`-k 'meta M'`) | [evidence/](../evidence/) |
+| Gate suite | 230 gate tests (`-k 'gate G'`) + 5 meta-gates (`-k 'meta M'`) | [evidence/](../evidence/) |
 | Zero `unsafe` | no `unsafe` token in any `*.blood` file | `rg -n 'unsafe' --glob '*.blood'` returns nothing |
 | Determinism | same seed → same witness and failure set at workers 1/4/8 | [evidence/M11.md](../evidence/M11.md) |
 
