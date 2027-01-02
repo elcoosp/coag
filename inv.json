@@ -436,13 +436,13 @@
     {
       "id": "COV-03",
       "statement": "An EdgeMap lifecycle is deterministic and bounded: begin/finish yields the sorted novelty set, discard clears without allocation growth, out-of-map slots are ignored, and the map is 2 x 64 KiB reused.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "golden Novelty run, out-of-map slot rejection and allocation-budget wrappers",
-      "artifact": "gates/g4.blood",
-      "gate": "G4",
+      "mechanism": "bounded exhaustive enumeration (gate G96): the operation alphabet is touch(0), touch(1), add(0,1), add(1,3), add(0,4), touch(70000) (out of map), discard, finish; every sequence of length 0..3 (585 sequences, 209 finish steps) runs on a real EdgeMap and on an independent two-slot model, asserting after every step that EdgeMap.covered matches and after every finish that Novelty.count, the 9-class histogram and the sorted EdgeMap.novel_slots match. The golden bucket/slot vectors and the allocation-budget wrappers stay in gates G4 and the cov test budget rows",
+      "artifact": "gates/g96.blood",
+      "gate": "G96",
       "status": "enforced",
-      "justification": "The map has 65536 slots, too large for exhaustive state enumeration today; the residue is golden runs and the T2 step is a small-domain model plus symbolic edge-set invariants.",
+      "justification": "Exhaustive over every operation sequence of length <= 3 on a two-slot alphabet; the 65536-slot width, the allocation-reuse budget and the bucket/slot parity stay the residue in gates G4/G29 and the cov allocation wrappers.",
       "apis": [
         "coag.cov.Novelty",
         "coag.cov.Novelty.count",

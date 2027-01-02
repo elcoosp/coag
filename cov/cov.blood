@@ -114,7 +114,8 @@ pub fn EdgeMap.discard(mut m: EdgeMap) {
 
 /// Folds the finished candidate into committed coverage (the VM's `finish_run`): a slot is newly
 /// covered when this run's bucket class strictly exceeds the bucket class of the highest earlier
-/// count; `bits` keeps the highest raw count reached. Clears the run map through `touched`.
+/// count; `bits` keeps the highest raw count reached. Clears the run map through `touched` and
+/// leaves `novel_slots` sorted ascending, so the novelty set is a canonical sorted list.
 pub fn EdgeMap.finish(mut m: EdgeMap) -> Novelty {
     for at in m.touched {
         let i = at.to_u64()
@@ -131,6 +132,7 @@ pub fn EdgeMap.finish(mut m: EdgeMap) -> Novelty {
         m.run[i] = 0u8
     }
     m.touched.clear()
+    std.slice.sort_u32(mut m.novel)
     let histogram: [u64; 9] = [0u64; 9]
     for hi in 0..9u64 {
         histogram[hi] = m.hist[hi]
@@ -139,8 +141,8 @@ pub fn EdgeMap.finish(mut m: EdgeMap) -> Novelty {
     Novelty { edges: m.novel.len(), histogram, milestones: [] }
 }
 
-/// The slots whose bucket class rose in the run just finished. Valid until the next `begin`,
-/// `discard` or `finish`.
+/// The slots whose bucket class rose in the run just finished, ascending. Valid until the next
+/// `begin` or `discard` (a second `finish` on an empty run returns an empty novelty).
 pub fn EdgeMap.novel_slots(m: EdgeMap) -> [u32] { m.novel.view_of() }
 
 

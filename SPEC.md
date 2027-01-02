@@ -193,8 +193,9 @@ kinds `1` and `3` remain reserved wire values.
   2 × 64 KiB reused; bucket classes are `0,1,2,3,4-7,8-15,16-31,32-127,128+`; `slot(prev,next) =
   ((prev >> 1) ^ next) & 0xffff`; `bucket`/`slot` match the 16 bucket + 11 slot golden vectors.
 - `EdgeMap` lifecycle: `begin` opens a run, `touch`/`touch_edge`/`add` write, `finish` yields the
-  `Novelty` {newly covered edge count, 9-class histogram, milestone set}, `discard` clears without
-  growing allocation, out-of-map slots are ignored. `Novelty.count` is the newly covered edge count.
+  `Novelty` {newly covered edge count, 9-class histogram, milestone set} and leaves
+  `novel_slots` as the ascending novelty set (ADR-025), `discard` clears without growing
+  allocation, out-of-map slots are ignored. `Novelty.count` is the newly covered edge count.
 - `VmProbe` mirrors the interpreter's `EdgeCoverage` semantics and is pinned to the golden vectors.
   `native_available()` is `false`; `NativeProbe` contributes no novelty; the native pass is a proposal
   (`docs/upstream/0001-native-edge-map.md`).
@@ -284,7 +285,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 17 T2, 23 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 18 T2, 22 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -319,7 +320,7 @@ match.
 | SCH-06 | scheduling module constant and `Mode` enum | T0 | T0 |
 | COV-01 | edge map ABI constants 65536 | T0 | T0 |
 | COV-02 | `bucket`/`slot` golden parity with upstream | T4 | T4 |
-| COV-03 | `EdgeMap` lifecycle deterministic and bounded | T4 | T2 |
+| COV-03 | `EdgeMap` lifecycle deterministic and bounded | T2 | T2 |
 | COV-04 | `VmProbe` golden parity, native absent | T2 | T2 |
 | COV-05 | differential engine tuple and divergence detection | T2 | T2 |
 | FIT-01 | seeded selection reproducible | T4 | T2 |

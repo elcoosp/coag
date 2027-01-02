@@ -68,6 +68,13 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- `EdgeMap.finish` now leaves the novelty set sorted (in place, no allocation), so `novel_slots`
+  matches the COV-03 statement and the COG1 sorted-novelty field for every caller; the campaign's
+  own sort is kept as the guard for the `commit_*` paths (ADR-025).
+- Invariant COV-03 raised from T4 to T2: gate G96 enumerates every EdgeMap operation sequence of
+  length 0..3 over an eight-operation alphabet (585 sequences, 209 finishes) on a two-slot map plus
+  an out-of-map slot, matching an independent model on `covered`, `Novelty.count`, the histogram
+  and the sorted `novel_slots`. Registry distribution is now 7 T0 / 18 T2 / 22 T4.
 - Invariant COR-06 raised from T4 to T2: gate G95 enumerates every dedup group of size 0..3 over a
   14-record alphabet (the seven draw sequences of length 0..2 over {0,1} x two salts = 470 groups),
   each stored with a failure-key outsider and a signature outsider: `Store.duplicates` returns
