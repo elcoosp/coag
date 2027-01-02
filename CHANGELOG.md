@@ -68,6 +68,9 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Gate G45 now scans the whole tree: `tape/` and `specs/traces/` join its directory list, so the
+  committed counts are the real totals (145 `.blood` files, 337 tests, 242 gate tests) instead of
+  a 13-directory subset. `docs/STATUS.md`'s date is current.
 - Invariant CAM-02 raised from T4 to T2: gate G106 runs a failing target over seed {0,1} x
   max_execs {8,16} and asserts every recorded witness token replays strictly to the same FailureId
   (stats.replayed == 1). Registry distribution is now 7 T0 / 28 T2 / 12 T4.

@@ -167,6 +167,8 @@ test "gate G45 quoted doc numbers match the tree" {
             "gram",
             "report",
             "sched",
+            "specs/traces",
+            "tape",
         ]
         let files_total: u64 = 0u64
         let tests_total: u64 = 0u64

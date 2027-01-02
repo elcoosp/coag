@@ -1,10 +1,10 @@
 # Status
 
-Updated: 2026-01-01 · release: **v0.3.14** · toolchain: **Blood 0.0.30**
+Updated: 2027-01-02 · release: **v0.3.14** · toolchain: **Blood 0.0.30**
 
 | | |
 | --- | --- |
-| Library + CLI | `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`, `coag.tape`, `coag.cli` — 141 `.blood` files |
+| Library + CLI | `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`, `coag.tape`, `coag.cli` — 145 `.blood` files |
 | Proof registry | [SPEC.md](../SPEC.md) + `inv.json` — 47 invariants (7 T0, 28 T2, 12 T4), every public API covered; gate G39 |
 | Gates | 242 gate tests (`blood test -k 'gate G'`) + 5 meta-gates (`meta M1`..`M5`); every gate has its raw output under [evidence/](evidence/) |
 | Static checks | `blood check` ok; `blood lint` exits 0 with one pre-existing advice (`coag.campaign.Ctx` naming), no warnings |
