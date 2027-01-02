@@ -4,7 +4,7 @@ namespace coag.gates
 //
 // COR-08: a regression line carries a `bt1_` token produced only by `std.tape.replay_token` and
 // is appended as one line. The whole small domain is enumerated:
-//   - 3 suites (a name with a dash, a bare name, the empty name)
+//   - 3 suites (the dotted package name, a bare name, the empty name)
 //   - 3 seeds (0, 1, the G16 campaign seed)
 //   - every draw vector of length 0..2 over {0, 1, 7} = 1 + 3 + 9 = 13 vectors
 // = 117 combinations. For each the gate asserts the line is `regress:` followed by exactly the
