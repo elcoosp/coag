@@ -98,13 +98,13 @@
     {
       "id": "COR-05",
       "statement": "Store.ids returns a sorted total order by content id, and Store.minimise is a deterministic greedy set-cover over (slot, bucket) pairs, tie-broken by content id, identical for any insertion order.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "insertion-order permutation test and minimise coverage comparison",
-      "artifact": "gates/g1.blood",
-      "gate": "G1",
+      "mechanism": "bounded exhaustive enumeration (gate G94): the record alphabet is four edge-set shapes {} {7} {9} {7,9} x two salts = 8 records; every subset of size 0..3 (93 sets) and every insertion order of each set (401 orders, each on its own store) asserts Store.ids is strictly ascending of length |set| and holds every put id, Store.ids_into fills a caller buffer with the same list, Store.minimise returns the same kept id list as the ascending insertion order, its covered slots equal the shape union, its kept ids are ascending and non-empty when a slot is covered, and its headroom equals 1 - kept/|set|. Larger stores stay in gate G1",
+      "artifact": "gates/g94.blood",
+      "gate": "G94",
       "status": "enforced",
-      "justification": "The set-cover input space is unbounded in store size; today the residue is permutation tests, and T2 is a bounded-exhaustive small-domain set-cover model.",
+      "justification": "Exhaustive over every record set of size <= 3 and every insertion order of it; stores larger than three records (the greedy set-cover iteration beyond three picks) stay the residue in gate G1.",
       "apis": [
         "coag.corpus.Store.ids",
         "coag.corpus.Store.fingerprint",

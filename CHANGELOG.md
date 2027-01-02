@@ -68,6 +68,13 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant COR-05 raised from T4 to T2: gate G94 enumerates every record set of size 0..3 over an
+  eight-record alphabet (four edge-set shapes x two salts = 93 sets) and every insertion order of
+  each set (401 orders, each on its own store), asserting `Store.ids` is the strictly ascending
+  content-id total order that holds every put id, `Store.ids_into` fills a caller buffer with that
+  same list, and `Store.minimise` returns the same kept id list as the ascending insertion order
+  (308 order comparisons), with the covered slots, the ascending kept ids and the headroom pinned.
+  Registry distribution is now 7 T0 / 16 T2 / 24 T4.
 - Invariant COR-04 raised from T4 to T2: gate G93 enumerates every put sequence of length 0..2 over
   a three-record alphabet (13 sequences) plus the `max_entries` boundary for `put`
   (3 x 4 grid) and `put_many` (2 x 3 grid), asserting content ids, idempotence, `Error.Full` and
