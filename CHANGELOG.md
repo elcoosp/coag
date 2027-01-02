@@ -68,6 +68,10 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant CAM-05 raised from T4 to T2: gate G109 enumerates the zero-deadline matrix
+  max_execs {1,2,8,32} (exact exec budget, no budget_exceeded) and the one-second deadline
+  boundary on a spinning target (budget_exceeded, BudgetExceeded proof, elapsed in 0.9-12 s).
+  Registry distribution is now 7 T0 / 30 T2 / 10 T4.
 - Invariant CAM-03 raised from T4 to T2: gate G108 runs a failing target over seed {0,1} x
   max_execs {16,32} at workers 1, 8 and 1 again, asserting the same failure set, witness tokens,
   executed count and ledger verdict. Registry distribution is now 7 T0 / 29 T2 / 11 T4.

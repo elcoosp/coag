@@ -1,0 +1,105 @@
+namespace coag.gates
+
+// Gate G109 — CAM-05 raised from T4 to T2: the budget axes of a campaign over a bounded options
+// matrix.
+//
+// CAM-05: a campaign respects its budget axes — `max_secs` bounds an open-ended campaign at the
+// deadline, and a zero deadline completes the exec budget exactly.
+//
+// Domain A (zero deadline): max_execs in {1, 2, 8, 32} with max_secs = 0 on a passing target; each
+// run must execute exactly max_execs trials with `budget_exceeded` false, `cancelled` false and a
+// Sampled proof whose accepted count is max_execs.
+// Domain B (deadline): max_execs = 0 with max_secs = 1 on a target that spins forever; the run
+// must stop at the deadline with `budget_exceeded` true and a BudgetExceeded proof, having
+// executed at least one trial, in no less than 0.9 s and no more than 12 s.
+
+@derive(Copy)
+priv struct G109Pass {}
+
+impl coag.campaign.Target for G109Pass {
+    fn name() -> str { "g109-pass" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let _a: u64 = tape.uint_span(0u64, 7u64)
+        coag.campaign.Coverage.pass()
+    }
+}
+
+@derive(Copy)
+priv struct G109Spin {}
+
+impl coag.campaign.Target for G109Spin {
+    fn name() -> str { "g109-spin" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let v: u64 = 0u64
+        let i: u64 = 0u64
+        while i < 4_000_000u64 {
+            v = std.rand.splitmix_mix(v.wrapping_add(i).wrapping_add(0x9E37_79B9_7F4A_7C15u64))
+            i += 1u64
+        }
+        let _ = std.u64.black_box(v)
+        coag.campaign.Coverage.pass()
+    }
+}
+
+priv fn g109_opts(name: str, max_execs: u64, max_secs: u64, dir: str) -> coag.campaign.Options {
+    coag.campaign.Options {
+        name: name.clone(),
+        seed: 0xC0A9_0109u64,
+        workers: 1u64,
+        max_execs: max_execs,
+        max_secs: max_secs,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir.clone(), max_entries: 64u64 },
+        exec_timeout_ns: 60_000_000_000u64,
+    }
+}
+
+test "gate G109 a zero deadline completes the exec budget exactly over the bounded matrix" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let budgets: Vec<u64> = [1u64, 2u64, 8u64, 32u64]
+                    let checked: u64 = 0u64
+                    for i in 0..budgets.len() {
+                        let n: u64 = budgets[i]
+                        let r: coag.campaign.Run = coag.campaign.run<G109Pass>(
+                            g109_opts("g109-zero", n, 0u64, "/g109-zero-${n}"),
+                        )?
+                        assert r.stats.execs == n
+                        assert !r.stats.budget_exceeded
+                        assert !r.stats.cancelled
+                        match r.proof {
+                            verify.Proof.Sampled { accepted, rejected, .. } => {
+                                assert accepted == n
+                                assert rejected == 0u64
+                            },
+                            _ => assert false,
+                        }
+                        checked += 1u64
+                    }
+                    assert checked == 4u64
+                }
+            }
+        }
+    }
+}
+
+test "gate G109 an open-ended campaign stops at the deadline" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let r: coag.campaign.Run = coag.campaign.run<G109Spin>(
+                        g109_opts("g109-deadline", 0u64, 1u64, "/g109-deadline"),
+                    )?
+                    assert r.stats.budget_exceeded
+                    assert r.proof is verify.Proof.Unknown { reason: verify.UnknownReason.BudgetExceeded, .. }
+                    assert r.stats.execs > 0u64
+                    assert r.stats.elapsed_ns >= 900_000_000u64
+                    assert r.stats.elapsed_ns <= 12_000_000_000u64
+                }
+            }
+        }
+    }
+}

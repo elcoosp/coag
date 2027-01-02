@@ -237,13 +237,13 @@
     {
       "id": "CAM-05",
       "statement": "A campaign respects its budget axes: max_secs bounds an open-ended campaign at the deadline, and a zero deadline completes the exec budget exactly.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "deadline and no-deadline campaign tests plus budget_check",
-      "artifact": "gates/g18.blood",
-      "gate": "G18",
+      "mechanism": "bounded exhaustive enumeration (gate G109): (A) the zero-deadline matrix max_execs in {1,2,8,32} with max_secs = 0 on a passing target, each asserting execs == max_execs, budget_exceeded false, cancelled false and a Sampled proof with accepted == max_execs; (B) max_execs = 0 with max_secs = 1 on a spinning target, asserting budget_exceeded true, a BudgetExceeded proof, execs > 0 and an elapsed time between 0.9 s and 12 s. The budget_check API and timed-out exec shapes stay in gate G18",
+      "artifact": "gates/g109.blood",
+      "gate": "G109",
       "status": "enforced",
-      "justification": "Wall-clock deadlines are an external scheduler property; the residue is the two-point time test and the T2 step is a simulated-clock model.",
+      "justification": "Exhaustive over the small zero-deadline budget matrix and the one-second deadline boundary; exec_timeout_ns shapes and the budget_check API stay the residue in gate G18.",
       "apis": [
         "coag.campaign.budget_check",
         "coag.campaign.Options",
