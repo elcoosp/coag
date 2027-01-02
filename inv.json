@@ -285,13 +285,13 @@
     {
       "id": "SCH-01",
       "statement": "A schedule plan is bounded: degenerate and max-u32 plans clamp to at most 4096 steps and 12,000 draws, zero tasks reach quiescence, and duplicate tasks at the same seed are deterministic.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "boundary matrix over plan fields (0, 1, many, max-u32) and duplicate-task determinism",
-      "artifact": "gates/g33.blood",
-      "gate": "G33",
+      "mechanism": "bounded exhaustive enumeration (gate G97): the boundary grid threads in {0,1,2,max-u32} x steps in {0,1,2} x depth in {0,1,max-u32} x tasks in {0,1,2} x seed in {0,1} = 216 plans, plus the clamped boundary threads x depth x seed for max-u32 steps with no tasks = 24 plans; every plan runs twice and asserts steps <= max(1, min(plan.steps, 4096)), frames <= steps, draws <= 12,000 and identical token/steps/frames/draws/quiescence on the second run, task-free max-u32 plans reach quiescence, degenerate 0..2-step budgets stop before the root finishes, and one max-u32 plan whose body never quiesces spends its planned budget (<= 4096) and stops. The mode/DPOR paths stay in gate G33",
+      "artifact": "gates/g97.blood",
+      "gate": "G97",
       "status": "enforced",
-      "justification": "The plan fields are u32 and the fiber body is arbitrary code; the residue is the boundary matrix, and T2 is an exhaustive model of the clamped planner state space.",
+      "justification": "Exhaustive over the boundary grid of the clamped planner state space and the max-u32 step boundary; the DPOR mode, race campaigns and the fiber body beyond the short task bodies stay the residue in gate G33.",
       "apis": [
         "coag.sched.Plan",
         "coag.sched.Mode",

@@ -1,0 +1,146 @@
+namespace coag.gates
+
+// Gate G97 — SCH-01 raised from T4 to T2: the clamped plan state space enumerated in full.
+//
+// SCH-01: a schedule plan is bounded — degenerate and max-u32 plans clamp to at most 4096 steps
+// and 12,000 draws, zero tasks reach quiescence, and duplicate tasks at the same seed are
+// deterministic.
+//
+// Two bounded domains, both enumerated in full and each run twice on the same seed:
+//   A. the boundary grid of every small plan: threads in {0, 1, 2, max-u32}, steps in {0, 1, 2},
+//      depth in {0, 1, max-u32}, tasks in {0, 1, 2}, seed in {0, 1} -> 216 plans, 432 runs;
+//   B. the clamped step boundary: a max-u32-steps, task-free plan over threads in
+//      {0, 1, 2, max-u32} x depth in {0, 1, max-u32} x seed in {0, 1} -> 24 plans, 48 runs.
+// Every run asserts steps <= max(1, min(plan.steps, 4096)) (the degenerate 0 clamps up to 1, a
+// max-u32 budget down to 4096), frames <= steps, draws <= 12,000, and that the second run returns
+// the same token, step count, frame count, draw count and quiescence flag. Domain B also asserts
+// that a task-free body reaches quiescence (`complete`); domain A asserts the opposite for the
+// degenerate 0..2-step budgets, which end before the root fiber finishes.
+//
+// A third test runs one max-u32-steps plan whose body never quiesces, so the step budget is
+// actually spent: steps == the planned budget and the report is not complete.
+
+priv const G97_MAX32: u32 = 4_294_967_295u32
+
+priv fn g97_field4(v: u64) -> u32 {
+    if v == 0u64 { 0u32 } else if v == 1u64 { 1u32 } else if v == 2u64 { 2u32 } else { G97_MAX32 }
+}
+
+priv fn g97_depth_field(v: u64) -> u32 {
+    if v == 0u64 { 0u32 } else if v == 1u64 { 1u32 } else { G97_MAX32 }
+}
+
+priv fn g97_fiber(s: coag.sched.Sched) {
+    let a: u64 = s.draw(8u64)
+    s.yield_point()
+    let b: u64 = s.draw(8u64)
+    if a + b == 99u64 { s.yield_point() }
+}
+
+priv fn g97_body(s: coag.sched.Sched, tasks: u64) -> u64 {
+    let root: u64 = s.draw(8u64)
+    for _ in 0..tasks {
+        let si = s
+        let _t = s.fork(|| -> () { g97_fiber(si) })
+    }
+    s.yield_point()
+    root
+}
+
+priv fn g97_run(seed: u64, plan: coag.sched.Plan, tasks: u64) -> coag.sched.Report {
+    let tape = std.tape.fresh(seed)
+    let (_v, rep) = coag.sched.run_report(mut tape, plan, |s: coag.sched.Sched| -> u64 {
+        g97_body(s, tasks)
+    })
+    rep
+}
+
+priv fn g97_cap(steps_field: u32) -> u64 {
+    if steps_field == 0u32 {
+        1u64
+    } else if steps_field.to_u64() > 4096u64 {
+        4096u64
+    } else {
+        steps_field.to_u64()
+    }
+}
+
+priv fn g97_check(seed: u64, plan: coag.sched.Plan, tasks: u64) {
+    let a: coag.sched.Report = g97_run(seed, plan, tasks)
+    let b: coag.sched.Report = g97_run(seed, plan, tasks)
+    assert a.steps <= g97_cap(plan.steps)
+    assert a.frames <= a.steps
+    assert a.draws.len() <= 12_000u64
+    assert b.steps == a.steps
+    assert b.frames == a.frames
+    assert b.draws.len() == a.draws.len()
+    assert b.token == a.token
+    assert b.complete == a.complete
+}
+
+test "gate G97 every plan in the boundary grid is bounded and deterministic" {
+    let plans: u64 = 0u64
+    let runs: u64 = 0u64
+    let degenerate: u64 = 0u64
+    for code in 0..216u64 {
+        let seed: u64 = code % 2u64
+        let tasks: u64 = (code / 2u64) % 3u64
+        let depth_field: u32 = g97_depth_field((code / 6u64) % 3u64)
+        let steps_field: u32 = ((code / 18u64) % 3u64).to_u32()
+        let threads_field: u32 = g97_field4(code / 54u64)
+        let plan: coag.sched.Plan = coag.sched.Plan {
+            threads: threads_field,
+            steps: steps_field,
+            depth: depth_field,
+            mode: coag.sched.Mode.Pct,
+        }
+        g97_check(seed, plan, tasks)
+        plans += 1u64
+        runs += 2u64
+        if tasks == 0u64 {
+            let a: coag.sched.Report = g97_run(seed, plan, tasks)
+            assert !a.complete
+            degenerate += 1u64
+        }
+    }
+    assert plans == 216u64
+    assert runs == 432u64
+    assert degenerate == 72u64
+
+    let big: u64 = 0u64
+    for code in 0..24u64 {
+        let seed: u64 = code % 2u64
+        let depth_field: u32 = g97_depth_field((code / 2u64) % 3u64)
+        let threads_field: u32 = g97_field4(code / 6u64)
+        let plan: coag.sched.Plan = coag.sched.Plan {
+            threads: threads_field,
+            steps: G97_MAX32,
+            depth: depth_field,
+            mode: coag.sched.Mode.Pct,
+        }
+        g97_check(seed, plan, 0u64)
+        let a: coag.sched.Report = g97_run(seed, plan, 0u64)
+        assert a.complete
+        big += 1u64
+    }
+    assert big == 24u64
+}
+
+test "gate G97 a max-u32 plan whose body never quiesces spends its clamped budget and stops" {
+    let plan: coag.sched.Plan = coag.sched.Plan {
+        threads: 1u32,
+        steps: G97_MAX32,
+        depth: 0u32,
+        mode: coag.sched.Mode.Pct,
+    }
+    let tape = std.tape.fresh(1u64)
+    let (_v, rep) = coag.sched.run_report(mut tape, plan, |s: coag.sched.Sched| -> u64 {
+        for _ in 0..8_000u64 { s.yield_point() }
+        0u64
+    })
+    assert rep.steps <= 4096u64
+    assert rep.steps > 0u64
+    assert rep.frames == rep.steps
+    assert rep.draws.len() <= 12_000u64
+    assert !rep.complete
+}

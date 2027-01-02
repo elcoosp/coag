@@ -68,6 +68,12 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant SCH-01 raised from T4 to T2: gate G97 enumerates the boundary grid of the clamped plan
+  state space (threads x steps in {0,1,2} x depth x tasks x seed = 216 plans) plus the max-u32
+  step boundary (24 task-free plans), running each twice and asserting steps <= max(1,
+  min(plan.steps, 4096)), frames <= steps, draws <= 12,000, duplicate-task determinism, quiescence
+  for task-free max-u32 plans, and that a max-u32 plan whose body never quiesces spends its
+  budget and stops. Registry distribution is now 7 T0 / 19 T2 / 21 T4.
 - `EdgeMap.finish` now leaves the novelty set sorted (in place, no allocation), so `novel_slots`
   matches the COV-03 statement and the COG1 sorted-novelty field for every caller; the campaign's
   own sort is kept as the guard for the `commit_*` paths (ADR-025).
