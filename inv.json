@@ -830,7 +830,7 @@
       "statement": "The aorte argv entry point rejects hostile argv with a usage exit code and never traps; help, version and the hidden directives stay byte-identical, and main/ext expose the CLI metadata.",
       "tier": "T2",
       "target": "T2",
-      "mechanism": "bounded exhaustive argv enumeration (gate G86): every argument vector of length 0..3 over an eight-token alphabet (1 + 8 + 64 + 512 = 585 vectors) must end in a parsed command or the documented usage exit 2 (help/version exit 0), never a trap and never another exit code, with both accepted and refused vectors required; the 25 hostile vectors, the 256 deterministic argv fuzz vectors and the help/version baseline comparison stay in gate G34 as the wider residue",
+      "mechanism": "bounded exhaustive argv enumeration (gate G86): every argument vector of length 0..3 over an eight-token alphabet (1 + 8 + 64 + 512 = 585 vectors) must end in a parsed command, a usage exit 2 or a help/version exit 0, never a trap and never another exit code, with all three outcomes required somewhere in the domain; the 25 hostile vectors and the 256 deterministic argv fuzz vectors stay in gate G34 as the wider residue, and the byte-identical help/version baseline comparison stays in gate G27",
       "artifact": "gates/g86.blood",
       "gate": "G86",
       "status": "enforced",
