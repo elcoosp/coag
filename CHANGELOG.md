@@ -14,6 +14,12 @@
 
 ### Changed
 
+- New invariant SCH-07 at T2: the scheduler witness-history client id can no longer alias — client
+  fibers are capped at `coag.sched.MAX_CLIENTS` (65,535), `coag.sched.client_id` is a total,
+  injective u64 → u16 mapping used by `Sched.begin`, and `Core.new_fork` refuses a fork at the cap
+  instead of truncating the fiber id (gate G119, exhaustive over tid 0..=65,536). Registry is
+  49 invariants: 11 T0 / 33 T2 / 5 T4.
+
 - Invariant COR-10 added at T0: `fits_widths` now also rejects a span whose `len_slot` or
   `start` exceeds u32, so the `WidthOk` witness covers the span fields `write_cog1` narrows and a
   span field can no longer encode truncated (gate G118). Registry is 48 invariants:

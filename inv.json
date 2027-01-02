@@ -409,6 +409,24 @@
       ]
     },
     {
+      "id": "SCH-07",
+      "statement": "The scheduler witness-history client id cannot alias: client fibers are capped at 65535, `client_id` is total and injective over the u16 client domain, and a fork past the cap is refused instead of truncating the fiber id.",
+      "tier": "T2",
+      "target": "T2",
+      "mechanism": "bounded exhaustive domain (gate G119): `coag.sched.client_id` is enumerated over tid 0..=65536 (65,535 accepted with `c.to_u64() == tid`, tid 0 and 65536 refused); a two-fiber history records distinct non-zero client ids within the cap; `coag.sched.MAX_CLIENTS == std.u16.MAX` and the private `Core.new_fork` refuses a fork at the cap (source pin). The full 65,536-fiber schedule is not constructed",
+      "artifact": "gates/g119.blood",
+      "gate": "G119",
+      "status": "enforced",
+      "justification": "Exhaustive over the whole u16 client id domain through `client_id` and the cap source pin; the actual 65,536-fiber schedule is beyond a bounded test and stays unexercised.",
+      "apis": [
+        "coag.sched.client_id",
+        "coag.sched.MAX_CLIENTS",
+        "coag.sched.Sched.begin",
+        "coag.sched.Sched.fork",
+        "coag.sched.HistCall"
+      ]
+    },
+    {
       "id": "SCH-06",
       "statement": "The scheduling module constant is non-empty and Mode has exactly the Pct and Dpor variants used by Plan.",
       "tier": "T0",

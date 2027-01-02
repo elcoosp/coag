@@ -34,3 +34,4 @@ never by renaming a file.
 | [ADR-027](ADR-027-cor-09-target-t2.md) | COR-09 target corrected from T0 to T2; bounded-count newtype recorded as planned R117 (superseded by ADR-029) | accepted | R115 (corpus) |
 | [ADR-028](ADR-028-context-rename.md) | `coag.campaign.Ctx` renamed to `coag.campaign.Context` | accepted | R116 (campaign) |
 | [ADR-029](ADR-029-width-witness.md) | COG1 count widths enforced by a `WidthOk` witness on the private writer | accepted | R117 (corpus) |
+| [ADR-030](ADR-030-sched-client-cap.md) | scheduler witness-history client id bounded by a 65,535-fibre cap | accepted | R119 (sched) |
