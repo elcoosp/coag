@@ -9,7 +9,8 @@ namespace coag.gates
 //     "bogus"} = 1 + 5 + 25 = 31 tuples, each either compared (Sampled) when every name is live
 //     or refused as InvalidSpec when any name is deferred or unknown;
 //   - `engine_mode` over the same alphabet: Some for the two live engines, None for the rest;
-//   - the three live-engine tuples against a planted divergent target must each report Violated.
+//   - the two-live-engine tuple against a planted divergent target must report Violated, while a
+//     single-engine tuple cannot diverge.
 
 priv fn g89_name(k: u64) -> str {
     if k == 0u64 { "vm/draws" }
@@ -83,9 +84,13 @@ test "gate G89 every engine tuple up to length two is compared or refused as an 
                 if !g89_live(name) { supported = false }
             }
             let run: coag.cov.DiffRun = coag.cov.replay_corpus<G89Target>(corpus, coag.cov.EngineTuple { engines: names.clone() })
-            let refused_spec: bool = run.proof is .Unknown { .. }
+            let refused_spec: bool = match run.proof {
+                verify.Proof.Unknown { reason, .. } => reason == verify.UnknownReason.InvalidSpec,
+                _ => false,
+            }
             assert refused_spec == !supported
             if supported {
+                assert run.proof is .Sampled { .. }
                 assert run.replayed == corpus.cases.len()
                 // A single-engine tuple has nothing to compare; the two-engine live tuple must
                 // agree on every case.
