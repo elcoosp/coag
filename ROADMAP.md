@@ -75,6 +75,7 @@ rows:
   - id: R72 status: gated gate: G72 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71]  est_agent_days: 0.5  lane: campaign  # parent arena swap and reused corpus id buffer
   - id: R73 status: gated gate: G73 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71, R72]  est_agent_days: 0.5  lane: campaign  # worker-side coverage prefilter and derived trial specs
   - id: R74 status: gated gate: G74 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71, R72, R73]  est_agent_days: 0.5  lane: fit  # plan_round selection fast path: hoisted explore threshold and precomputed division
+  - id: R116 status: todo gate: G116 deps: [R115]  est_agent_days: 1.5  lane: corpus  # bounded-count newtypes on Record (COR-09 to T0)
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -1270,3 +1271,25 @@ bit-identical.
 8 schedules x 4 corpora x 3 seeds x 5 rounds with interleaved `record_hits` and `next_at`
 probes; boundary explore ratios (-0.5 to 1.5); and an allocation-free
 `@budget(max_heap_allocs: 0)` loop.
+
+## R116 — bounded-count newtypes on `coag.corpus.Record` (planned, COR-09 to T0)
+
+**Depends:** R115 (ADR-027). **Est:** 1.5 agent-day. **Lane:** corpus (`corpus/corpus.blood`,
+`fit/fit.blood`, `cli/`, `gates/`, `evidence/R116.md`).
+
+ADR-027 corrected COR-09's target from T0 to T2: the COG1 wire format bounds the counts (`draws`
+u32, `spans`/`tags`/`edges` u16) but `Record` carries them as four public `Vec` fields, so the
+width is a runtime predicate (`fits_widths`). This row makes it a type: bounded
+`Draws`/`Spans`/`Tags`/`Edges` newtypes whose smart constructors return `Error.Corrupt` past the
+wire width, so an out-of-width `Record` becomes unrepresentable and COR-09 raises to T0 with no
+residual predicate.
+
+Blast radius measured in R115: `coag.corpus.Record { ... }` literals appear 82 times in 34 files
+(31 gate files), plus hundreds of `.draws`/`.spans`/`.tags`/`.edges` accesses across `corpus`,
+`campaign`, `fit`, `cli` and the gates — the row converts the corpus library first and the gate
+fixtures after, one lane-wide contract change under its own ADR.
+
+**Gate G116** — `blood test -k 'gate G116'`: a bounded-count constructor refuses each out-of-width
+count with `Error.Corrupt`, an in-width record carries its counts through the newtypes, COG1
+encode/decode is byte-identical to the R115 fixture, and the source no longer needs
+`fits_widths` on the encoder path.

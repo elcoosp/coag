@@ -14,6 +14,11 @@
 
 ### Changed
 
+- COR-09's target is corrected from T0 to T2 (ADR-027): the width is a runtime predicate over
+  four public `Vec` count fields, so T0 needs a bounded-count type. The data-model row is recorded
+  as planned R116 with the measured blast radius (82 `Record` literals in 34 files). The registry
+  now has no row below its own target: 9 T0 / 33 T2 / 5 T4.
+
 - `coag.cli.api.ids_bytes` measures a record with `coag.corpus.encoded_len` instead of encoding a
   copy of it.
 - Invariant COR-01 raised from T4 to T2: gate G77 enumerates a bounded COG1 record domain
