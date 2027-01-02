@@ -6,7 +6,7 @@ namespace coag.gates
 // counter, same bucket rule), the native path is declared absent and NativeProbe contributes no
 // novelty. Two bounded domains are enumerated in full:
 //   1. every transition sequence of length 0..3 over a four-transition alphabet
-//      ((0,1), (1,2), (0,1) again with a different pair (2,3), and (7,7)) = 1 + 4 + 16 + 64 = 85
+//      ((0,1), (1,2), (2,3), (7,7)) = 1 + 4 + 16 + 64 = 85
 //      sequences: `touched_count` must equal the number of distinct slots the sequence touches,
 //      and a snapshot into a fresh EdgeMap must report exactly that many novel slots;
 //   2. repetition: one transition repeated n times for n in {0, 1, 2, 254, 255, 256, 300} — the
@@ -63,6 +63,8 @@ test "gate G90 every transition sequence of length up to three touches exactly i
 priv fn g90_repeat(n: u64) -> u64 {
     let probe = coag.cov.VmProbe.new()
     for _ in 0..n { probe.record(3u32, 4u32) }
+    let want_touched: u64 = if n == 0u64 { 0u64 } else { 1u64 }
+    assert coag.cov.VmProbe.touched_count(probe) == want_touched
     let m = coag.cov.EdgeMap.new()
     coag.cov.Probe.snapshot(mut probe, mut m)
     let first: coag.cov.Novelty = m.finish()
