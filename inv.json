@@ -148,13 +148,13 @@
     {
       "id": "COR-08",
       "statement": "A regression line carries a bt1_ token produced only by std.tape.replay_token and is appended as one line.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "regress_line and append_regress tests in the corpus test batch",
-      "artifact": "gates/g1.blood",
-      "gate": "G1",
+      "mechanism": "bounded exhaustive enumeration (gate G92): 3 suites x 3 seeds x every draw vector of length 0..2 over {0, 1, 7} (13 vectors) = 117 combinations, each asserting the line is `regress:` followed by exactly the token std.tape.replay_token produces for the same (suite, seed, draws), that std.tape.decode_token returns the same suite, seed and draws, and that 117 appends leave exactly 117 lines; the corpus test batch stays as the wider residue",
+      "artifact": "gates/g92.blood",
+      "gate": "G92",
       "status": "enforced",
-      "justification": "The property is only exercised in the corpus test batch, not a gate; the T2 step is pinning the token format to the upstream codec model.",
+      "justification": "Exhaustive over the short suite/seed/draw-vector domain; longer draw vectors and suites with characters outside the enumerated set stay the residue in the corpus test batch.",
       "apis": [
         "coag.corpus.regress_line",
         "coag.corpus.append_regress"

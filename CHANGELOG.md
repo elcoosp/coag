@@ -64,6 +64,10 @@
   over a six-character alphabet (43 strings) as the campaign name and the failure id/kind/token,
   asserting the JSON round trip and that 43 appends leave exactly 43 ledger lines. Registry
   distribution is now 7 T0 / 13 T2 / 27 T4.
+- Invariant COR-08 raised from T4 to T2: gate G92 enumerates 3 suites x 3 seeds x 13 draw vectors
+  (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
+  token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
+  Registry distribution is now 7 T0 / 14 T2 / 26 T4.
 - `docs/STATUS.md` now states the real lint result (exit 0 with one pre-existing `Ctx` advice).
 
 - `plan_round` no longer tests energy staleness per pick: a hit bump marks the entry stale and

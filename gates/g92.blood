@@ -1,0 +1,88 @@
+namespace coag.gates
+
+// Gate G92 — COR-08 raised from T4 to T2: exhaustive enumeration of the regression-line domain.
+//
+// COR-08: a regression line carries a `bt1_` token produced only by `std.tape.replay_token` and
+// is appended as one line. The whole small domain is enumerated:
+//   - 3 suites (a name with a dash, a bare name, the empty name)
+//   - 3 seeds (0, 1, the G16 campaign seed)
+//   - every draw vector of length 0..2 over {0, 1, 7} = 1 + 3 + 9 = 13 vectors
+// = 117 combinations. For each the gate asserts the line is `regress:` followed by exactly the
+// token `std.tape.replay_token` produces for the same (suite, seed, draws), that the token
+// decodes back through `std.tape.decode_token` to the same suite, seed and draws, and that
+// appending every one of the 117 lines yields a file of exactly 117 lines, one per call.
+
+priv fn g92_suite(k: u64) -> str {
+    if k == 0u64 { "coag.corpus" } else if k == 1u64 { "suite" } else { "" }
+}
+
+priv fn g92_seed(k: u64) -> u64 {
+    if k == 0u64 { 0u64 } else if k == 1u64 { 1u64 } else { 0xC0A9_0016u64 }
+}
+
+priv fn g92_value(k: u64) -> u64 {
+    if k == 0u64 { 0u64 } else if k == 1u64 { 1u64 } else { 7u64 }
+}
+
+priv fn g92_pow3(k: u64) -> u64 {
+    let out: u64 = 1u64
+    for _ in 0..k { out = out * 3u64 }
+    out
+}
+
+priv fn g92_record(draws: Vec<u64>) -> coag.corpus.Record {
+    coag.corpus.Record {
+        draws: draws.clone(),
+        spans: [],
+        tags: [],
+        edges: [],
+        failure: 0u64,
+        energy: 1u32,
+        exec_ns: 0u64,
+    }
+}
+
+test "gate G92 every suite seed and draw vector yields the upstream replay token on one line" {
+    provide { std.sys.MemFs } {
+        let seen: u64 = 0u64
+        let matched: u64 = 0u64
+        let decoded_ok: u64 = 0u64
+        for sk in 0..3u64 {
+            for sd in 0..3u64 {
+                for n in 0..3u64 {
+                    let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 3u64 } else { 9u64 }
+                    for code in 0..count {
+                        let draws: Vec<u64> = []
+                        for k in 0..n {
+                            draws.push(g92_value((code / g92_pow3(k)) % 3u64))
+                        }
+                        let suite: str = g92_suite(sk)
+                        let seed: u64 = g92_seed(sd)
+                        let rec: coag.corpus.Record = g92_record(draws)
+                        let line: str = coag.corpus.regress_line(suite, seed, rec)
+                        let tok: str = std.tape.replay_token(suite, seed, draws)
+                        assert line == "regress:${tok}"
+                        assert tok.starts_with("bt1_")
+                        let back: std.tape.Replay = std.tape.decode_token(tok)?
+                        assert back.suite == suite
+                        assert back.seed == seed
+                        assert back.draws == draws
+                        decoded_ok += 1u64
+                        matched += 1u64
+                        coag.corpus.append_regress("/g92-regress.txt", suite, seed, rec)?
+                        seen += 1u64
+                    }
+                }
+            }
+        }
+        assert matched == 117u64
+        assert decoded_ok == 117u64
+        let file: str = std.sys.Fs.read_text("/g92-regress.txt")?
+        let lines: u64 = 0u64
+        for l in file.lines() {
+            if l.trim().len() > 0u64 { lines += 1u64 }
+        }
+        assert lines == seen
+        assert lines == 117u64
+    }
+}
