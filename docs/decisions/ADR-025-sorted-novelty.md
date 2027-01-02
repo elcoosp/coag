@@ -4,8 +4,9 @@
 - Row: R96 (coverage)
 - Date: 2027-01-02
 - Amends: the `coag.cov.EdgeMap.finish` / `EdgeMap.novel_slots` contract in ARCHITECTURE §6
-- Consumers: `coag.campaign` (already sorted the same list before recording it), the `coag.cov`
-  tests, gates G4, G29, G42, G90 and G96.
+- Consumers: `coag.campaign` (which consumes the sorted-novelty contract through the `commit_*`
+  paths and its own sort, never through `finish`), the `coag.cov` tests, gates G4, G29, G42, G90
+  and G96.
 
 ## Context
 
@@ -24,13 +25,16 @@ std.slice.sort_u32(mut m.novel)
 ```
 
 `novel_slots` is therefore the ascending novelty set for every caller, matching COV-03 and the
-COG1 record's `edges` field. The sort is in place on the buffer `EdgeMap.new` allocated, so it adds
-no allocation and no buffer move.
+COG1 record's `edges` field. The sort runs in place on the buffer `EdgeMap.new` allocated and moves
+no buffer; `std.slice.sort_u32` is a radix sort that uses stack scratch for small inputs and falls
+back to heap scratch above ~16 K elements, so a novelty set that large can allocate transiently.
+The campaign's per-candidate novelty sets are far below that size.
 
 ## Consequences
 
-- `EdgeMap.novel_slots` is ascending after `finish`, and the campaign's own sort becomes a no-op
-  (kept: it also guards the `commit_*` paths that fill the buffer in `touched` order).
+- `EdgeMap.novel_slots` is ascending after `finish`. The campaign keeps its own sort: it guards the
+  `commit_*` paths, which still fill `novel_slots` in `touched` order, and it is idempotent on the
+  now-sorted `finish` output.
 - `coag.cov` gains gate G96, a T2 enumeration of the lifecycle over every operation sequence of
   length up to three (585 sequences on a two-slot alphabet plus one out-of-map slot), with the
   sorted novelty set pinned against an independent two-slot model.

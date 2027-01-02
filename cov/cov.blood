@@ -141,8 +141,8 @@ pub fn EdgeMap.finish(mut m: EdgeMap) -> Novelty {
     Novelty { edges: m.novel.len(), histogram, milestones: [] }
 }
 
-/// The slots whose bucket class rose in the run just finished, ascending. Valid until the next
-/// `begin` or `discard` (a second `finish` on an empty run returns an empty novelty).
+/// The slots whose bucket class rose in the run just finished, ascending. The list accumulates
+/// across consecutive `finish` calls and is cleared by the next `begin` or `discard`.
 pub fn EdgeMap.novel_slots(m: EdgeMap) -> [u32] { m.novel.view_of() }
 
 
