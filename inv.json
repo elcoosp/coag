@@ -206,11 +206,11 @@
       "statement": "A campaign is a function of its seed: same seed and options produce the same failure set, witness tokens and ledger counts at any worker count (workers 1 and 8) when stop_on_failure is false.",
       "tier": "T2",
       "target": "T2",
-      "mechanism": "bounded exhaustive enumeration (gate G108): a target that fails when its first draw is below four over seed in {0,1} x max_execs in {16,32} = 4 configurations, each run at workers 1, at workers 8 and again at workers 1, asserting the same failure count, the same FailureId and witness token at every index, the same executed count and the same ledger verdict as the workers-1 baseline; the TLA+ model specs/coag_campaign.tla (gate tools/tla/gate.sh) stays as the protocol-level exhaustive check. The 64-seed cross-worker soak stays in gate G9",
+      "mechanism": "bounded exhaustive enumeration (gate G108): a target that fails when its first draw is below four over seed in {0,1} x max_execs in {16,32} = 4 configurations, each run at workers 1, at workers 8 and again at workers 1, asserting the same failure count, the same FailureId and witness token at every index, the same executed count and the same ledger verdict as the workers-1 baseline; the TLA+ model specs/coag_campaign.tla (gate tools/tla/gate.sh) stays as the protocol-level exhaustive check. The 64-seed cross-worker soak stays in gate G32",
       "artifact": "gates/g108.blood",
       "gate": "G108",
       "status": "enforced",
-      "justification": "Exhaustive over the small seed x budget cross-worker grid of the campaign; longer cross-worker soaks and the wider protocol model stay the residue in gate G9 and the TLA+ gate.",
+      "justification": "Exhaustive over the small seed x budget cross-worker grid of the campaign; longer cross-worker soaks stay the residue in gates G32 and G55, and the wider protocol model in the TLA+ gate.",
       "apis": [
         "coag.campaign.worker_seed",
         "coag.campaign.trial_seed",

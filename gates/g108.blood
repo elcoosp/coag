@@ -66,6 +66,12 @@ test "gate G108 the campaign failure set, tokens and ledger counts are the seed'
                         assert again.failures.len() == base.failures.len()
                         assert wide.ledger.verdict == base.ledger.verdict
                         assert again.ledger.verdict == base.ledger.verdict
+                        assert wide.ledger.edges == base.ledger.edges
+                        assert again.ledger.edges == base.ledger.edges
+                        assert wide.ledger.edge_buckets == base.ledger.edge_buckets
+                        assert again.ledger.edge_buckets == base.ledger.edge_buckets
+                        assert wide.ledger.corpus.entries == base.ledger.corpus.entries
+                        assert again.ledger.corpus.entries == base.ledger.corpus.entries
                         for i in 0..base.failures.len() {
                             failures += 1u64
                             assert wide.failures[i].id == base.failures[i].id
