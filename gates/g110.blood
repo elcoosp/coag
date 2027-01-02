@@ -48,10 +48,10 @@ priv fn g110_direct(draws: Vec<u64>) -> G110Outcome {
     return G110Outcome { drift: drift, failed: cov.failure is .Some }
 }
 
-priv fn g110_opts(dir: str) -> coag.campaign.Options {
+priv fn g110_opts(dir: str, seed: u64) -> coag.campaign.Options {
     coag.campaign.Options {
         name: "g110-narrow",
-        seed: 0xC0A9_0110u64,
+        seed: seed,
         workers: 2u64,
         max_execs: 64u64,
         max_secs: 0u64,
@@ -62,7 +62,7 @@ priv fn g110_opts(dir: str) -> coag.campaign.Options {
 }
 
 test "gate G110 replay agrees with the direct strict run over every draw vector of the bounded alphabet" {
-    let opts: coag.campaign.Options = g110_opts("/g110-a")
+    let opts: coag.campaign.Options = g110_opts("/g110-a", 0xC0A9_0110u64)
     let alphabet: u64 = 8u64
     let checked: u64 = 0u64
     let failed_vectors: u64 = 0u64
@@ -105,7 +105,7 @@ test "gate G110 replay agrees with the direct strict run over every draw vector 
 }
 
 test "gate G110 every out-of-width mutation is refused and its zeroed witness replays to the same FailureId" {
-    let opts: coag.campaign.Options = g110_opts("/g110-b")
+    let opts: coag.campaign.Options = g110_opts("/g110-b", 0xC0A9_0110u64)
     let widths: Vec<u64> = [2u64, 4u64]
     let alphabet: u64 = 8u64
     let checked: u64 = 0u64
@@ -140,7 +140,7 @@ test "gate G110 every out-of-width mutation is refused and its zeroed witness re
         }
     }
     assert checked == 80u64
-    assert failed_canonical > 0u64
+    assert failed_canonical == 28u64
     let _ = dbg("G110 domain B mutations=${checked} failing_canonical=${failed_canonical}")
 }
 
@@ -153,7 +153,7 @@ test "gate G110 a bounded-seed campaign keeps zero drifts and every witness stri
                     let total_execs: u64 = 0u64
                     let replayed: u64 = 0u64
                     for s in 0..seeds {
-                        let opts: coag.campaign.Options = g110_opts("/g110-c-${s}")
+                        let opts: coag.campaign.Options = g110_opts("/g110-c-${s}", 0xC0A9_0110u64 + s)
                         let r: coag.campaign.Run = coag.campaign.run<G110Narrow>(opts)?
                         assert r.stats.drifts == 0u64
                         assert r.stats.execs == 64u64
