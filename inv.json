@@ -347,13 +347,13 @@
     {
       "id": "SCH-04",
       "statement": "A seeded race campaign deduplicates oracle-confirmed witnesses, reports bounded exploration counters, and reproduces the same witness token and FailureId.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "seeded KV race campaign, dedup and replay tests, budget bounds",
-      "artifact": "gates/g15.blood",
-      "gate": "G15",
+      "mechanism": "bounded exhaustive enumeration (gate G103): the KV lost-update body over seed in {0,1} x budget in {1,2,8} x mode in {Pct, Dpor} = 12 campaigns, each run twice, asserting explored <= budget, violations <= explored, witnesses.len() <= violations (dedup), drifts == 0, traces.len() == explored, witnesses sorted by FailureId text with distinct ids and bt1_ tokens, the second run returning identical counters, tokens and ids, and race_replay reproducing each witness's FailureId. Larger campaigns and witness shrinking stay in gate G15",
+      "artifact": "gates/g103.blood",
+      "gate": "G103",
       "status": "enforced",
-      "justification": "Target histories are unbounded; the residue is seeded race campaigns and the T2 step is an exhaustive bounded race-history model.",
+      "justification": "Exhaustive over the small seed x budget x mode grid of the KV race body; longer budgets, witness shrinking, and histories beyond the two-worker lost update stay the residue in gate G15.",
       "apis": [
         "coag.sched.RaceOptions",
         "coag.sched.RaceWitness",

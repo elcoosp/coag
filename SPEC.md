@@ -285,7 +285,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 24 T2, 16 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 25 T2, 15 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -315,7 +315,7 @@ match.
 | SCH-01 | plan bounds, degenerate/huge plans clamp | T2 | T2 |
 | SCH-02 | one tape, strict replay, `Error.Drift` | T2 | T2 |
 | SCH-03 | DPOR prunes complete interleavings | T2 | T2 |
-| SCH-04 | race campaign dedup, oracle-confirmed witnesses | T4 | T2 |
+| SCH-04 | race campaign dedup, oracle-confirmed witnesses | T2 | T2 |
 | SCH-05 | owned primitives bracket every access | T4 | T2 |
 | SCH-06 | scheduling module constant and `Mode` enum | T0 | T0 |
 | COV-01 | edge map ABI constants 65536 | T0 | T0 |

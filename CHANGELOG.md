@@ -68,6 +68,10 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant SCH-04 raised from T4 to T2: gate G103 runs the KV lost-update race campaign over
+  seed {0,1} x budget {1,2,8} x mode {Pct, Dpor} (12 campaigns, each twice), asserting the counter
+  bounds, deduplicated witness list sorted by FailureId, identical repeat run and `race_replay`
+  reproducing each witness's FailureId. Registry distribution is now 7 T0 / 25 T2 / 15 T4.
 - Invariant SCH-03 raised from T4 to T2: gate G102 explores a two-task lost-update body over the
   plan grid steps {12..16} x depth {0,1} (10 points) under both `.Pct` and `.Dpor`, asserting the
   counter bounds (complete + truncated <= runs, steps <= runs * steps, races <= runs, pruned <=
