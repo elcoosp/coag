@@ -66,7 +66,9 @@ test "gate G106 every recorded witness replays strictly to the same FailureId ov
                             let replayed: coag.campaign.Run = coag.campaign.replay<G106Fail>(
                                 replay_opts, w.token.clone(),
                             )
-                            assert replayed.stats.replayed == 1u64
+                            assert replayed.stats.execs == 1u64
+                            assert replayed.stats.failures == 1u64
+                            assert replayed.stats.drifts == 0u64
                             assert replayed.failures.len() == 1u64
                             assert replayed.failures[0u64].id == w.id
                         }

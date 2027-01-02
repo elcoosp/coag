@@ -189,11 +189,11 @@
       "statement": "Any recorded witness replays serially on a fresh strict tape and reproduces the same FailureId before it can be recorded or promoted.",
       "tier": "T2",
       "target": "T2",
-      "mechanism": "bounded exhaustive enumeration (gate G106): a target that fails when its first draw is below four, over seed in {0,1} x max_execs in {8,16} = 4 campaign configurations; each asserts the campaign recorded at least one failure, every witness token starts bt1_, and coag.campaign.replay of that token on a fresh strict tape returns exactly one failure with the same FailureId and stats.replayed == 1. Cross-worker replay soaks stay in gates G2/G18",
+      "mechanism": "bounded exhaustive enumeration (gate G106): a target that fails when its first draw is below four, over seed in {0,1} x max_execs in {8,16} = 4 campaign configurations; each asserts the campaign recorded at least one failure, every witness token starts bt1_, and coag.campaign.replay of that token on a fresh strict tape returns exactly one failure with the same FailureId, execs == 1, failures == 1 and drifts == 0. Non-tape ctx-keyed targets are outside the domain",
       "artifact": "gates/g106.blood",
       "gate": "G106",
       "status": "enforced",
-      "justification": "Exhaustive over the small seed x budget configuration grid of the recorded-witness replay contract; cross-worker replay soaks and longer budgets stay the residue in gates G2 and G18.",
+      "justification": "Exhaustive over the small seed x budget configuration grid of the recorded-witness replay contract for tape-only targets; cross-worker replay soaks stay the residue in gate G2, the deadline/exec-budget axis in gate G18, and ctx-keyed (non-tape) targets are outside the domain.",
       "apis": [
         "coag.campaign.replay",
         "coag.campaign.Witness",
