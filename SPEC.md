@@ -285,7 +285,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 20 T2, 20 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 21 T2, 19 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -329,7 +329,7 @@ match.
 | FIT-04 | `.Fast` beats `.Explore` on reference targets | T4 | T4 |
 | GRM-01 | grammar resource caps are constants | T0 | T0 |
 | GRM-02 | bounded derivation work on any grammar | T4 | T2 |
-| GRM-03 | derivations tape-only, deterministic, in-language | T4 | T2 |
+| GRM-03 | derivations tape-only, deterministic, in-language | T2 | T2 |
 | GRM-04 | grammar campaign finds, shrinks, replays | T4 | T2 |
 | RPT-01 | schema and frame constants frozen | T0 | T0 |
 | RPT-02 | `Entry` JSON round trip, one line per append | T2 | T2 |

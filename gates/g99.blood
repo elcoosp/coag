@@ -1,0 +1,99 @@
+namespace coag.gates
+
+// Gate G99 — GRM-03 raised from T4 to T2: the derivation enumerates every draw sequence of length
+// up to two over a three-value alphabet, on a small grammar with an independent recognizer.
+//
+// GRM-03: dir/dir_str consume only the tape, are deterministic, and every derived string is in
+// the grammar's language; an unsupported construct is rejected with Error.Syntax.
+//
+// Grammar: `S = "a" | "b" S | "x" "c"? ;` — its language is b* ( "a" | "x" | "x" "c" ), decided
+// here by an independent byte recognizer, not by the grammar machinery.
+//
+// Domain: every draw sequence of length 0..2 over {0, 1, 2} = 1 + 3 + 9 = 13 sequences, each at
+// max_depth in {0, 1, 2} = 39 derivations. For each derivation the gate asserts:
+//   - the derived bytes are in the language (the independent recognizer accepts them);
+//   - two fresh tapes holding the same draws derive the same bytes, and the second tape consumes
+//     the same number of draws — the derivation is a function of the tape alone;
+//   - `dir_str` is the same byte string as `dir` for this ASCII grammar.
+//
+// A second test pins the rejection clause: the parser subset has no counted repetition, no set
+// difference and no brace grouping, and each is refused with Error.Syntax.
+
+priv const G99_GRAM: str = r#"S = "a" | "b" S | "x" "c"? ;"#;
+
+priv fn g99_accept(bs: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < bs.len() && bs[i] == 'b' { i += 1u64 }
+    if i >= bs.len() { return false }
+    if bs[i] == 'a' { return i + 1u64 == bs.len() }
+    if bs[i] == 'x' {
+        if i + 1u64 == bs.len() { return true }
+        return bs[i + 1u64] == 'c' && i + 2u64 == bs.len()
+    }
+    false
+}
+
+priv fn g99_draws(code: u64, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let rest: u64 = code
+    for k in 0..n {
+        let base: u64 = if k == 0u64 { 1u64 } else if k == 1u64 { 3u64 } else { 9u64 }
+        out.push((rest / base) % 3u64)
+    }
+    out
+}
+
+priv fn g99_parse(src: str) -> coag.gram.Grammar fails { coag.gram.Error } {
+    coag.gram.Grammar.parse(src)?
+}
+
+test "gate G99 every short draw sequence derives a string of the grammar's language, deterministically" {
+    let cases: u64 = 0u64
+    let g: coag.gram.Grammar = g99_parse(G99_GRAM)?
+    for n in 0..3u64 {
+        let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 3u64 } else { 9u64 }
+        for code in 0..count {
+            for depth in 0..3u64 {
+                let t1 = std.Tape.replaying_strict(g99_draws(code, n))
+                let out: Vec<u8> = coag.gram.dir(g, mut t1, depth.to_u32())
+                assert g99_accept(out.view_of())
+                let t2 = std.Tape.replaying_strict(g99_draws(code, n))
+                let out2: Vec<u8> = coag.gram.dir(g, mut t2, depth.to_u32())
+                assert out2 == out
+                assert t2.used_draws().len() == t1.used_draws().len()
+                let t3 = std.Tape.replaying_strict(g99_draws(code, n))
+                let s: str = coag.gram.dir_str(g, mut t3, depth.to_u32())
+                assert std.bytes.of_str(s) == out
+                cases += 1u64
+            }
+        }
+    }
+    assert cases == 39u64
+}
+
+test "gate G99 the unsupported constructs are refused with Error.Syntax" {
+    let refused: u64 = 0u64
+    for which in 0..3u64 {
+        let src: str = if which == 0u64 {
+            "S = \"a\" {2} ;"
+        } else if which == 1u64 {
+            "S = \"a\" - \"b\" ;"
+        } else {
+            "S = { \"a\" } ;"
+        }
+        let outcome: u8 = try {
+            let _g: coag.gram.Grammar = g99_parse(src)?
+            1u8
+        } catch {
+            coag.gram.Error.Syntax { .. } => 0u8,
+            coag.gram.Error.Empty => 2u8,
+            coag.gram.Error.Duplicate { .. } => 2u8,
+            coag.gram.Error.UnknownRule { .. } => 2u8,
+            coag.gram.Error.Unproductive { .. } => 2u8,
+            coag.gram.Error.Limit { .. } => 2u8,
+        }
+        assert outcome == 0u8
+        refused += 1u64
+    }
+    assert refused == 3u64
+}

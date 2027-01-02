@@ -68,6 +68,12 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant GRM-03 raised from T4 to T2: gate G99 enumerates every draw sequence of length 0..2
+  over {0,1,2} at max_depth 0..2 on the grammar `S = "a" | "b" S | "x" "c"?` (39 derivations),
+  asserting the output is in the language by an independent recognizer, that two fresh tapes with
+  the same draws derive the same bytes and consume the same draws, that `dir_str` equals `dir` as
+  bytes, and that counted repetition, set difference and brace grouping are each refused with
+  `Error.Syntax`. Registry distribution is now 7 T0 / 21 T2 / 19 T4.
 - Invariant FIT-01 raised from T4 to T2: gate G98 enumerates the seeded selection grid (4 modes x
   corpus size {0,1,2} x seed {0,1,2} = 36 combinations, four selections each, two Fit instances
   compared step by step) and the fitness arithmetic grid (mode x hits{0..4} x edges{0,1,2} x

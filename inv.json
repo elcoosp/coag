@@ -641,13 +641,13 @@
     {
       "id": "GRM-03",
       "statement": "dir/dir_str consume only the tape, are deterministic, and every derived string is in the grammar's language; an unsupported construct is rejected with Error.Syntax.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "generated JSON-subset acceptance tests plus deterministic replay from recorded draws",
-      "artifact": "gates/g6.blood",
-      "gate": "G6",
+      "mechanism": "bounded exhaustive enumeration (gate G99): on the grammar S = \"a\" | \"b\" S | \"x\" \"c\"? (language b* (a | x | xc), decided by an independent byte recognizer), every draw sequence of length 0..2 over {0,1,2} (13 sequences) at max_depth in {0,1,2} = 39 derivations asserts the output is in the language, two fresh tapes with the same draws derive the same bytes and consume the same draw count, and dir_str equals dir as bytes; plus the three unsupported constructs (counted repetition, set difference, brace grouping) are each refused with Error.Syntax. The JSON-subset grammar and long derivations stay in gate G6",
+      "artifact": "gates/g99.blood",
+      "gate": "G99",
       "status": "enforced",
-      "justification": "The language is unbounded; the residue is generated derivations and the T2 step is an exhaustive small-grammar model.",
+      "justification": "Exhaustive over every draw sequence of length <= 2 and every max_depth of the small grammar; larger grammars, longer derivations and the JSON-subset language stay the residue in gate G6.",
       "apis": [
         "coag.gram.Grammar",
         "coag.gram.Grammar.parse",
