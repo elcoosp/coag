@@ -38,6 +38,10 @@
 
 ### Performance
 
+- R85 re-profile on the campaign shape (4M execs, 4 workers, `MemFs`): 3.332B instructions
+  (833/exec, from 3.400B at R74). A target-stub ablation puts `BenchTarget` itself at 59% of the
+  run; the remaining 41% shows no single dominant line. See `evidence/R85.md`.
+
 - `plan_round` no longer tests energy staleness per pick: a hit bump marks the entry stale and
   lists its index, and the round refreshes those energies once before the pick loop. Release
   micro-driver instructions drop 6.18B -> 5.76B (-6.9%) over 100k rounds of batch 1024; the picks,
