@@ -14,7 +14,7 @@ namespace coag.gates
 
 priv fn g91_char(k: u64) -> str {
     if k == 0u64 { "\"" }
-    else if k == 1u64 { "\\\\" }
+    else if k == 1u64 { "\\" }
     else if k == 2u64 { "\n" }
     else if k == 3u64 { "\t" }
     else if k == 4u64 { "a" }
@@ -56,13 +56,24 @@ priv fn g91_entry(s: str) -> coag.report.Entry {
 
 test "gate G91 every hostile string of length up to two round-trips through the ledger" {
     provide { std.sys.MemFs } {
+        // The alphabet really is six single-byte characters.
+        assert g91_char(0u64).len() == 1u64
+        assert g91_char(1u64).len() == 1u64
+        assert g91_char(1u64) == "\\"
+        assert g91_char(2u64).len() == 1u64
+        assert g91_char(3u64).len() == 1u64
+        assert g91_char(4u64).len() == 1u64
+        assert g91_char(5u64).len() == 1u64
         let seen: u64 = 0u64
         let round_tripped: u64 = 0u64
         let one_line: u64 = 0u64
+        let produced: Vec<str> = []
         for n in 0..3u64 {
             let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 6u64 } else { 36u64 }
             for code in 0..count {
                 let s: str = g91_string(code, n)
+                assert s.len() == n
+                produced.push(s.clone())
                 let e: coag.report.Entry = g91_entry(s)
                 let text: str = std.json.encode(e)
                 let back: coag.report.Entry = std.json.decode<coag.report.Entry>(text)?
@@ -82,7 +93,30 @@ test "gate G91 every hostile string of length up to two round-trips through the 
         one_line = lines
         assert round_tripped == 43u64
         assert one_line == 43u64
+        // Every line decodes back to the entry that produced it, in order.
+        let decoded: u64 = 0u64
+        let at: u64 = 0u64
+        for line in file.lines() {
+            if line.trim().len() == 0u64 { continue }
+            let back: coag.report.Entry = std.json.decode<coag.report.Entry>(line)?
+            assert back.campaign == produced[at]
+            assert back.failures[0u64].token == produced[at]
+            at += 1u64
+            decoded += 1u64
+        }
+        assert decoded == 43u64
+        // No raw tab survives either.
+        let tabs: u64 = g91_byte_count(file, '\t')
+        assert tabs == 0u64
     }
+}
+
+priv fn g91_byte_count(text: str, b: u8) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..text.len() {
+        if std.text.byte(text, i) == b { n += 1u64 }
+    }
+    n
 }
 
 /// Counts the newline-terminated lines in `text`: a JSON-escaped ledger must have exactly one
