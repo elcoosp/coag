@@ -1,0 +1,96 @@
+namespace coag.gates
+
+// Gate G90 — COV-04 raised from T4 to T2: exhaustive enumeration of the VmProbe transition domain.
+//
+// COV-04: VmProbe mirrors the interpreter EdgeCoverage semantics (same slot, same saturating
+// counter, same bucket rule), the native path is declared absent and NativeProbe contributes no
+// novelty. Two bounded domains are enumerated in full:
+//   1. every transition sequence of length 0..3 over a four-transition alphabet
+//      ((0,1), (1,2), (0,1) again with a different pair (2,3), and (7,7)) = 1 + 4 + 16 + 64 = 85
+//      sequences: `touched_count` must equal the number of distinct slots the sequence touches,
+//      and a snapshot into a fresh EdgeMap must report exactly that many novel slots;
+//   2. repetition: one transition repeated n times for n in {0, 1, 2, 254, 255, 256, 300} — the
+//      touched count stays 1 for any n >= 1, a second snapshot of the same run reports no new
+//      novelty, and reset clears the run. (The saturation value of the internal counter is not
+//      observable through the public API; that stays the residue.)
+
+priv fn g90_prev(k: u64) -> u32 {
+    if k == 0u64 { 0u32 } else if k == 1u64 { 1u32 } else if k == 2u64 { 2u32 } else { 7u32 }
+}
+
+priv fn g90_next(k: u64) -> u32 {
+    if k == 0u64 { 1u32 } else if k == 1u64 { 2u32 } else if k == 2u64 { 3u32 } else { 7u32 }
+}
+
+priv fn g90_pow4(k: u64) -> u64 {
+    let out: u64 = 1u64
+    for _ in 0..k { out = out * 4u64 }
+    out
+}
+
+priv fn g90_has(v: [u32], x: u32) -> bool {
+    for i in 0..v.len() { if v[i] == x { return true } }
+    false
+}
+
+test "gate G90 every transition sequence of length up to three touches exactly its distinct slots" {
+    let seen: u64 = 0u64
+    let matched: u64 = 0u64
+    for n in 0..4u64 {
+        let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 4u64 } else if n == 2u64 { 16u64 } else { 64u64 }
+        for code in 0..count {
+            let probe = coag.cov.VmProbe.new()
+            let expected: Vec<u32> = []
+            for k in 0..n {
+                let t: u64 = (code / g90_pow4(k)) % 4u64
+                probe.record(g90_prev(t), g90_next(t))
+                let s: u32 = coag.cov.slot(g90_prev(t), g90_next(t))
+                if !g90_has(expected.view_of(), s) { expected.push(s) }
+            }
+            assert coag.cov.VmProbe.touched_count(probe) == expected.len()
+            let m = coag.cov.EdgeMap.new()
+            coag.cov.Probe.snapshot(mut probe, mut m)
+            let nov: coag.cov.Novelty = m.finish()
+            assert coag.cov.Novelty.count(nov) == expected.len()
+            if coag.cov.Novelty.count(nov) == expected.len() { matched += 1u64 }
+            seen += 1u64
+        }
+    }
+    assert seen == 85u64
+    assert matched == 85u64
+}
+
+priv fn g90_repeat(n: u64) -> u64 {
+    let probe = coag.cov.VmProbe.new()
+    for _ in 0..n { probe.record(3u32, 4u32) }
+    let m = coag.cov.EdgeMap.new()
+    coag.cov.Probe.snapshot(mut probe, mut m)
+    let first: coag.cov.Novelty = m.finish()
+    let first_n: u64 = coag.cov.Novelty.count(first)
+    // A second snapshot of the same run offers nothing new.
+    coag.cov.Probe.snapshot(mut probe, mut m)
+    let second: coag.cov.Novelty = m.finish()
+    let second_n: u64 = coag.cov.Novelty.count(second)
+    probe.reset()
+    assert coag.cov.VmProbe.touched_count(probe) == 0u64
+    first_n * 10u64 + second_n
+}
+
+test "gate G90 a repeated transition touches one slot and a second snapshot adds no novelty" {
+    let ns: Vec<u64> = [0u64, 1u64, 2u64, 254u64, 255u64, 256u64, 300u64]
+    let checked: u64 = 0u64
+    for i in 0..ns.len() {
+        let n: u64 = ns[i]
+        let packed: u64 = g90_repeat(n)
+        let first_n: u64 = packed / 10u64
+        let second_n: u64 = packed % 10u64
+        assert second_n == 0u64
+        if n == 0u64 {
+            assert first_n == 0u64
+        } else {
+            assert first_n == 1u64
+        }
+        checked += 1u64
+    }
+    assert checked == 7u64
+}

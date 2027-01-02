@@ -284,7 +284,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 11 T2, 29 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 12 T2, 28 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -320,7 +320,7 @@ match.
 | COV-01 | edge map ABI constants 65536 | T0 | T0 |
 | COV-02 | `bucket`/`slot` golden parity with upstream | T4 | T4 |
 | COV-03 | `EdgeMap` lifecycle deterministic and bounded | T4 | T2 |
-| COV-04 | `VmProbe` golden parity, native absent | T4 | T4 |
+| COV-04 | `VmProbe` golden parity, native absent | T2 | T2 |
 | COV-05 | differential engine tuple and divergence detection | T2 | T2 |
 | FIT-01 | seeded selection reproducible | T4 | T2 |
 | FIT-02 | energy formula matches oracle, mutants caught | T2 | T2 |

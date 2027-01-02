@@ -56,6 +56,10 @@
   of length 0..2 over the five-name alphabet (31 tuples) and asserts each is compared or refused
   as an invalid spec, plus `engine_mode` over the same alphabet and the planted divergence as
   Violated on the two-engine tuple. Registry distribution is now 7 T0 / 11 T2 / 29 T4.
+- Invariant COV-04 raised from T4 to T2 (target also T2): gate G90 enumerates every transition
+  sequence of length 0..3 over a four-transition alphabet (85 sequences) plus one transition
+  repeated 0..300 times, asserting the touched count, the snapshot novelty and `reset`. Registry
+  distribution is now 7 T0 / 12 T2 / 28 T4.
 - `docs/STATUS.md` now states the real lint result (exit 0 with one pre-existing `Ctx` advice).
 
 - `plan_round` no longer tests energy staleness per pick: a hit bump marks the entry stale and

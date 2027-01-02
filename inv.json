@@ -465,11 +465,11 @@
     {
       "id": "COV-04",
       "statement": "VmProbe mirrors the interpreter EdgeCoverage semantics on the recorded corpus; the native path is declared absent (native_available() == false) and NativeProbe contributes no novelty.",
-      "tier": "T4",
-      "target": "T4",
-      "mechanism": "golden VmProbe Novelty plus availability assertion",
-      "artifact": "gates/g4.blood",
-      "gate": "G4",
+      "tier": "T2",
+      "target": "T2",
+      "mechanism": "bounded exhaustive transition enumeration (gate G90): every transition sequence of length 0..3 over a four-transition alphabet = 85 sequences, each asserted to give a touched count equal to the number of distinct slots and the same number of novel slots from a fresh EdgeMap snapshot, plus one transition repeated 0..300 times (touched count 1 for any n >= 1, no second novelty, reset clears the run); the golden VmProbe Novelty vector and the native-unavailable / NativeProbe-no-novelty assertions stay in gate G4",
+      "artifact": "gates/g90.blood",
+      "gate": "G90",
       "status": "enforced",
       "justification": "The reference is the upstream VM interpreter and the native path is deferred upstream; the golden corpus against that external oracle is the justified residue.",
       "apis": [
