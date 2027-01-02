@@ -14,6 +14,11 @@
 
 ### Changed
 
+- Invariant COR-10 added at T0: `fits_widths` now also rejects a span whose `len_slot` or
+  `start` exceeds u32, so the `WidthOk` witness covers the span fields `write_cog1` narrows and a
+  span field can no longer encode truncated (gate G118). Registry is 48 invariants:
+  11 T0 / 32 T2 / 5 T4.
+
 - Invariant COR-09 raised from T2 to T0: COG1 count widths are enforced by a `WidthOk` witness
   (ADR-029) — `Record.checked` is the only constructor, the private `write_cog1` is the only
   place a count is narrowed, and every public encoder path reaches it through `encode_into`.

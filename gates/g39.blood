@@ -198,7 +198,7 @@ test "gate G39 the invariant registry parses with non-empty rows, valid tiers, t
         }
         assert t0 + t1 + t2 + t3 + t4 == reg.invariants.len()
         assert t4 == t4_justified
-        assert reg.invariants.len() == 47u64
+        assert reg.invariants.len() == 48u64
     }
 }
 
@@ -250,7 +250,7 @@ test "gate G39 every invariant's gate and artifact exist in the tree and the SPE
             assert artifact.len() > 0u64
             assert std.text.contains(spec, inv.id)
         }
-        assert std.text.contains(spec, "Registry: 47 invariants (10 T0, 32 T2, 5 T4, 0 T1/T3)")
+        assert std.text.contains(spec, "Registry: 48 invariants (11 T0, 32 T2, 5 T4, 0 T1/T3)")
     }
 }
 

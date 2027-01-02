@@ -30,7 +30,7 @@
       "statement": "Every COG1 encoder path refuses an out-of-width record with Error.Corrupt and writes nothing: encode, encode_into, record_id and Store.put share the single fits_widths predicate, so no count is ever silently truncated.",
       "tier": "T0",
       "target": "T0",
-      "mechanism": "typed witness on the private COG1 writer (gate G117, ADR-029): `coag.corpus.WidthOk` has a private field and one constructor, `coag.corpus.Record.checked`, which fails Error.Corrupt past a wire width; the private `write_cog1(r: view Record, ok: WidthOk, mut out)` is the only place in `corpus/corpus.blood` that narrows a count (`to_u32` for draws, `to_u16` for spans/tags/edges) and every public encoder path reaches it only through `encode_into`. Gate G117 pins the source structure and the boundary (65536 spans/tags/edges have no witness and write nothing, 65535 do); gate G88 keeps the 128-record boundary enumeration and gate G76 the write-nothing pins: spans, tags and edges each take one of {0, 1, 65535, 65536} entries and draws one of {0, 1}, so 128 records cover every combination of in-width and over-width u16 counts; each asserts fits_widths is true exactly when no count is past its width, encode succeeds exactly for the fitting records and fails Error.Corrupt otherwise, and a fitting record round-trips with its counts intact. Gate G76 keeps the write-nothing/no-store-growth assertions on the refusal path",
+      "mechanism": "typed witness on the private COG1 writer (gate G117, ADR-029): `coag.corpus.WidthOk` has a private field and one constructor, `coag.corpus.Record.checked`, which fails Error.Corrupt past a wire width; the private `write_cog1(r: view Record, ok: WidthOk, mut out)` is the only place in `corpus/corpus.blood` that narrows a count (`to_u32` for draws, `to_u16` for spans/tags/edges) and every public encoder path reaches it only through `encode_into`. Gate G117 pins the source structure and the boundary (65536 spans/tags/edges have no witness and write nothing, 65535 do); gate G88 keeps the 128-record boundary enumeration over {0, 1, 65535, 65536} counts and gate G76 the write-nothing/no-store-growth pins on the refusal path.",
       "artifact": "gates/g117.blood",
       "gate": "G117",
       "status": "enforced",
@@ -43,6 +43,24 @@
         "coag.corpus.encode_into",
         "coag.corpus.record_id",
         "coag.corpus.Store.put"
+      ]
+    },
+    {
+      "id": "COR-10",
+      "statement": "A span's len_slot and start are bounded by the same COG1 width witness as the record counts: fits_widths rejects a span field past u32, so Record.checked fails Error.Corrupt and no encoder path can truncate a span field.",
+      "tier": "T0",
+      "target": "T0",
+      "mechanism": "the single fits_widths predicate (gate G118) also walks the spans and rejects any len_slot or start past u32::MAX; Record.checked therefore yields no WidthOk witness, and write_cog1 (the only narrowing site) is unreachable. Gate G118 pins the boundary both ways: u32::MAX + 1 on len_slot or start gives fits_widths false, no witness, and encode_into failing Error.Corrupt with the buffer untouched, while u32::MAX fits and yields a witness, and an in-range span record round-trips COG1 byte-identically",
+      "artifact": "gates/g118.blood",
+      "gate": "G118",
+      "status": "enforced",
+      "justification": "By construction: the narrowing casts are reachable only with a WidthOk witness, and the witness now covers the span fields as well as the counts.",
+      "apis": [
+        "coag.corpus.fits_widths",
+        "coag.corpus.Record.checked",
+        "coag.corpus.WidthOk",
+        "coag.corpus.encode",
+        "coag.corpus.encode_into"
       ]
     },
     {

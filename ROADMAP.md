@@ -752,7 +752,7 @@ and lock the doctrine into `AGENTS.md`.
 **Gate G39** — `blood test -k 'gate G39'`: the registry parses, covers every public `pub` declaration
 in the library sources, every T4 row carries a justification, no tier is above its target, every
 invariant's gate and artifact exist in the tree, and the registry agrees with `SPEC.md` (47
-invariants, 10 T0, 32 T2, 5 T4 at R117 — the live numbers are `inv.json` and the gate's own
+invariants, 11 T0, 32 T2, 5 T4 at R118 — the live numbers are `inv.json` and the gate's own
 assertions; `evidence/G39.md` is the R39 snapshot and is marked as such).
 
 ## R40 — recover the `coag.fit.next` scan throughput cost

@@ -108,17 +108,21 @@ pub fn coag.corpus.record_id(r: Record) -> Id fails { Error } {
     coag.corpus.id_of(bytes.view_of())
 }
 
-/// Whether every count in `r` fits its COG1 field width (draws in u32, spans/tags/edges in u16).
+/// Whether every count in `r` fits its COG1 field width (draws in u32, spans/tags/edges in u16)
+/// and every span's `len_slot` and `start` fit the u32 span fields the writer narrows them to.
 pub fn coag.corpus.fits_widths(r: view Record) -> bool {
-    r.draws.len() <= std.u32.MAX.to_u64()
-        && r.spans.len() <= 65535u64
-        && r.tags.len() <= 65535u64
-        && r.edges.len() <= 65535u64
+    if r.draws.len() > std.u32.MAX.to_u64() { return false }
+    if r.spans.len() > 65535u64 || r.tags.len() > 65535u64 || r.edges.len() > 65535u64 { return false }
+    for i in 0..r.spans.len() {
+        let s: std.tape.Span = r.spans[i]
+        if s.len_slot > std.u32.MAX.to_u64() || s.start > std.u32.MAX.to_u64() { return false }
+    }
+    true
 }
 
 /// Encodes `r` into a fresh COG1 record buffer: fixed 16-byte header plus the canonical body.
-/// Fails closed with `Error.Corrupt` when a count exceeds its COG1 field width instead of
-/// truncating the count and writing a record that decodes to something else.
+/// Fails closed with `Error.Corrupt` when a count or a span field exceeds its COG1 field width
+/// instead of truncating it and writing a record that decodes to something else.
 pub fn coag.corpus.encode(r: Record) -> Vec<u8> fails { Error } {
     let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64 + r.draws.len() * 8u64 + r.edges.len() * 5u64 + r.tags.len() * 8u64 + r.spans.len() * 8u64)
     let _: u64 = coag.corpus.encode_into(r, mut out)?

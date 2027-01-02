@@ -1,0 +1,82 @@
+namespace coag.gates
+
+// Gate G118 — COR-10: a span's `len_slot` and `start` are bounded at the same COG1 width witness
+// as the counts, so a span field past u32 can no longer encode silently truncated.
+//
+// Domain A: a record whose span `len_slot` or `start` is u32::MAX + 1 does not fit (`fits_widths`
+// false), has no witness (`Record.checked` fails Error.Corrupt) and `encode_into` refuses it
+// writing nothing; the same spans at u32::MAX do fit and yield a witness.
+// Domain B: a normal record with in-range spans still round-trips COG1 byte-identically.
+
+priv fn g118_record(len_slot: u64, start: u64) -> coag.corpus.Record {
+    let ss: Vec<std.tape.Span> = [std.tape.Span { len_slot: len_slot, start: start, end: start }]
+    coag.corpus.Record {
+        draws: [7u64, 9u64],
+        spans: ss,
+        tags: [],
+        edges: [],
+        failure: 0u64,
+        energy: 0u32,
+        exec_ns: 0u64,
+    }
+}
+
+test "gate G118 a span field past u32 has no witness and the encoder writes nothing" {
+    let over: u64 = std.u32.MAX.to_u64() + 1u64
+    let at_max: u64 = std.u32.MAX.to_u64()
+    let refused: u64 = 0u64
+    let accepted: u64 = 0u64
+    for slot in 0..2u64 {
+        let ls: u64 = if slot == 0u64 { over } else { 0u64 }
+        let st: u64 = if slot == 1u64 { over } else { 0u64 }
+        let wide: coag.corpus.Record = g118_record(ls, st)
+        assert !coag.corpus.fits_widths(wide)
+        let no_witness: bool = try {
+            let _: coag.corpus.WidthOk = coag.corpus.Record.checked(wide)?
+            false
+        } catch {
+            coag.corpus.Error.Corrupt { .. } => true,
+            coag.corpus.Error.Full => false,
+            coag.corpus.Error.NotFound => false,
+            coag.corpus.Error.Closed => false,
+            coag.corpus.Error.Io { .. } => false,
+        }
+        assert no_witness
+        let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+        let no_write: bool = try {
+            let _: u64 = coag.corpus.encode_into(wide, mut buf)?
+            false
+        } catch {
+            coag.corpus.Error.Corrupt { .. } => true,
+            coag.corpus.Error.Full => false,
+            coag.corpus.Error.NotFound => false,
+            coag.corpus.Error.Closed => false,
+            coag.corpus.Error.Io { .. } => false,
+        }
+        assert no_write
+        assert buf.len() == 0u64
+        refused += 1u64
+        let fls: u64 = if slot == 0u64 { at_max } else { 0u64 }
+        let fst: u64 = if slot == 1u64 { at_max } else { 0u64 }
+        let fit: coag.corpus.Record = g118_record(fls, fst)
+        assert coag.corpus.fits_widths(fit)
+        let _ok: coag.corpus.WidthOk = coag.corpus.Record.checked(fit)?
+        accepted += 1u64
+    }
+    assert refused == 2u64
+    assert accepted == 2u64
+    let _ = dbg("G118 domain A refused=${refused} accepted=${accepted}")
+}
+
+test "gate G118 an in-range span record still round-trips COG1 byte-identically" {
+    let r: coag.corpus.Record = g118_record(2u64, 1u64)
+    assert coag.corpus.fits_widths(r)
+    let enc: Vec<u8> = coag.corpus.encode(r)?
+    let back: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
+    let again: Vec<u8> = coag.corpus.encode(back)?
+    assert again == enc
+    assert back.spans.len() == 1u64
+    assert back.spans[0u64].len_slot == 2u64
+    assert back.spans[0u64].start == 1u64
+    let _ = dbg("G118 domain B round-trip bytes=${enc.len()}")
+}

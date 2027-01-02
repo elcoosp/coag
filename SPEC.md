@@ -77,7 +77,9 @@ kinds `1` and `3` remain reserved wire values.
   `encode`, `encode_into`, `record_id` and `Store.put` all refuse an out-of-width record with
   `Error.Corrupt { at: 0, why: "record exceeds COG1 field width" }`; `encode_into` writes no byte on
   refusal, so a truncated count is never written (R76, closing audit finding F-01).
-  `coag.corpus.fits_widths(r)` is the single predicate every path checks.
+  `coag.corpus.fits_widths(r)` is the single predicate every path checks; it also requires every
+  span's `len_slot` and `start` to fit the u32 span fields (COR-10, gate G118), so the writer
+  never truncates a span field either.
 - Accepted non-canonical inputs (frozen as known holes, see `PROOF_HOLES.md`): `decode` ignores the
   `kind` and `flags` bytes and does not require `tags`/`edges` to be sorted; `encode` does not sort them
   either. Only the encoder's own output is canonical.
@@ -291,7 +293,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (10 T0, 32 T2, 5 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 48 invariants (11 T0, 32 T2, 5 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -311,6 +313,7 @@ match.
 | COR-07 | `encode_into` zero-allocation | T0 | T0 |
 | COR-08 | regress line `bt1_` from `replay_token` | T2 | T2 |
 | COR-09 | COG1 encoders refuse an out-of-width record | T0 | T0 |
+| COR-10 | span len_slot/start bounded by the same width witness | T0 | T0 |
 | CAM-01 | typed `Target` + `Proof` as only verdict | T0 | T0 |
 | CAM-02 | serial strict replay reproduces `FailureId` | T2 | T2 |
 | CAM-03 | same seed → same failures at any worker count | T2 | T2 |
