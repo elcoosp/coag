@@ -101,22 +101,21 @@ priv fn g104_grid(which: u64) -> (u64, u64) {
             depth: 2u32,
             mode: if dpor { coag.sched.Mode.Dpor } else { coag.sched.Mode.Pct },
         }
+        let cell = coag.sched.Cell.new<u64>(0u64)
+        let lk = coag.sched.Lock.new()
+        let ch = coag.sched.Chan.new<u64>(2u64)
         let seen: u64 = 0u64
         let _stats: coag.sched.Dpor = coag.sched.explore(plan,
             |s: coag.sched.Sched| -> Vec<verify.Call<IncOp104>> {
                 let s1 = s
                 let s2 = s
                 if which == 0u64 {
-                    let cell = coag.sched.Cell.new<u64>(0u64)
-                    let lk = coag.sched.Lock.new()
                     let _t1 = s.fork(|| -> () { g104_lock_worker(s1, lk, mut cell, 0u64) })
                     let _t2 = s.fork(|| -> () { g104_lock_worker(s2, lk, mut cell, 0u64) })
                 } else if which == 1u64 {
-                    let cell = coag.sched.Cell.new<u64>(0u64)
                     let _t1 = s.fork(|| -> () { g104_cell_worker(s1, mut cell) })
                     let _t2 = s.fork(|| -> () { g104_cell_worker(s2, mut cell) })
                 } else {
-                    let ch = coag.sched.Chan.new<u64>(2u64)
                     let _t1 = s.fork(|| -> () { g104_chan_worker(s1, mut ch) })
                     let _t2 = s.fork(|| -> () { g104_chan_worker(s2, mut ch) })
                 }
@@ -137,20 +136,7 @@ priv fn g104_grid(which: u64) -> (u64, u64) {
                 if whole {
                     let v: u8 = g104_verdict(calls.clone())
                     if v == 0u8 { decided += 1u64 }
-                    if v == 1u8 {
-                    violated += 1u64
-                    decided += 1u64
-                    if which == 0u64 && violated < 4u64 {
-                        let tx: str = ""
-                        for ci in 0..calls.len() {
-                            match calls[ci].op {
-                                IncOp104.Inc { got } => { tx = "${tx} g${got}" }
-                                IncOp104.Send { ok } => { tx = "${tx} s" }
-                            }
-                        }
-                        let _ = dbg("g104 lock violated calls=${calls.len()}${tx}")
-                    }
-                }
+                    if v == 1u8 { violated += 1u64; decided += 1u64 }
                 }
                 seen += 1u64
                 seen < 16u64

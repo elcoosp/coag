@@ -68,6 +68,11 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant SCH-05 raised from T4 to T2: gate G104 runs one two-worker body per owned primitive
+  (Lock mutual-exclusion increment, unlocked Cell increment, two sends into a capacity-2 Chan)
+  over steps {64,128} x mode {Pct, Dpor}, deciding every complete history with the
+  linearizability oracle: Lock and Chan never violated, the unlocked Cell lost update violated at
+  least once. Registry distribution is now 7 T0 / 26 T2 / 14 T4.
 - Invariant SCH-04 raised from T4 to T2: gate G103 runs the KV lost-update race campaign over
   seed {0,1} x budget {1,2,8} x mode {Pct, Dpor} (12 campaigns, each twice), asserting the counter
   bounds, deduplicated witness list sorted by FailureId, identical repeat run and `race_replay`
