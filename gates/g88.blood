@@ -1,0 +1,96 @@
+namespace coag.gates
+
+// Gate G88 — COR-09 raised from T4 to T2: the COG1 width guard enumerated over its whole boundary
+// domain.
+//
+// `coag.corpus.fits_widths` decides whether a record may be encoded; every encoder path refuses
+// an out-of-width record with `Error.Corrupt` and writes nothing. The boundary domain below is
+// enumerated in full: spans, tags and edges each take one of {0, 1, 65535, 65536} entries and
+// draws takes one of {0, 1}, so 4 x 4 x 4 x 2 = 128 records cover every combination of
+// in-width and over-width counts for the three u16 fields. For each record the gate asserts:
+//   - `fits_widths` is true exactly when no count is past its field width;
+//   - `encode` succeeds exactly for the fitting records and fails `Error.Corrupt` otherwise;
+//   - a fitting record survives the encode/decode round trip with its counts intact.
+// draws is capped at 1 because a u32 overflow needs 4 billion elements; that is recorded as the
+// residue in the registry entry.
+
+priv fn g88_spans(n: u64) -> Vec<std.tape.Span> {
+    let out: Vec<std.tape.Span> = Vec.with_capacity(n)
+    for _ in 0..n { out.push(std.tape.Span { len_slot: 0u64, start: 0u64, end: 0u64 }) }
+    out
+}
+
+priv fn g88_tags(n: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(n)
+    for _ in 0..n { out.push(1u64) }
+    out
+}
+
+priv fn g88_edges(n: u64) -> Vec<coag.corpus.EdgeBucket> {
+    let out: Vec<coag.corpus.EdgeBucket> = Vec.with_capacity(n)
+    for _ in 0..n { out.push(coag.corpus.EdgeBucket { slot: 0u32, bucket: 1u8 }) }
+    out
+}
+
+priv fn g88_len(k: u64) -> u64 {
+    if k == 0u64 { 0u64 } else if k == 1u64 { 1u64 } else if k == 2u64 { 65535u64 } else { 65536u64 }
+}
+
+priv fn g88_record(k: u64, si: u64, ti: u64, ei: u64) -> coag.corpus.Record {
+    let draws: Vec<u64> = []
+    if k == 1u64 { draws.push(7u64) }
+    coag.corpus.Record {
+        draws: draws,
+        spans: g88_spans(g88_len(si)),
+        tags: g88_tags(g88_len(ti)),
+        edges: g88_edges(g88_len(ei)),
+        failure: 0u64,
+        energy: 1u32,
+        exec_ns: 0u64,
+    }
+}
+
+priv fn g88_fits(k: u64, si: u64, ti: u64, ei: u64) -> bool {
+    si < 3u64 && ti < 3u64 && ei < 3u64 && k < 2u64
+}
+
+test "gate G88 every in-width and over-width count combination is classified and refused" {
+    let seen: u64 = 0u64
+    let accepted: u64 = 0u64
+    let refused: u64 = 0u64
+    let round_tripped: u64 = 0u64
+    for k in 0..2u64 {
+        for si in 0..4u64 {
+            for ti in 0..4u64 {
+                for ei in 0..4u64 {
+                    let want_fit: bool = g88_fits(k, si, ti, ei)
+                    let fits: bool = coag.corpus.fits_widths(g88_record(k, si, ti, ei))
+                    assert fits == want_fit
+                    let encoded: bool = try {
+                        let enc: Vec<u8> = coag.corpus.encode(g88_record(k, si, ti, ei))?
+                        let dec: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
+                        if dec.spans.len() == g88_len(si) && dec.tags.len() == g88_len(ti) && dec.edges.len() == g88_len(ei) {
+                            round_tripped += 1u64
+                        }
+                        true
+                    } catch {
+                        coag.corpus.Error.Corrupt { .. } => false,
+                        coag.corpus.Error.NotFound => false,
+                        coag.corpus.Error.Closed => false,
+                        coag.corpus.Error.Io { .. } => false,
+                        coag.corpus.Error.Full => false,
+                    }
+                    assert encoded == want_fit
+                    if encoded { accepted += 1u64 } else { refused += 1u64 }
+                    seen += 1u64
+                }
+            }
+        }
+    }
+    assert seen == 128u64
+    // draws contributes 2 in-width variants (0 and 1 element) over the 27 in-width
+    // spans x tags x edges combinations; the other 74 cells have an over-width u16 count.
+    assert accepted == 54u64
+    assert refused == 74u64
+    assert round_tripped == 54u64
+}

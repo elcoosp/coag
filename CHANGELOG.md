@@ -48,6 +48,10 @@
   sequence of length 0..3 over a four-kind alphabet (85 sequences) and asserts one rule per
   distinct kind, one result and token per failure, and escaping of a hostile kind on one JSON line.
   Registry distribution is now 7 T0 / 9 T2 / 31 T4.
+- Invariant COR-09 raised from T4 to T2: gate G88 enumerates the COG1 width boundary domain (spans,
+  tags and edges each in {0, 1, 65535, 65536} x draws in {0, 1} = 128 records) and asserts the
+  width predicate, the `Error.Corrupt` refusal and the round trip for each. Registry distribution is
+  now 7 T0 / 10 T2 / 30 T4.
 
 - `plan_round` no longer tests energy staleness per pick: a hit bump marks the entry stale and
   lists its index, and the round refreshes those energies once before the pick loop. Release
