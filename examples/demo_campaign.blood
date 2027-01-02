@@ -55,7 +55,7 @@ pub struct DemoParserTarget {}
 
 impl coag.campaign.Target for DemoParserTarget {
     fn name() -> str { DEMO_SUITE }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let input: Vec<u8> = demo_draw_input(mut tape)
         let ref_ok: bool = demo_json_number_ok(input.view_of())
         let parser_ok: bool = demo_parser_accepts(input.view_of())
@@ -127,7 +127,7 @@ pub struct DemoSighting {
 }
 
 priv fn demo_feed(mut tape: std.Tape) -> Option<coag.campaign.Failure> {
-    let ctx: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: 0u64, seed: 0u64 }
+    let ctx: coag.campaign.Context = coag.campaign.Context { worker: 0u64, iteration: 0u64, seed: 0u64 }
     let cov: coag.campaign.Coverage = DemoParserTarget.run(mut tape, mut ctx)
     cov.failure
 }

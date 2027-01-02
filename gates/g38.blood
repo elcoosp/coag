@@ -30,7 +30,7 @@ priv struct G38Narrow {}
 
 impl coag.campaign.Target for G38Narrow {
     fn name() -> str { "g38-narrow" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 9u64)
         let b: u64 = tape.uint_span(0u64, 9u64)
         if a == 7u64 && b == 3u64 {
@@ -80,7 +80,7 @@ test "gate G38 demo sighting bt1 token round-trips to the same input bytes and F
                         _ => assert false,
                     }
                     let tape: std.Tape = std.Tape.replaying_strict(rp.draws)
-                    let ctx: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: 0u64, seed: rp.seed }
+                    let ctx: coag.campaign.Context = coag.campaign.Context { worker: 0u64, iteration: 0u64, seed: rp.seed }
                     let cov: coag.campaign.Coverage = coag.examples.DemoParserTarget.run(mut tape, mut ctx)
                     assert std.tape.check_exact(tape) is .None
                     match cov.failure {
@@ -124,7 +124,7 @@ test "gate G38 run_example and narrow-width witnesses round-trip with zero drift
                     }
                     assert out_of_width > 0u64
                     let bad: std.Tape = std.Tape.replaying_strict([10u64, 0u64])
-                    let bctx: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: 0u64, seed: 0u64 }
+                    let bctx: coag.campaign.Context = coag.campaign.Context { worker: 0u64, iteration: 0u64, seed: 0u64 }
                     let _ = G38Narrow.run(mut bad, mut bctx)
                     assert std.tape.check_exact(bad) is .Some { .. }
 

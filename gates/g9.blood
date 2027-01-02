@@ -21,7 +21,7 @@ priv fn g9_classes(draws: [u64]) -> Vec<u64> {
 priv struct G9Target {}
 impl coag.campaign.Target for G9Target {
     fn name() -> str { "g9-fixture" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let b: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let c: u64 = tape.uint_span(0u64, 15u64)
@@ -48,7 +48,7 @@ impl coag.campaign.Target for G9Target {
 priv struct G9CovTarget {}
 impl coag.campaign.Target for G9CovTarget {
     fn name() -> str { "g9-cov" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let b: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let c: u64 = tape.uint_span(0u64, 15u64)

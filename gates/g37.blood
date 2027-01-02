@@ -140,7 +140,7 @@ test "gate G37 adaptive ramp recovers early novel edges and keeps steady-state t
 priv struct G37Target {}
 impl coag.campaign.Target for G37Target {
     fn name() -> str { "gate-g37" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 7u64)
         let b: u64 = tape.uint_span(0u64, 7u64)
         if a == b {

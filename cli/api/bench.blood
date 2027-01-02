@@ -102,7 +102,7 @@ pub struct coag.cli.api.BenchTarget {}
 
 impl coag.campaign.Target for BenchTarget {
     fn name() -> str { "bench-json" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let input: Vec<u8> = bench_draw_input(mut tape)
         let edges: Vec<coag.corpus.EdgeBucket> = bench_edges(input.view_of())
         if !coag.cli.api.bench_json_ok(input.view_of()) {
@@ -118,7 +118,7 @@ impl coag.campaign.Target for BenchTarget {
         }
         coag.campaign.Coverage.hit(edges)
     }
-    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Context, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         coag.cli.api.bench_draw_into(mut tape, mut pool.scratch)
         coag.cli.api.bench_edges_into(pool.scratch.view_of(), mut pool.edges)
         if !coag.cli.api.bench_json_ok(pool.scratch.view_of()) {
@@ -133,7 +133,7 @@ impl coag.campaign.Target for BenchTarget {
         coag.campaign.PooledCoverage { rejected: false }
     }
     fn fast_tape() -> bool { true }
-    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let input: Vec<u8> = []
         coag.cli.api.bench_draw_into_fast(mut tape, mut input)
         let edges: Vec<coag.corpus.EdgeBucket> = bench_edges(input.view_of())
@@ -150,7 +150,7 @@ impl coag.campaign.Target for BenchTarget {
         }
         coag.campaign.Coverage.hit(edges)
     }
-    fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+    fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Context, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         coag.cli.api.bench_draw_into_fast(mut tape, mut pool.scratch)
         coag.cli.api.bench_edges_into(pool.scratch.view_of(), mut pool.edges)
         if !coag.cli.api.bench_json_ok(pool.scratch.view_of()) {

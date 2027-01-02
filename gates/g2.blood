@@ -43,7 +43,7 @@ priv fn g2_burn(x: u64, rounds: u64) -> u64 {
 priv struct G2Cpu {}
 impl coag.campaign.Target for G2Cpu {
     fn name() -> str { "g2-cpu" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let y: u64 = g2_burn(ctx.seed ^ (ctx.worker << 32u64) ^ ctx.iteration, G2_ROUNDS)
         let _ = std.u64.black_box(y)
         coag.campaign.Coverage.pass()
@@ -55,7 +55,7 @@ impl coag.campaign.Target for G2Cpu {
 priv struct G2Fail {}
 impl coag.campaign.Target for G2Fail {
     fn name() -> str { "g2-fail" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 7u64)
         let b: u64 = tape.uint_span(0u64, 7u64)
         let c: u64 = tape.uint_span(0u64, 1000u64)
@@ -73,7 +73,7 @@ impl coag.campaign.Target for G2Fail {
 priv struct G2AlwaysFail {}
 impl coag.campaign.Target for G2AlwaysFail {
     fn name() -> str { "g2-always-fail" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let id: verify.FailureId = verify.FailureId.in_suite("coag.gates", "g2_always_fail", verify.FailureKind.Custom("always"))
         coag.campaign.Coverage.fail(id, "every execution fails")
     }
@@ -84,7 +84,7 @@ impl coag.campaign.Target for G2AlwaysFail {
 priv struct G2Pass {}
 impl coag.campaign.Target for G2Pass {
     fn name() -> str { "g2-pass" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         coag.campaign.Coverage.pass()
     }
 }

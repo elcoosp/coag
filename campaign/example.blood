@@ -16,7 +16,7 @@ priv fn example_classes(a: u64, b: u64) -> Vec<u64> {
 
 impl Target for ExampleTarget {
     fn name() -> str { "coag-example" }
-    fn run(mut tape: std.Tape, mut ctx: Ctx) -> Coverage {
+    fn run(mut tape: std.Tape, mut ctx: Context) -> Coverage {
         let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let b: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let cs: Vec<u64> = coag.campaign.example_classes(a, b)

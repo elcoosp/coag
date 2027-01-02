@@ -27,7 +27,7 @@ pub struct SimFaultTarget {}
 impl coag.campaign.Target for SimFaultTarget {
     fn name() -> str { "example-sim" }
     fn sim_host() -> bool { true }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk, std.sim.SimEnvStore, std.sim.SimHost } {
             coag.campaign.sim_host_enter(move tape)
             let step: u64 = std.sim.TapeCtrl.uint_span(0u64, 7u64)

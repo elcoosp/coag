@@ -74,7 +74,7 @@ priv fn g73_fail_id() -> verify.FailureId {
 priv struct G73ShapeFast {}
 impl coag.campaign.Target for G73ShapeFast {
     fn name() -> str { "g73-shape" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let edges: Vec<coag.corpus.EdgeBucket> = []
         let rej: bool = coag.gates.g73_shape_edges<std.Tape>(mut tape, ctx.iteration, mut edges)
         if coag.gates.g73_hit<std.Tape>(mut tape) {
@@ -82,7 +82,7 @@ impl coag.campaign.Target for G73ShapeFast {
         }
         coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
     }
-    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Context, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let rej: bool = coag.gates.g73_shape_edges<std.Tape>(mut tape, ctx.iteration, mut pool.edges)
         if coag.gates.g73_hit<std.Tape>(mut tape) {
             pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g73_fail_id(), detail: "g73 hit" })
@@ -92,7 +92,7 @@ impl coag.campaign.Target for G73ShapeFast {
         coag.campaign.PooledCoverage { rejected: rej }
     }
     fn fast_tape() -> bool { true }
-    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let edges: Vec<coag.corpus.EdgeBucket> = []
         let rej: bool = coag.gates.g73_shape_edges<coag.tape.Tape>(mut tape, ctx.iteration, mut edges)
         if coag.gates.g73_hit<coag.tape.Tape>(mut tape) {
@@ -100,7 +100,7 @@ impl coag.campaign.Target for G73ShapeFast {
         }
         coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
     }
-    fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+    fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Context, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let rej: bool = coag.gates.g73_shape_edges<coag.tape.Tape>(mut tape, ctx.iteration, mut pool.edges)
         if coag.gates.g73_hit<coag.tape.Tape>(mut tape) {
             pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g73_fail_id(), detail: "g73 hit" })
@@ -115,7 +115,7 @@ impl coag.campaign.Target for G73ShapeFast {
 priv struct G73ShapeStd {}
 impl coag.campaign.Target for G73ShapeStd {
     fn name() -> str { "g73-shape" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let edges: Vec<coag.corpus.EdgeBucket> = []
         let rej: bool = coag.gates.g73_shape_edges<std.Tape>(mut tape, ctx.iteration, mut edges)
         if coag.gates.g73_hit<std.Tape>(mut tape) {
@@ -123,7 +123,7 @@ impl coag.campaign.Target for G73ShapeStd {
         }
         coag.campaign.Coverage { edges: edges, failure: Option.None, rejected: rej }
     }
-    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Context, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let rej: bool = coag.gates.g73_shape_edges<std.Tape>(mut tape, ctx.iteration, mut pool.edges)
         if coag.gates.g73_hit<std.Tape>(mut tape) {
             pool.failure = Option.Some(coag.campaign.Failure { id: coag.gates.g73_fail_id(), detail: "g73 hit" })
@@ -220,7 +220,7 @@ test "gate G73 fold merge matches the serial campaign across every edge shape at
                         let w_draws: Vec<u64> = f8.failures[wi].draws.clone()
                         assert std.text.starts_with(w_token, "bt1_")
                         let st: std.Tape = std.Tape.replaying_strict(w_draws)
-                        let sc: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: w_iter, seed: w_seed }
+                        let sc: coag.campaign.Context = coag.campaign.Context { worker: 0u64, iteration: w_iter, seed: w_seed }
                         let scov: coag.campaign.Coverage = coag.gates.G73ShapeStd.run(mut st, mut sc)
                         match scov.failure {
                             .Some(f) => assert f.id == w_id,

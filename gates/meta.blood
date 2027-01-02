@@ -54,7 +54,7 @@ priv fn m2_match(a: [coag.campaign.Witness], b: [coag.campaign.Witness]) -> bool
 priv struct M2Target {}
 impl coag.campaign.Target for M2Target {
     fn name() -> str { "meta-m2" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 7u64)
         let b: u64 = tape.uint_span(0u64, 7u64)
         if a == 3u64 && b == 5u64 {
@@ -135,7 +135,7 @@ priv fn m4_record() -> coag.corpus.Record {
 priv struct M5Target {}
 impl coag.campaign.Target for M5Target {
     fn name() -> str { "meta-m5" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 7u64)
         let b: u64 = tape.uint_span(0u64, 7u64)
         let c: u64 = tape.uint_span(0u64, 63u64)

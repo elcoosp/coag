@@ -22,7 +22,7 @@ priv struct G110Narrow {}
 
 impl coag.campaign.Target for G110Narrow {
     fn name() -> str { "g110-narrow" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 1u64)
         let b: u64 = tape.uint_span(0u64, 3u64)
         if a == 0u64 && b == 0u64 {
@@ -42,7 +42,7 @@ priv struct G110Outcome {
 /// The direct strict run of one draw vector: its drift flag and whether it failed at all.
 priv fn g110_direct(draws: Vec<u64>) -> G110Outcome {
     let tape: std.Tape = std.Tape.replaying_strict(draws)
-    let ctx: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: 0u64, seed: 0u64 }
+    let ctx: coag.campaign.Context = coag.campaign.Context { worker: 0u64, iteration: 0u64, seed: 0u64 }
     let cov: coag.campaign.Coverage = G110Narrow.run(mut tape, mut ctx)
     let drift: bool = std.tape.check_exact(tape) is .Some
     return G110Outcome { drift: drift, failed: cov.failure is .Some }

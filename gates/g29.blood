@@ -152,7 +152,7 @@ priv struct G29HostileTarget {}
 
 impl coag.campaign.Target for G29HostileTarget {
     fn name() -> str { "g29-hostile" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let edges: Vec<coag.corpus.EdgeBucket> = []
         for i in 0..100_000u64 {
             edges.push(coag.corpus.EdgeBucket { slot: 0xffff_ffffu32 - i.to_u32(), bucket: 1u8 })
@@ -173,7 +173,7 @@ priv struct G29FullMapTarget {}
 
 impl coag.campaign.Target for G29FullMapTarget {
     fn name() -> str { "g29-full-map" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let edges: Vec<coag.corpus.EdgeBucket> = []
         for i in 0..65_536u64 {
             edges.push(coag.corpus.EdgeBucket { slot: i.to_u32(), bucket: 1u8 })

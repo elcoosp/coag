@@ -17,7 +17,7 @@ priv struct G106Fail {}
 
 impl coag.campaign.Target for G106Fail {
     fn name() -> str { "g106-fail" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 7u64)
         let b: u64 = tape.uint_span(0u64, 7u64)
         if a < 4u64 {

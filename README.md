@@ -157,7 +157,7 @@ struct Split {}
 
 impl coag.campaign.Target for Split {
     fn name() -> str { "split" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let n: u64 = tape.uint_span(0u64, 63u64)
         if n == 63u64 {
             let id: verify.FailureId = verify.FailureId.in_suite("demo", "split", verify.FailureKind.Custom("edge"))

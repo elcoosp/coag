@@ -45,7 +45,7 @@ priv fn g31_record(seed: u64, i: u64) -> coag.corpus.Record {
 priv struct G31Narrow {}
 impl coag.campaign.Target for G31Narrow {
     fn name() -> str { "g31-narrow" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 1u64)
         let b: u64 = tape.uint_span(0u64, 2u64)
         let c: u64 = tape.uint_span(0u64, 7u64)
@@ -62,7 +62,7 @@ impl coag.campaign.Target for G31Narrow {
 priv struct G31Soak {}
 impl coag.campaign.Target for G31Soak {
     fn name() -> str { "g31-soak" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 15u64)
         let b: u64 = tape.uint_span(0u64, 15u64)
         let c: u64 = tape.uint_span(0u64, 63u64)

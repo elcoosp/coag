@@ -10,7 +10,7 @@ priv struct ParallelProbe {}
 /// let scheduling influence its tape draws).
 impl coag.campaign.Target for ParallelProbe {
     fn name() -> str { "parallel-probe" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let n: u64 = tape.uint_span(0u64, 3u64)
         let xs: Vec<u64> = []
         for i in 0..n { xs.push(i) }

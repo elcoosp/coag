@@ -158,20 +158,20 @@ priv fn g55_drive<T: coag.tape.Source>(mut tape: T) -> coag.campaign.Coverage {
 priv struct G55Fast {}
 impl coag.campaign.Target for G55Fast {
     fn name() -> str { "g55-soak" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         coag.gates.g55_drive<std.Tape>(mut tape)
     }
-    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+    fn run_pooled(mut tape: std.Tape, mut ctx: coag.campaign.Context, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let cov: coag.campaign.Coverage = coag.gates.g55_drive<std.Tape>(mut tape)
         pool.edges = cov.edges
         pool.failure = cov.failure
         coag.campaign.PooledCoverage { rejected: cov.rejected }
     }
     fn fast_tape() -> bool { true }
-    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         coag.gates.g55_drive<coag.tape.Tape>(mut tape)
     }
-    fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
+    fn run_pooled_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Context, mut pool: coag.campaign.ExecPool) -> coag.campaign.PooledCoverage {
         let cov: coag.campaign.Coverage = coag.gates.g55_drive<coag.tape.Tape>(mut tape)
         pool.edges = cov.edges
         pool.failure = cov.failure
@@ -183,7 +183,7 @@ impl coag.campaign.Target for G55Fast {
 priv struct G55Std {}
 impl coag.campaign.Target for G55Std {
     fn name() -> str { "g55-soak" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         coag.gates.g55_drive<std.Tape>(mut tape)
     }
 }
@@ -202,14 +202,14 @@ priv fn g55_burn(x: u64, rounds: u64) -> u64 {
 priv struct G55Spin {}
 impl coag.campaign.Target for G55Spin {
     fn name() -> str { "g55-spin" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let y: u64 = coag.gates.g55_burn(a ^ ctx.seed, G55_SPIN)
         let _ = std.u64.black_box(y)
         coag.campaign.Coverage.pass()
     }
     fn fast_tape() -> bool { true }
-    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let y: u64 = coag.gates.g55_burn(a ^ ctx.seed, G55_SPIN)
         let _ = std.u64.black_box(y)
@@ -221,14 +221,14 @@ impl coag.campaign.Target for G55Spin {
 priv struct G55Slow {}
 impl coag.campaign.Target for G55Slow {
     fn name() -> str { "g55-slow" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let y: u64 = coag.gates.g55_burn(a ^ ctx.seed, G55_SLOW)
         let _ = std.u64.black_box(y)
         coag.campaign.Coverage.pass()
     }
     fn fast_tape() -> bool { true }
-    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run_fast(mut tape: coag.tape.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let y: u64 = coag.gates.g55_burn(a ^ ctx.seed, G55_SLOW)
         let _ = std.u64.black_box(y)
@@ -397,7 +397,7 @@ priv fn g55_check_run(run: coag.campaign.Run, opts: coag.campaign.Options) -> u6
             .None => assert false,
         }
         let st: std.Tape = std.Tape.replaying_strict(w.draws)
-        let sc: coag.campaign.Ctx = coag.campaign.Ctx { worker: 0u64, iteration: w.iteration, seed: w.seed }
+        let sc: coag.campaign.Context = coag.campaign.Context { worker: 0u64, iteration: w.iteration, seed: w.seed }
         let scov: coag.campaign.Coverage = coag.gates.G55Fast.run(mut st, mut sc)
         match scov.failure {
             .Some(f) => assert f.id == w.id,

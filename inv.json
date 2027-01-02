@@ -179,7 +179,7 @@
         "coag.campaign.Coverage.pass",
         "coag.campaign.Coverage.hit",
         "coag.campaign.Coverage.fail",
-        "coag.campaign.Ctx",
+        "coag.campaign.Context",
         "coag.campaign.ExecPool",
         "coag.campaign.PooledCoverage"
       ]

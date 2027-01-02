@@ -60,7 +60,7 @@ lines only if you use them.
 
    impl coag.campaign.Target for HitSeven {
        fn name() -> str { "hit-seven" }
-       fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+       fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
            let n: u64 = tape.uint_span(0u64, 7u64)
            if n == 7u64 {
                let id: verify.FailureId = verify.FailureId.in_suite("my_fuzzer", "hit_seven", verify.FailureKind.Custom("seven"))

@@ -8,7 +8,7 @@ priv const G18_SPIN: u64 = 40_000u64
 priv struct G18SpinTarget {}
 impl coag.campaign.Target for G18SpinTarget {
     fn name() -> str { "g18-spin" }
-    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Context) -> coag.campaign.Coverage {
         let a: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let b: u64 = tape.uint_span(0u64, 0xffff_ffffu64)
         let acc: u64 = a ^ b

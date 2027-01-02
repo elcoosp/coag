@@ -126,7 +126,7 @@ kinds `1` and `3` remain reserved wire values.
 1. **Seed algebra.** `worker_seed = splitmix_word(seed, worker + 1)`;
    `trial_seed(seed, worker, iteration) = splitmix_word(worker_seed(seed, worker), iteration + 1)`.
    The integrated campaign uses a global trial index: `trial_seed(seed, 0, i)`, with
-   `Ctx { worker: 0, iteration: i, seed }` and a tape from `std.tape.fresh(trial_seed)`. Physical
+   `Context { worker: 0, iteration: i, seed }` and a tape from `std.tape.fresh(trial_seed)`. Physical
    worker ids are never exposed.
 2. **Same seed → same witnesses at any worker count.** With the same seed, options and
    `stop_on_failure: false`, the failure set, witness tokens, corpus trajectory, novel-edge count and

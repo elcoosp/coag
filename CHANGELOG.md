@@ -14,6 +14,10 @@
 
 ### Changed
 
+- `coag.campaign.Ctx` is renamed to `coag.campaign.Context` (ADR-028), the one pre-existing lint
+  advice in the tree; `blood lint` now reports 0 findings. Consumers, docs and `inv.json`'s CAM-01
+  API list updated.
+
 - COR-09's target is corrected from T0 to T2 (ADR-027): the width is a runtime predicate over
   four public `Vec` count fields, so T0 needs a bounded-count type. The data-model row is recorded
   as planned R116 with the measured blast radius (82 `Record` literals in 34 files). The registry
