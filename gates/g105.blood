@@ -70,6 +70,7 @@ test "gate G105 every bounded grammar campaign finds, shrinks and strictly repla
                             assert w.token.starts_with("bt1_")
                             assert w.replayed
                             assert w.length_after <= w.length_before
+                            assert w.length_after <= 2u64
                             let again: Option<coag.campaign.Failure> = G105Small.check(w.input.view_of())
                             match again {
                                 .Some(f) => assert f.id == w.failure.id,
@@ -126,6 +127,9 @@ test "gate G105 one-span deletion shrinks a derivation in one probe" {
         .Some(bytes) => bytes,
         .None => [],
     }
+    let stats: std.tape.ShrinkCursor.Stats = cursor.stats()
+    assert first.len() >= 4u64
     assert del_bytes.len() < first.len()
     assert del_bytes.len() >= 1u64
+    assert stats.steps == 2u64
 }
