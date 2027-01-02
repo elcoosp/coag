@@ -17,8 +17,9 @@ namespace coag.gates
 // that a task-free body reaches quiescence (`complete`); domain A asserts the opposite for the
 // degenerate 0..2-step budgets, which end before the root fiber finishes.
 //
-// A third test runs one max-u32-steps plan whose body never quiesces, so the step budget is
-// actually spent: steps == the planned budget and the report is not complete.
+// A third test runs one max-u32-steps plan whose body yields 8,000 times, so the plan stops at a
+// budget it can never finish inside: steps <= 4096, frames == steps and the report is not
+// complete. Raising the clamp above 4096 makes that run step past the bound and fail the gate.
 
 priv const G97_MAX32: u32 = 4_294_967_295u32
 
@@ -126,7 +127,7 @@ test "gate G97 every plan in the boundary grid is bounded and deterministic" {
     assert big == 24u64
 }
 
-test "gate G97 a max-u32 plan whose body never quiesces spends its clamped budget and stops" {
+test "gate G97 a max-u32 plan whose body never quiesces stops at its clamped budget" {
     let plan: coag.sched.Plan = coag.sched.Plan {
         threads: 1u32,
         steps: G97_MAX32,
