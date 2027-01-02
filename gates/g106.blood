@@ -1,0 +1,80 @@
+namespace coag.gates
+
+// Gate G106 — CAM-02 raised from T4 to T2: every recorded witness replays serially on a fresh
+// strict tape and reproduces the same FailureId, over a bounded campaign grid.
+//
+// CAM-02: any recorded witness replays serially on a fresh strict tape and reproduces the same
+// FailureId before it can be recorded or promoted.
+//
+// Target: fails whenever the first draw is below four (about half of executions), so a small budget
+// records witnesses. Domain: seed in {0, 1} x max_execs in {8, 16} = 4 campaign configurations,
+// one worker. For each run the gate asserts the campaign recorded at least one failure, every
+// witness token starts `bt1_`, and `coag.campaign.replay` of that token on a fresh strict tape
+// returns exactly one failure with the same `FailureId` and stats.replayed == 1.
+
+@derive(Copy)
+priv struct G106Fail {}
+
+impl coag.campaign.Target for G106Fail {
+    fn name() -> str { "g106-fail" }
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: u64 = tape.uint_span(0u64, 7u64)
+        let b: u64 = tape.uint_span(0u64, 7u64)
+        if a < 4u64 {
+            let id: verify.FailureId = verify.FailureId.in_suite(
+                "coag.gates", "g106_fail", verify.FailureKind.Custom("first-draw-low"),
+            )
+            return coag.campaign.Coverage.fail(id, "first draw below four (first=${a} second=${b})")
+        }
+        coag.campaign.Coverage.pass()
+    }
+}
+
+test "gate G106 every recorded witness replays strictly to the same FailureId over the bounded grid" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let campaigns: u64 = 0u64
+                    let witnesses: u64 = 0u64
+                    for code in 0..4u64 {
+                        let seed: u64 = code % 2u64
+                        let execs: u64 = if code < 2u64 { 8u64 } else { 16u64 }
+                        let opts: coag.campaign.Options = coag.campaign.Options {
+                            name: "g106-fail",
+                            seed: seed,
+                            workers: 1u64,
+                            max_execs: execs,
+                            stop_on_failure: false,
+                            corpus: coag.corpus.Options {
+                                dir: "/g106-corpus-${seed}-${execs}",
+                                max_entries: 64u64,
+                            },
+                            exec_timeout_ns: 60_000_000_000u64,
+                        }
+                        let run: coag.campaign.Run = coag.campaign.run<G106Fail>(opts)?
+                        campaigns += 1u64
+                        assert run.failures.len() >= 1u64
+                        for i in 0..run.failures.len() {
+                            let w: coag.campaign.Witness = run.failures[i]
+                            witnesses += 1u64
+                            assert w.token.starts_with("bt1_")
+                            let replay_opts: coag.campaign.Options = coag.campaign.Options {
+                                name: "g106-fail",
+                                seed: seed,
+                            }
+                            let replayed: coag.campaign.Run = coag.campaign.replay<G106Fail>(
+                                replay_opts, w.token.clone(),
+                            )
+                            assert replayed.stats.replayed == 1u64
+                            assert replayed.failures.len() == 1u64
+                            assert replayed.failures[0u64].id == w.id
+                        }
+                    }
+                    assert campaigns == 4u64
+                    assert witnesses >= 4u64
+                }
+            }
+        }
+    }
+}

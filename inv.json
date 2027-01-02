@@ -187,13 +187,13 @@
     {
       "id": "CAM-02",
       "statement": "Any recorded witness replays serially on a fresh strict tape and reproduces the same FailureId before it can be recorded or promoted.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "strict serial replay across workers 1/4/8 and soak replays over 32 seeds",
-      "artifact": "gates/g2.blood",
-      "gate": "G2",
+      "mechanism": "bounded exhaustive enumeration (gate G106): a target that fails when its first draw is below four, over seed in {0,1} x max_execs in {8,16} = 4 campaign configurations; each asserts the campaign recorded at least one failure, every witness token starts bt1_, and coag.campaign.replay of that token on a fresh strict tape returns exactly one failure with the same FailureId and stats.replayed == 1. Cross-worker replay soaks stay in gates G2/G18",
+      "artifact": "gates/g106.blood",
+      "gate": "G106",
       "status": "enforced",
-      "justification": "Replay is a runtime path dominated by the target's own choice sequence; the residue is seeded replay corpora, and T2 needs the tape algebra modelled exhaustively.",
+      "justification": "Exhaustive over the small seed x budget configuration grid of the recorded-witness replay contract; cross-worker replay soaks and longer budgets stay the residue in gates G2 and G18.",
       "apis": [
         "coag.campaign.replay",
         "coag.campaign.Witness",

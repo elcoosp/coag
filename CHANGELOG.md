@@ -68,6 +68,9 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant CAM-02 raised from T4 to T2: gate G106 runs a failing target over seed {0,1} x
+  max_execs {8,16} and asserts every recorded witness token replays strictly to the same FailureId
+  (stats.replayed == 1). Registry distribution is now 7 T0 / 28 T2 / 12 T4.
 - Invariant GRM-04 raised from T4 to T2: gate G105 runs the grammar campaign on
   `S = "a" | "b" S | "c"` with a planted checker bug over seed {0,1} x max_execs {8,16}, asserting
   the campaign finds, shrinks (length never grows, shrunk input still fails) and strictly replays
