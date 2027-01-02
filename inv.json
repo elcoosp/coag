@@ -626,13 +626,13 @@
     {
       "id": "GRM-02",
       "statement": "Derivation work is bounded for any grammar: recursive and nested-repetition grammars stop with a named Error.Limit rather than looping or allocating without bound.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "hostile deep/oversized/recursive grammar tests against the depth/node/byte caps",
-      "artifact": "gates/g29.blood",
-      "gate": "G29",
+      "mechanism": "bounded exhaustive enumeration (gate G101): each reader resource dimension swept over its boundary values with the exact variant pinned — rule count in {0,1,2,1023,1024,1025} (Empty at 0, parse to 1024, Limit at 1025), nesting depth in {0,1,2,63,64,65} (parse to 64, Limit at 65), literal length in {0,1,2,4095,4096,4097} (parse to 4096, Limit at 4097), alternation size in {1,2,3,4094,4095,4096} (parse to 4095, Limit at 4096) — plus the recursion shapes S = S ; and S = \"b\" S ; as Unproductive, S = \"b\" S | \"a\" ; parsing and an unknown rule as UnknownRule. Hostile deep/oversized shapes and the derivation caps stay in gate G29",
+      "artifact": "gates/g101.blood",
+      "gate": "G101",
       "status": "enforced",
-      "justification": "Grammars are an unbounded input language; the residue is hostile grammar shapes and the T2 step is a bounded model of the derivation resource counters.",
+      "justification": "Exhaustive over the boundary values of every reader resource bound; the derivation-side caps (MAX_DERIVE_NODES, MAX_DERIVED_BYTES), hostile shapes beyond the four dimensions and the deep-grammar tests stay the residue in gate G29.",
       "apis": [
         "coag.gram.Error",
         "coag.gram.Grammar.parse"

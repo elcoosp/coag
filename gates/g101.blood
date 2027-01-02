@@ -1,0 +1,113 @@
+namespace coag.gates
+
+// Gate G101 — GRM-02 raised from T4 to T2: every resource dimension of the grammar reader
+// enumerated at its boundary, with the exact error variant pinned.
+//
+// GRM-02: derivation work is bounded for any grammar — recursive and nested-repetition grammars
+// stop with a named Error.Limit rather than looping or allocating without bound.
+//
+// The reader bounds are `MAX_GRAMMAR_RULES = 1024`, `MAX_PARSE_DEPTH = 64`,
+// `MAX_GRAMMAR_NODES = 4096` and `MAX_MINIMAL_BYTES = 4096`. Each dimension is swept over its
+// boundary values and the exact outcome is asserted (any other variant fails the gate):
+//   - rules n in {0, 1, 2, 1023, 1024, 1025}: 0 is Empty, 1..1024 parse, 1025 is Limit;
+//   - nesting depth d in {0, 1, 2, 63, 64, 65}: 0..64 parse, 65 is Limit;
+//   - literal length L in {0, 1, 2, 4095, 4096, 4097}: 0..4096 parse, 4097 is Limit (the shortest
+//     derivation is larger than MAX_MINIMAL_BYTES);
+//   - alternation size n in {1, 2, 3, 4094, 4095, 4096}: 1..4095 parse, 4096 is Limit (the node
+//     arena would pass MAX_GRAMMAR_NODES);
+//   - recursion shapes: `S = S ;` and `S = "b" S ;` are Unproductive (no finite derivation),
+//     `S = "b" S | "a" ;` parses, and an unknown rule is UnknownRule.
+
+priv fn g101_outcome(src: str) -> u8 {
+    try {
+        let _g: coag.gram.Grammar = coag.gram.Grammar.parse(src)?
+        0u8
+    } catch {
+        coag.gram.Error.Empty => 1u8,
+        coag.gram.Error.Syntax { .. } => 2u8,
+        coag.gram.Error.Duplicate { .. } => 3u8,
+        coag.gram.Error.UnknownRule { .. } => 4u8,
+        coag.gram.Error.Unproductive { .. } => 5u8,
+        coag.gram.Error.Limit { .. } => 6u8,
+    }
+}
+
+priv fn g101_rules(n: u64) -> str {
+    let q: str = "\""
+    let out: str = ""
+    for i in 0..n { out = "${out}r${i} = ${q}a${q} ;\n" }
+    out
+}
+
+priv fn g101_depth(d: u64) -> str {
+    let q: str = "\""
+    let out: str = "S = "
+    for _ in 0..d { out = "${out}(" }
+    out = "${out}${q}a${q}"
+    for _ in 0..d { out = "${out})" }
+    "${out} ;"
+}
+
+priv fn g101_alts(n: u64) -> str {
+    let q: str = "\""
+    let out: str = "S = "
+    for i in 0..n {
+        if i > 0u64 { out = "${out} | " }
+        out = "${out}${q}a${q}"
+    }
+    "${out} ;"
+}
+
+priv fn g101_lit(n: u64) -> str {
+    let q: str = "\""
+    "S = ${q}${std.text.repeat("a", n)}${q} ;"
+}
+
+test "gate G101 every reader bound clamps at its documented value with the named error" {
+    let checked: u64 = 0u64
+    let rule_sizes: Vec<u64> = [0u64, 1u64, 2u64, 1023u64, 1024u64, 1025u64]
+    for i in 0..rule_sizes.len() {
+        let n: u64 = rule_sizes[i]
+        let got: u8 = g101_outcome(g101_rules(n))
+        let want: u8 = if n == 0u64 { 1u8 } else if n <= 1024u64 { 0u8 } else { 6u8 }
+        assert got == want
+        checked += 1u64
+    }
+    let depths: Vec<u64> = [0u64, 1u64, 2u64, 63u64, 64u64, 65u64]
+    for i in 0..depths.len() {
+        let d: u64 = depths[i]
+        let got: u8 = g101_outcome(g101_depth(d))
+        let want: u8 = if d <= 64u64 { 0u8 } else { 6u8 }
+        assert got == want
+        checked += 1u64
+    }
+    let lens: Vec<u64> = [0u64, 1u64, 2u64, 4095u64, 4096u64, 4097u64]
+    for i in 0..lens.len() {
+        let l: u64 = lens[i]
+        let got: u8 = g101_outcome(g101_lit(l))
+        let want: u8 = if l <= 4096u64 { 0u8 } else { 6u8 }
+        assert got == want
+        checked += 1u64
+    }
+    let alts: Vec<u64> = [1u64, 2u64, 3u64, 4094u64, 4095u64, 4096u64]
+    for i in 0..alts.len() {
+        let n: u64 = alts[i]
+        let got: u8 = g101_outcome(g101_alts(n))
+        let want: u8 = if n <= 4095u64 { 0u8 } else { 6u8 }
+        assert got == want
+        checked += 1u64
+    }
+    let q: str = "\""
+    let handful: Vec<str> = [
+        "S = S ;",
+        "S = ${q}b${q} S ;",
+        "S = ${q}b${q} S | ${q}a${q} ;",
+        "S = T ;",
+    ]
+    let want_codes: Vec<u8> = [5u8, 5u8, 0u8, 4u8]
+    for i in 0..handful.len() {
+        assert g101_outcome(handful[i]) == want_codes[i]
+        checked += 1u64
+    }
+    assert checked == 28u64
+}
