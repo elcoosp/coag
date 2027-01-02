@@ -4,10 +4,10 @@ Updated: 2026-01-01 · release: **v0.3.14** · toolchain: **Blood 0.0.30**
 
 | | |
 | --- | --- |
-| Library + CLI | `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`, `coag.tape`, `coag.cli` — 123 `.blood` files |
-| Proof registry | [SPEC.md](../SPEC.md) + `inv.json` — 47 invariants (7 T0, 10 T2, 30 T4), every public API covered; gate G39 |
-| Gates | 212 gate tests (`blood test -k 'gate G'`) + 5 meta-gates (`meta M1`..`M5`); every gate has its raw output under [evidence/](evidence/) |
-| Static checks | `blood check` ok, `blood lint` 0 findings |
+| Library + CLI | `coag.corpus`, `coag.campaign`, `coag.sched`, `coag.cov`, `coag.fit`, `coag.gram`, `coag.report`, `coag.tape`, `coag.cli` — 124 `.blood` files |
+| Proof registry | [SPEC.md](../SPEC.md) + `inv.json` — 47 invariants (7 T0, 11 T2, 29 T4), every public API covered; gate G39 |
+| Gates | 214 gate tests (`blood test -k 'gate G'`) + 5 meta-gates (`meta M1`..`M5`); every gate has its raw output under [evidence/](evidence/) |
+| Static checks | `blood check` ok; `blood lint` exits 0 with one pre-existing advice (`coag.campaign.Ctx` naming), no warnings |
 | External consumer | green — `.github/workflows/external-consumer.yml` builds a throwaway package from the GitHub dependency; last completed run: success |
 | Consumption | `docs/consuming.md` — caps and grants per package, pin `github:elcoosp/coag@v0.3.3` |
 | Release notes | [CHANGELOG.md](CHANGELOG.md) |

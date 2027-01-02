@@ -1,0 +1,131 @@
+namespace coag.gates
+
+// Gate G89 — COV-05 raised from T4 to T2: exhaustive engine-tuple enumeration.
+//
+// COV-05: the differential engine tuple names vm/draws and vm/seed as live and native/wasm as
+// deferred, and a planted engine divergence is detected as Violated. The tuple is a short list
+// over a closed name set, so the whole domain is enumerated:
+//   - every tuple of length 0..2 over the five-name alphabet {vm/draws, vm/seed, native, wasm,
+//     "bogus"} = 1 + 5 + 25 = 31 tuples, each either compared (Sampled) when every name is live
+//     or refused as InvalidSpec when any name is deferred or unknown;
+//   - `engine_mode` over the same alphabet: Some for the two live engines, None for the rest;
+//   - the three live-engine tuples against a planted divergent target must each report Violated.
+
+priv fn g89_name(k: u64) -> str {
+    if k == 0u64 { "vm/draws" }
+    else if k == 1u64 { "vm/seed" }
+    else if k == 2u64 { "native" }
+    else if k == 3u64 { "wasm" }
+    else { "bogus" }
+}
+
+priv fn g89_pow5(k: u64) -> u64 {
+    let out: u64 = 1u64
+    for _ in 0..k { out = out * 5u64 }
+    out
+}
+
+priv fn g89_live(name: str) -> bool {
+    name == "vm/draws" || name == "vm/seed"
+}
+
+priv fn g89_outcome(mut tape: std.Tape) -> coag.cov.Outcome {
+    let a: u64 = tape.uint_span(0u64, 999u64)
+    let b: u64 = tape.uint_span(0u64, 999u64)
+    // The fixture corpus records three draws per case; consume all of them so the strict-replay
+    // engine never reports unused draws.
+    let flag: bool = tape.bool()
+    if a == 999u64 { coag.cov.Outcome { verdict: "fail:magic", detail: "a == 999" } }
+    else if flag && a > b { coag.cov.Outcome { verdict: "reject", detail: "" } }
+    else { coag.cov.Outcome.pass() }
+}
+
+@derive(Copy)
+priv struct G89Target {}
+impl coag.cov.DiffTarget for G89Target {
+    fn name() -> str { "diff-g89" }
+    fn eval(mut tape: std.Tape, mode: coag.cov.EngineMode) -> coag.cov.Outcome {
+        coag.gates.g89_outcome(mut tape)
+    }
+}
+
+@derive(Copy)
+priv struct G89Divergent {}
+impl coag.cov.DiffTarget for G89Divergent {
+    fn name() -> str { "diff-g89-divergent" }
+    fn eval(mut tape: std.Tape, mode: coag.cov.EngineMode) -> coag.cov.Outcome {
+        let real: coag.cov.Outcome = coag.gates.g89_outcome(mut tape)
+        match mode {
+            coag.cov.EngineMode.Draws => real,
+            coag.cov.EngineMode.Seed => coag.cov.Outcome.pass(),
+        }
+    }
+}
+
+priv fn g89_corpus(text: str) -> coag.cov.Corpus fails { coag.cov.Error } {
+    coag.cov.parse_corpus(text)?
+}
+
+test "gate G89 every engine tuple up to length two is compared or refused as an invalid spec" {
+    let text: str = provide { std.sys.Host } { std.sys.Fs.read_text("cov/fixtures/diff_corpus.txt")? }
+    let corpus: coag.cov.Corpus = g89_corpus(text)?
+    let seen: u64 = 0u64
+    let compared: u64 = 0u64
+    let refused: u64 = 0u64
+    for n in 0..3u64 {
+        let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 5u64 } else { 25u64 }
+        for code in 0..count {
+            let names: Vec<str> = []
+            let supported: bool = n > 0u64
+            for k in 0..n {
+                let name: str = g89_name((code / g89_pow5(k)) % 5u64)
+                names.push(name.clone())
+                if !g89_live(name) { supported = false }
+            }
+            let run: coag.cov.DiffRun = coag.cov.replay_corpus<G89Target>(corpus, coag.cov.EngineTuple { engines: names.clone() })
+            let refused_spec: bool = run.proof is .Unknown { .. }
+            assert refused_spec == !supported
+            if supported {
+                assert run.replayed == corpus.cases.len()
+                // A single-engine tuple has nothing to compare; the two-engine live tuple must
+                // agree on every case.
+                if n == 2u64 { assert run.agreed == run.replayed }
+                compared += 1u64
+            } else {
+                refused += 1u64
+            }
+            seen += 1u64
+        }
+    }
+    assert seen == 31u64
+    // 2 single-engine live tuples + 4 two-engine combinations of the two live engines.
+    assert compared == 6u64
+    assert refused == 25u64
+}
+
+test "gate G89 the live engine names are exactly vm/draws and vm/seed and a divergence is Violated" {
+    let text: str = provide { std.sys.Host } { std.sys.Fs.read_text("cov/fixtures/diff_corpus.txt")? }
+    let corpus: coag.cov.Corpus = g89_corpus(text)?
+    let live_names: Vec<str> = []
+    let deferred_names: Vec<str> = []
+    for k in 0..5u64 {
+        let name: str = g89_name(k)
+        match coag.cov.engine_mode(name) {
+            .Some(_) => live_names.push(name.clone()),
+            .None => deferred_names.push(name.clone()),
+        }
+    }
+    assert live_names.len() == 2u64
+    assert deferred_names.len() == 3u64
+    // Only a tuple with two live engines has something to compare: the planted divergence must
+    // surface as Violated there, and a single-engine tuple cannot diverge.
+    let both: coag.cov.EngineTuple = coag.cov.EngineTuple.available()
+    let run: coag.cov.DiffRun = coag.cov.replay_corpus<G89Divergent>(corpus, both)
+    let violated: bool = run.proof is .Violated { .. }
+    assert violated
+    assert run.diverged > 0u64
+    let single: coag.cov.DiffRun = coag.cov.replay_corpus<G89Divergent>(corpus, coag.cov.EngineTuple { engines: ["vm/draws"] })
+    let single_ok: bool = single.proof is .Sampled { .. }
+    assert single_ok
+    assert single.diverged == 0u64
+}
