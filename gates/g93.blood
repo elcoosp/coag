@@ -98,17 +98,20 @@ test "gate G93 the capacity boundary refuses with Error.Full and never grows the
                 let accepted: u64 = 0u64
                 let refused: bool = false
                 for i in 0..n {
-                    let res: bool = try {
+                    // 1 = accepted, 0 = refused with Error.Full, 2 = any other error (which is
+                    // not the documented refusal and fails the gate).
+                    let outcome: u8 = try {
                         let _: coag.corpus.Id = coag.corpus.Store.put(mut store, g93_record(100u64 + i))?
-                        true
+                        1u8
                     } catch {
-                        coag.corpus.Error.Full => false,
-                        coag.corpus.Error.Corrupt { .. } => false,
-                        coag.corpus.Error.NotFound => false,
-                        coag.corpus.Error.Closed => false,
-                        coag.corpus.Error.Io { .. } => false,
+                        coag.corpus.Error.Full => 0u8,
+                        coag.corpus.Error.Corrupt { .. } => 2u8,
+                        coag.corpus.Error.NotFound => 2u8,
+                        coag.corpus.Error.Closed => 2u8,
+                        coag.corpus.Error.Io { .. } => 2u8,
                     }
-                    if res { accepted += 1u64 } else { refused = true }
+                    assert outcome != 2u8
+                    if outcome == 1u8 { accepted += 1u64 } else { refused = true }
                 }
                 assert accepted == (if n < cap { n } else { cap })
                 assert refused == (n > cap)
@@ -129,17 +132,23 @@ test "gate G93 a put_many batch past max_entries fails Full before writing" {
                 let store: coag.corpus.Store = coag.corpus.Store.open(
                     coag.corpus.Options { dir: dir, max_entries: cap },
                 )?
+                let added_units: u64 = 0u64
                 let batch: Vec<coag.corpus.Record> = []
                 for i in 0..n { batch.push(g93_record(200u64 + i)) }
-                let added: u64 = try {
-                    coag.corpus.Store.put_many(mut store, batch)?
+                // 0 = refused with Error.Full, 1 = accepted (added count in `added_units`),
+                // 2 = any other error.
+                let outcome: u8 = try {
+                    added_units = coag.corpus.Store.put_many(mut store, batch)?
+                    1u8
                 } catch {
-                    coag.corpus.Error.Full => std.u64.MAX,
-                    coag.corpus.Error.Corrupt { .. } => std.u64.MAX,
-                    coag.corpus.Error.NotFound => std.u64.MAX,
-                    coag.corpus.Error.Closed => std.u64.MAX,
-                    coag.corpus.Error.Io { .. } => std.u64.MAX,
+                    coag.corpus.Error.Full => 0u8,
+                    coag.corpus.Error.Corrupt { .. } => 2u8,
+                    coag.corpus.Error.NotFound => 2u8,
+                    coag.corpus.Error.Closed => 2u8,
+                    coag.corpus.Error.Io { .. } => 2u8,
                 }
+                assert outcome != 2u8
+                let added: u64 = if outcome == 0u8 { std.u64.MAX } else { added_units }
                 if n <= cap {
                     assert added == n
                     assert coag.corpus.Store.len(store) == n
