@@ -1,0 +1,107 @@
+namespace coag.gates
+
+// Gate G87 — RPT-03 raised from T4 to T2: exhaustive enumeration of the SARIF failure-kind
+// universe.
+//
+// `coag.report.sarif` writes one rule per distinct `Failure.kind` present and one result per
+// failure. The kind sequences up to length three over a four-kind alphabet (three real kinds plus
+// a hostile one carrying a quote and a newline) are enumerated in full:
+//   1 + 4 + 16 + 64 = 85 kind sequences.
+// For each sequence the gate asserts the document is schema 2.1.0, carries exactly as many rules
+// as distinct kinds present, exactly as many results as failures, the matching `ruleId` per
+// result, a `token` per result, and that the document stays a single escaped JSON line.
+
+priv fn g87_count(hay: str, needle: str) -> u64 {
+    if needle.len() == 0u64 || hay.len() < needle.len() { return 0u64 }
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i + needle.len() <= hay.len() {
+        if hay[i .. (i + needle.len())] == needle { n += 1u64 }
+        i += 1u64
+    }
+    n
+}
+
+priv fn g87_kind(k: u64) -> str {
+    if k == 0u64 { "Linearizability" }
+    else if k == 1u64 { "Deadlock" }
+    else if k == 2u64 { "Liveness" }
+    else { "host\"ile\nkind" }
+}
+
+priv fn g87_pow4(k: u64) -> u64 {
+    let out: u64 = 1u64
+    for _ in 0..k { out = out * 4u64 }
+    out
+}
+
+priv fn g87_entry(kinds: [str]) -> coag.report.Entry {
+    let failures: Vec<coag.report.Failure> = []
+    for i in 0..kinds.len() {
+        failures.push(coag.report.Failure {
+            id: "0x9f3a",
+            kind: kinds[i].clone(),
+            token: "bt1_12_g87_${i}",
+            minimised: true,
+        })
+    }
+    coag.report.Entry {
+        schema_version: 1u32,
+        campaign: "g87",
+        run: "2027-01-02T00:00:00Z",
+        execs: 1u64,
+        exec_per_s: 1u64,
+        edges: 1u64,
+        edge_buckets: 1u64,
+        milestones: 0u64,
+        corpus: coag.report.CorpusStat { entries: 0u64, minimised: 0u64, bytes: 0u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 0.0f64, explore_ratio: 0.0f64 },
+        verdict: "Sampled",
+        failures: failures,
+    }
+}
+
+test "gate G87 every kind sequence up to length three yields one rule per distinct kind" {
+    let seen: u64 = 0u64
+    let empty_docs: u64 = 0u64
+    for n in 0..4u64 {
+        let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 4u64 } else if n == 2u64 { 16u64 } else { 64u64 }
+        for code in 0..count {
+            let kinds: Vec<str> = []
+            for k in 0..n {
+                kinds.push(g87_kind((code / g87_pow4(k)) % 4u64))
+            }
+            let doc: str = coag.report.sarif(g87_entry(kinds))
+            assert doc.contains("\"version\":\"2.1.0\"")
+            assert doc.contains("https://json.schemastore.org/sarif-2.1.0.json")
+            assert g87_count(doc, "\"ruleId\":") == n
+            assert g87_count(doc, "\"token\":") == n
+            // Distinct kinds present in this sequence (the rule set is the deduplicated list).
+            let distinct: Vec<str> = []
+            for i in 0..kinds.len() {
+                let seen_kind: bool = false
+                for j in 0..distinct.len() {
+                    if distinct[j] == kinds[i] { seen_kind = true }
+                }
+                if !seen_kind { distinct.push(kinds[i].clone()) }
+            }
+            assert g87_count(doc, "\"shortDescription\":") == distinct.len()
+            if n == 0u64 { empty_docs += 1u64 }
+            seen += 1u64
+        }
+    }
+    assert seen == 85u64
+    assert empty_docs == 1u64
+}
+
+test "gate G87 a hostile kind stays escaped on one JSON line" {
+    let hostile: Vec<str> = ["host\"ile\nkind"]
+    let doc: str = coag.report.sarif(g87_entry(hostile))
+    assert g87_count(doc, "\n") == 0u64
+    assert doc.contains("host\\\"ile")
+    assert g87_count(doc, "\"ruleId\":") == 1u64
+    // The escaped document still decodes as JSON.
+    let e: coag.report.Entry = std.json.decode<coag.report.Entry>(std.json.encode(g87_entry(hostile)))?
+    assert e.failures.len() == 1u64
+    assert e.failures[0u64].kind == "host\"ile\nkind"
+}

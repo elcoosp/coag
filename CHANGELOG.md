@@ -44,6 +44,10 @@
 - Invariant CLI-04 raised from T4 to T2 (target also T2): gate G86 enumerates every argument vector
   of length 0..3 over an eight-token alphabet (585 vectors) and requires a parser verdict — parsed
   or the documented usage exit — for every one. Registry distribution is now 7 T0 / 8 T2 / 32 T4.
+- Invariant RPT-03 raised from T4 to T2 (target also T2): gate G87 enumerates every failure-kind
+  sequence of length 0..3 over a four-kind alphabet (85 sequences) and asserts one rule per
+  distinct kind, one result and token per failure, and escaping of a hostile kind on one JSON line.
+  Registry distribution is now 7 T0 / 9 T2 / 31 T4.
 
 - `plan_round` no longer tests energy staleness per pick: a hit bump marks the entry stale and
   lists its index, and the round refreshes those energies once before the pick loop. Release
