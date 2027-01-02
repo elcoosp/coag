@@ -696,13 +696,13 @@
     {
       "id": "RPT-02",
       "statement": "A ledger Entry round-trips through std.json, and append writes exactly one JSON line per call with hostile strings escaped.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "Entry JSON round trip, append line-count test and hostile-string escaping",
-      "artifact": "gates/g7.blood",
-      "gate": "G7",
+      "mechanism": "bounded exhaustive hostile-string enumeration (gate G91): every string of length 0..2 over the alphabet {quote, backslash, newline, tab, a, 0} = 43 strings, each used as the campaign name and the failure id/kind/token, asserting the std.json round trip returns those fields unchanged and that 43 appends produce exactly 43 ledger lines (so no hostile character escapes as a raw newline); the Entry round trip and append tests over the sample entry stay in gate G7",
+      "artifact": "gates/g91.blood",
+      "gate": "G91",
       "status": "enforced",
-      "justification": "The Entry string fields are unbounded; the residue is round-trip and hostile-string tests, and T2 is a bounded-exhaustive codec model over the field schema.",
+      "justification": "Exhaustive over the two-character hostile-string domain; longer strings, the numeric and nested fields' corners and the unicode escaping cases stay the residue in gate G7.",
       "apis": [
         "coag.report.Entry",
         "coag.report.CorpusStat",

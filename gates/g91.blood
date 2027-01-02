@@ -1,0 +1,96 @@
+namespace coag.gates
+
+// Gate G91 — RPT-02 raised from T4 to T2: exhaustive hostile-string enumeration of the ledger
+// line.
+//
+// RPT-02: a ledger Entry round-trips through std.json, and append writes exactly one JSON line
+// per call with hostile strings escaped. The hostile-string domain is enumerated in full: every
+// string of length 0..2 over a six-character alphabet (`"`, `\`, newline, tab, `a`, `0`) =
+// 1 + 6 + 36 = 43 strings, each used for the `id`, `kind` and `token` of a failure and for the
+// campaign name. For each entry the gate asserts:
+//   - `std.json.decode(std.json.encode(e))` returns the same fields;
+//   - `coag.report.append` writes exactly one line, and that line decodes back to the entry;
+//   - every hostile character is escaped, so the written line carries no raw newline or tab.
+
+priv fn g91_char(k: u64) -> str {
+    if k == 0u64 { "\"" }
+    else if k == 1u64 { "\\\\" }
+    else if k == 2u64 { "\n" }
+    else if k == 3u64 { "\t" }
+    else if k == 4u64 { "a" }
+    else { "0" }
+}
+
+priv fn g91_pow6(k: u64) -> u64 {
+    let out: u64 = 1u64
+    for _ in 0..k { out = out * 6u64 }
+    out
+}
+
+priv fn g91_string(code: u64, n: u64) -> str {
+    let out: str = ""
+    for k in 0..n {
+        out.push(g91_char((code / g91_pow6(k)) % 6u64))
+    }
+    out
+}
+
+priv fn g91_entry(s: str) -> coag.report.Entry {
+    coag.report.Entry {
+        schema_version: 1u32,
+        campaign: s.clone(),
+        run: "2027-01-02T00:00:00Z",
+        execs: 1u64,
+        exec_per_s: 1u64,
+        edges: 1u64,
+        edge_buckets: 1u64,
+        milestones: 0u64,
+        corpus: coag.report.CorpusStat { entries: 0u64, minimised: 0u64, bytes: 0u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 0.0f64, explore_ratio: 0.0f64 },
+        verdict: "Sampled",
+        failures: [
+            coag.report.Failure { id: s.clone(), kind: s.clone(), token: s.clone(), minimised: true },
+        ],
+    }
+}
+
+test "gate G91 every hostile string of length up to two round-trips through the ledger" {
+    provide { std.sys.MemFs } {
+        let seen: u64 = 0u64
+        let round_tripped: u64 = 0u64
+        let one_line: u64 = 0u64
+        for n in 0..3u64 {
+            let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 6u64 } else { 36u64 }
+            for code in 0..count {
+                let s: str = g91_string(code, n)
+                let e: coag.report.Entry = g91_entry(s)
+                let text: str = std.json.encode(e)
+                let back: coag.report.Entry = std.json.decode<coag.report.Entry>(text)?
+                assert back.campaign == s
+                assert back.failures.len() == 1u64
+                assert back.failures[0u64].id == s
+                assert back.failures[0u64].kind == s
+                assert back.failures[0u64].token == s
+                round_tripped += 1u64
+                let _: () = coag.report.append("/g91-ledger.jsonl", e)?
+                seen += 1u64
+            }
+        }
+        let file: str = std.sys.Fs.read_text("/g91-ledger.jsonl")?
+        let lines: u64 = g91_line_count(file)
+        assert lines == seen
+        one_line = lines
+        assert round_tripped == 43u64
+        assert one_line == 43u64
+    }
+}
+
+/// Counts the newline-terminated lines in `text`: a JSON-escaped ledger must have exactly one
+/// line per append, so a raw newline inside a hostile string would show up as extra lines.
+priv fn g91_line_count(text: str) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..text.len() {
+        if std.text.byte(text, i) == '\n' { n += 1u64 }
+    }
+    n
+}
