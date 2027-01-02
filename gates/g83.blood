@@ -1,0 +1,106 @@
+namespace coag.gates
+
+// Gate G83 — the R83 `sync_cache` rebuild reuses the buffers it already owns. The rebuild used to
+// assign `corp.ids()` into `ids_cache` (a fresh vector every time) and reset `cache` to an empty
+// vector (dropping its capacity); it now fills `ids_cache` through `Store.ids_into` and clears
+// `cache`, so a warmed `Fit` rebuilds on a schedule-weight change without allocating.
+
+priv fn g83_store(dir: str, count: u64) -> coag.corpus.Store needs { std.sys.Fs } fails { coag.corpus.Error } {
+    let store: coag.corpus.Store = coag.corpus.Store.open(coag.corpus.Options { dir: dir.clone(), max_entries: 64u64 })?
+    let i: u64 = 0u64
+    while i < count {
+        let r: u64 = 0x8301u64.wrapping_mul(0x9E37_79B9_7F4A_7C15u64).wrapping_add(i)
+        let edges: Vec<coag.corpus.EdgeBucket> = []
+        let ne: u64 = r % 5u64
+        let e: u64 = 0u64
+        while e < ne {
+            edges.push(coag.corpus.EdgeBucket { slot: ((e * 9u64) % 64u64).to_u32(), bucket: (1u64 + (e % 3u64)).to_u8() })
+            e += 1u64
+        }
+        let tags: Vec<u64> = []
+        let nt: u64 = (r >> 7u64) % 4u64
+        let t: u64 = 0u64
+        while t < nt {
+            tags.push((t + 1u64) % 17u64)
+            t += 1u64
+        }
+        let rec: coag.corpus.Record = coag.corpus.Record {
+            draws: [r, r ^ 0x5A5Au64],
+            spans: [],
+            tags: tags,
+            edges: edges,
+            failure: 0u64,
+            energy: 1u32,
+            exec_ns: 0u64,
+        }
+        let _: coag.corpus.Id = coag.corpus.Store.put(mut store, rec)?
+        i += 1u64
+    }
+    store
+}
+
+@budget(max_heap_allocs: 0)
+priv fn g83_rebuild_round(
+    mut fit: coag.fit.Fit,
+    s: coag.fit.Schedule,
+    store: view coag.corpus.Store,
+    mut cidx: Vec<u64>,
+    mut energy: Vec<u32>,
+) -> u64 {
+    cidx.clear()
+    energy.clear()
+    let planned: u64 = coag.fit.plan_round(mut fit, s, store, 16u64, 0u64, false, mut cidx, mut energy)
+    planned + cidx.len() + energy[0].to_u64()
+}
+
+test "gate G83 a schedule weight change rebuilds the cache without allocating once warmed" {
+    provide { std.sys.MemFs } {
+        let store: coag.corpus.Store = g83_store("/g83-rebuild", 24u64)?
+        let cidx: Vec<u64> = Vec.with_capacity(64u64)
+        let energy: Vec<u32> = Vec.with_capacity(64u64)
+        let fit: coag.fit.Fit = coag.fit.Fit.new(0xC0A9_0083u64)
+        let s1: coag.fit.Schedule = coag.fit.Schedule { mode: .Fast, edges: 1.0, semantic: 0.0 }
+        // Warm both the id list and the entry cache to their final capacity.
+        let w: u64 = 0u64
+        while w < 3u64 {
+            cidx.clear()
+            energy.clear()
+            let _: u64 = coag.fit.plan_round(mut fit, s1, store, 16u64, 0u64, false, mut cidx, mut energy)
+            w += 1u64
+        }
+        // A different weight invalidates the score cache; the rebuild must reuse the buffers.
+        let s2: coag.fit.Schedule = coag.fit.Schedule { mode: .Fast, edges: 2.5, semantic: 1.0 }
+        let acc: u64 = g83_rebuild_round(mut fit, s2, store, mut cidx, mut energy)
+        assert acc > 0u64
+    }
+}
+
+test "gate G83 the rebuilt energies follow the new weights" {
+    provide { std.sys.MemFs } {
+        let store: coag.corpus.Store = g83_store("/g83-weights", 16u64)?
+        let ids: Vec<coag.corpus.Id> = coag.corpus.Store.ids(store)
+        let cidx: Vec<u64> = Vec.with_capacity(64u64)
+        let energy: Vec<u32> = Vec.with_capacity(64u64)
+        let fit: coag.fit.Fit = coag.fit.Fit.new(0xC0A9_8383u64)
+        let s1: coag.fit.Schedule = coag.fit.Schedule { mode: .Fast, edges: 1.0, semantic: 0.0, max_energy: 64u32 }
+        let _: u64 = coag.fit.plan_round(mut fit, s1, store, 8u64, 0u64, false, mut cidx, mut energy)
+        let s2: coag.fit.Schedule = coag.fit.Schedule { mode: .Fast, edges: 3.0, semantic: 2.0, max_energy: 64u32 }
+        cidx.clear()
+        energy.clear()
+        let _: u64 = coag.fit.plan_round(mut fit, s2, store, 8u64, 0u64, false, mut cidx, mut energy)
+        let checked: u64 = 0u64
+        for k in 0..cidx.len() {
+            let idx: u64 = cidx[k]
+            match coag.corpus.Store.get(store, ids[idx]) {
+                .Some(rec) => {
+                    let score: f64 = s2.edges * rec.edges.len().to_f64() + s2.semantic * rec.tags.len().to_f64()
+                    let want: u32 = coag.fit.energy(s2, 0u64, score)
+                    assert energy[k] == want
+                    checked += 1u64
+                },
+                .None => assert false,
+            }
+        }
+        assert checked == 8u64
+    }
+}

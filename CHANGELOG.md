@@ -45,6 +45,9 @@
 - `rarest_index` reuses `Fit`-owned scratch lists for its slot tally instead of allocating two
   vectors per `.Rare` pick: the `.Rare` micro-driver goes 287.1K -> 454 allocations at an
   unchanged instruction count (gate G82).
+- `sync_cache` refills `ids_cache` through `Store.ids_into` and clears `cache` instead of
+  replacing both vectors, so a rebuild on a weight change keeps its buffers: a rebuild-heavy
+  micro-driver goes 895 -> 605 allocations (gate G83).
 
 ## v0.4.0 — 2027-01-01
 

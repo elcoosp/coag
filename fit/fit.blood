@@ -509,8 +509,8 @@ priv fn sync_cache(mut f: Fit, s: Schedule, corp: view coag.corpus.Store) -> boo
     let tag: (u64, u64) = corp.fingerprint()
     let stale_store: bool = f.cache_valid && f.ids_cache.len() > 0u64 && (tag.0 != f.cache_tag_lo || tag.1 != f.cache_tag_hi)
     if !f.cache_valid || stale_store || f.cache_len != n || f.cache_edges != s.edges || f.cache_semantic != s.semantic {
-        f.ids_cache = corp.ids()
-        f.cache = []
+        coag.corpus.Store.ids_into(corp, mut f.ids_cache)
+        f.cache.clear()
         f.stale_at.clear()
         for i in 0..f.ids_cache.len() {
             let sc: f64 = match corp.get(f.ids_cache[i]) {
