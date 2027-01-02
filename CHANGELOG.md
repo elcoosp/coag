@@ -68,6 +68,11 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant CLI-03 raised from T4 to T2: gate G112 is a bounded command-flow model over MemFs
+  (run seed {1,2} x execs {8,16} x workers {1,2}, replay of every failing run, corpus cmin over
+  those corpora, a 6-pair ratchet matrix exiting 1 only on a drop, the demo from seed {1,2}, and
+  plain/colour render equality for every renderer). Registry distribution is now
+  7 T0 / 33 T2 / 7 T4.
 - Invariant CLI-02 raised from T4 to T2: gate G111 renders every string of length 0..2 over the
   8-character hostile alphabet as the detail of all three error variants (219 combinations) in both
   styles, asserting exit code 2, the COAG-CLI-001..003 code prefix, printable plain bytes, colour

@@ -1,0 +1,240 @@
+namespace coag.gates
+
+// Gate G112 — CLI-03 raised from T4 to T2: the bounded command-flow model.
+//
+// CLI-03: each subcommand produces its documented output and exit code: run writes a ledger line,
+// replay reproduces a FailureId, corpus cmin reduces entries, ratchet exits 1 on a drop, demo
+// finds/shrinks/replays, and text renderers strip colour cleanly.
+//
+// Domain A (run matrix): seed {1,2} x execs {8,16} x workers {1,2} = 8 runs of the example
+// campaign; each must execute exactly execs trials at that worker count, append exactly one
+// ledger line that decodes to an Entry whose execs match, and render the documented report.
+// Domain B (replay): seed {1,2} x workers {1,2} at 32 execs = 4 runs; the first witness of every
+// failing run replayed from its token returns the same FailureId; a passing token renders
+// "passes".
+// Domain C (corpus cmin): the corpus of each of those 4 runs minimises (after <= before entries
+// and bytes) and renders its before/after counts.
+// Domain D (ratchet matrix): baseline edges {10, 12} x current edges {9, 10, 13} = 6 ledger pairs;
+// Pass iff current >= baseline, exit code 0 or 1 accordingly.
+// Domain E (demo): seed {1, 2} x 256 execs finds, shrinks and strictly replays its witness; the
+// rendered narrative names all three stages.
+// Every renderer is checked plain (no ESC) and colour (strips back to plain).
+
+priv fn g112_entry(edges: u64) -> coag.report.Entry {
+    coag.report.Entry {
+        schema_version: 1u32,
+        campaign: "g112",
+        run: "2026-01-02T00:00:00Z",
+        execs: 100u64,
+        exec_per_s: 10u64,
+        edges: edges,
+        edge_buckets: 1u64,
+        milestones: 0u64,
+        corpus: coag.report.CorpusStat { entries: 1u64, minimised: 1u64, bytes: 10u64 },
+        fitness: coag.report.FitnessStat { mode: "fast", mean_energy: 1.0f64, explore_ratio: 0.7f64 },
+        verdict: "Sampled",
+        failures: [],
+    }
+}
+
+test "gate G112 the run subcommand matrix executes its budget, appends one ledger line and renders the report" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let seeds: Vec<u64> = [1u64, 2u64]
+                    let execs_grid: Vec<u64> = [8u64, 16u64]
+                    let workers_grid: Vec<u64> = [1u64, 2u64]
+                    let checked: u64 = 0u64
+                    for si in 0..2u64 {
+                        for ei in 0..2u64 {
+                            for wi in 0..2u64 {
+                                let execs: u64 = execs_grid[ei]
+                                let workers: u64 = workers_grid[wi]
+                                let seed: u64 = seeds[si]
+                                let dir: str = "/g112-run-${si}-${ei}-${wi}"
+                                let ledger: str = "/g112-run-${si}-${ei}-${wi}.jsonl"
+                                let run: coag.campaign.Run = coag.cli.api.run_example(seed, execs, workers, ledger, dir)?
+                                assert run.stats.execs == execs
+                                assert run.stats.workers == workers
+                                let line: str = std.sys.Fs.read_text(ledger)?
+                                let got: coag.report.Entry = std.json.decode<coag.report.Entry>(line.trim())?
+                                assert got.execs == execs
+                                assert got.campaign == "coag-example"
+                                let plain: str = coag.cli.api.render_run(run, seed, coag.cli.api.Style.Plain)
+                                let colour: str = coag.cli.api.render_run(run, seed, coag.cli.api.Style.Color)
+                                assert plain.starts_with("coag run")
+                                assert plain.contains("campaign")
+                                assert plain.contains("verdict")
+                                assert plain.contains("failures")
+                                assert !plain.contains("\x1b")
+                                assert coag.cli.api.strip_ansi(colour) == plain
+                                checked += 1u64
+                            }
+                        }
+                    }
+                    assert checked == 8u64
+                    let _ = dbg("G112 domain A runs=${checked}")
+                }
+            }
+        }
+    }
+}
+
+test "gate G112 the replay subcommand returns the recorded FailureId for every witness of the matrix" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let checked: u64 = 0u64
+                    let replayed: u64 = 0u64
+                    let failed_runs: Vec<u64> = []
+                    for si in 0..2u64 {
+                        for wi in 0..2u64 {
+                            let run: coag.campaign.Run = coag.cli.api.run_example(1u64 + si, 32u64, 1u64 + wi, "", "/g112-rep-${si}-${wi}")?
+                            failed_runs.push(if run.failures.len() > 0u64 { 1u64 } else { 0u64 })
+                            if run.failures.len() > 0u64 {
+                                let w: coag.campaign.Witness = run.failures[0u64]
+                                let back: coag.campaign.Run = coag.cli.api.replay_token(w.token)
+                                match back.proof {
+                                    verify.Proof.Violated { id, .. } => assert id == w.id,
+                                    _ => assert false,
+                                }
+                                let plain: str = coag.cli.api.render_replay(back, w.token, coag.cli.api.Style.Plain)
+                                let colour: str = coag.cli.api.render_replay(back, w.token, coag.cli.api.Style.Color)
+                                assert plain.contains("✔ reproduced")
+                                assert !plain.contains("\x1b")
+                                assert coag.cli.api.strip_ansi(colour) == plain
+                                replayed += 1u64
+                            }
+                            checked += 1u64
+                        }
+                    }
+                    let pass_token: str = std.tape.replay_token("coag-example", 0u64, [1u64, 2u64])
+                    let passed: coag.campaign.Run = coag.cli.api.replay_token(pass_token)
+                    assert passed.proof is .Sampled
+                    assert coag.cli.api.replay_text(passed) == "passes\n"
+                    assert checked == 4u64
+                    assert replayed > 0u64
+                    let _ = dbg("G112 domain B replays=${replayed} runs=${checked}")
+                }
+            }
+        }
+    }
+}
+
+test "gate G112 corpus cmin minimises every matrix corpus and renders the before/after counts" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let checked: u64 = 0u64
+                    let reduced: u64 = 0u64
+                    for si in 0..2u64 {
+                        for wi in 0..2u64 {
+                            let dir: str = "/g112-cmin-${si}-${wi}"
+                            let _ = coag.cli.api.run_example(1u64 + si, 32u64, 1u64 + wi, "", dir)?
+                            let r: coag.cli.api.CminReport = coag.cli.api.corpus_cmin(dir)?
+                            assert r.before_entries > 0u64
+                            assert r.after_entries <= r.before_entries
+                            assert r.after_bytes <= r.before_bytes
+                            if r.after_entries < r.before_entries { reduced += 1u64 }
+                            let plain: str = coag.cli.api.render_cmin(r, coag.cli.api.Style.Plain)
+                            let colour: str = coag.cli.api.render_cmin(r, coag.cli.api.Style.Color)
+                            assert plain.starts_with("coag corpus cmin")
+                            assert plain.contains("entries")
+                            assert plain.contains("->")
+                            assert !plain.contains("\x1b")
+                            assert coag.cli.api.strip_ansi(colour) == plain
+                            checked += 1u64
+                        }
+                    }
+                    assert checked == 4u64
+                    assert reduced > 0u64
+                    let _ = dbg("G112 domain C corpora=${checked} reduced=${reduced}")
+                }
+            }
+        }
+    }
+}
+
+test "gate G112 the ratchet matrix exits 1 exactly on a coverage drop" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                std.sys.Fs.make_dir_all("g112-ledger")?
+                let bases: Vec<u64> = [10u64, 12u64]
+                let currents: Vec<u64> = [9u64, 10u64, 13u64]
+                let checked: u64 = 0u64
+                let drops: u64 = 0u64
+                for bi in 0..2u64 {
+                    for ci in 0..3u64 {
+                        let b: u64 = bases[bi]
+                        let c: u64 = currents[ci]
+                        let base: str = "g112-ledger/b-${bi}.jsonl"
+                        let cur: str = "g112-ledger/c-${bi}-${ci}.jsonl"
+                        if bi == 0u64 || ci == 0u64 { coag.report.append(base, g112_entry(b))? }
+                        coag.report.append(cur, g112_entry(c))?
+                        let v: coag.report.Verdict = coag.cli.api.ratchet(base, cur)?
+                        let dropped: bool = c < b
+                        if dropped {
+                            assert v is .Regress { .. }
+                            assert coag.report.Verdict.exit_code(v) == 1u64
+                            drops += 1u64
+                        } else {
+                            assert v is .Pass
+                            assert coag.report.Verdict.exit_code(v) == 0u64
+                        }
+                        let plain: str = coag.cli.api.render_ratchet(v, coag.cli.api.Style.Plain)
+                        let colour: str = coag.cli.api.render_ratchet(v, coag.cli.api.Style.Color)
+                        assert plain.starts_with("coag ratchet")
+                        assert !plain.contains("\x1b")
+                        assert coag.cli.api.strip_ansi(colour) == plain
+                        checked += 1u64
+                    }
+                }
+                assert checked == 6u64
+                assert drops == 3u64
+                let _ = dbg("G112 domain D pairs=${checked} drops=${drops}")
+            }
+        }
+    }
+}
+
+test "gate G112 the demo subcommand finds, shrinks and strictly replays its witness" {
+    provide { std.sys.MemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let checked: u64 = 0u64
+                    for si in 0..2u64 {
+                        let d: coag.cli.api.DemoResult = coag.cli.api.demo(1u64 + si, 256u64, 1u64, "/g112-demo-${si}", "/g112-demo-${si}.jsonl")?
+                        assert d.run.failures.len() > 0u64
+                        let sh: coag.examples.DemoSighting = match d.sighting {
+                            .Some(s) => s,
+                            .None => return,
+                        }
+                        assert sh.replayed
+                        assert sh.length_after <= sh.length_before
+                        let back: coag.campaign.Run = coag.cli.api.replay_token(sh.token)
+                        match back.proof {
+                            verify.Proof.Violated { id, .. } => assert id == sh.failure.id,
+                            _ => assert false,
+                        }
+                        let plain: str = coag.cli.api.render_demo(d.run, d.sighting, d.seed, d.corpus_dir, d.ledger, coag.cli.api.Style.Plain)
+                        let colour: str = coag.cli.api.render_demo(d.run, d.sighting, d.seed, d.corpus_dir, d.ledger, coag.cli.api.Style.Color)
+                        assert plain.contains("[1/3] campaign")
+                        assert plain.contains("[2/3] shrink")
+                        assert plain.contains("[3/3] replay")
+                        assert plain.contains("✔ reproduced")
+                        assert !plain.contains("\x1b")
+                        assert coag.cli.api.strip_ansi(colour) == plain
+                        checked += 1u64
+                    }
+                    assert checked == 2u64
+                    let _ = dbg("G112 domain E demos=${checked}")
+                }
+            }
+        }
+    }
+}

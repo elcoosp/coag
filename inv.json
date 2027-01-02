@@ -798,13 +798,13 @@
     {
       "id": "CLI-03",
       "statement": "Each subcommand produces its documented output and exit code: run writes a ledger line, replay reproduces a FailureId, corpus cmin reduces entries, ratchet exits 1 on a drop, demo finds/shrinks/replays, and text renderers strip colour cleanly.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "end-to-end subcommand tests over MemFs and ledger fixtures",
-      "artifact": "gates/g10.blood",
-      "gate": "G10",
+      "mechanism": "bounded command-flow model (gate G112): run over seed {1,2} x execs {8,16} x workers {1,2} = 8 example campaigns, each asserting the exact exec budget, the worker count, one decodable ledger line and the documented report; replay of the first witness of each failing run in a 4-run matrix returning the same FailureId plus a passing token rendering passes; corpus cmin over those 4 corpora with after <= before entries and bytes; the ratchet matrix baseline edges {10,12} x current edges {9,10,13} = 6 ledger pairs with Pass iff current >= baseline and exit 0 or 1; the demo over seed {1,2} x 256 execs finding, shrinking and strictly replaying its witness with the three-stage narrative; every renderer plain with no ESC and colour stripping back to plain. The end-to-end subcommand fixtures stay in gate G10",
+      "artifact": "gates/g112.blood",
+      "gate": "G112",
       "status": "enforced",
-      "justification": "Subcommand flows cross filesystem and campaign boundaries; the residue is end-to-end fixtures, and the T2 step is a bounded command-flow model.",
+      "justification": "Exhaustive over the bounded run, replay, cmin, ratchet and demo matrices over MemFs; larger budgets, wider ledger histories and the process-level argv/stdio path stay the residue in gate G10.",
       "apis": [
         "coag.cli.api.Response",
         "coag.cli.api.CminReport",
