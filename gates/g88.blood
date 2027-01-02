@@ -66,20 +66,24 @@ test "gate G88 every in-width and over-width count combination is classified and
                     let want_fit: bool = g88_fits(k, si, ti, ei)
                     let fits: bool = coag.corpus.fits_widths(g88_record(k, si, ti, ei))
                     assert fits == want_fit
-                    let encoded: bool = try {
+                    // 1 = encoded and round-tripped, 0 = refused with Error.Corrupt, 2 = refused
+                    // with any other variant (which would not be the documented refusal).
+                    let outcome: u8 = try {
                         let enc: Vec<u8> = coag.corpus.encode(g88_record(k, si, ti, ei))?
                         let dec: coag.corpus.Record = coag.corpus.decode(enc.view_of())?
                         if dec.spans.len() == g88_len(si) && dec.tags.len() == g88_len(ti) && dec.edges.len() == g88_len(ei) {
                             round_tripped += 1u64
                         }
-                        true
+                        1u8
                     } catch {
-                        coag.corpus.Error.Corrupt { .. } => false,
-                        coag.corpus.Error.NotFound => false,
-                        coag.corpus.Error.Closed => false,
-                        coag.corpus.Error.Io { .. } => false,
-                        coag.corpus.Error.Full => false,
+                        coag.corpus.Error.Corrupt { .. } => 0u8,
+                        coag.corpus.Error.NotFound => 2u8,
+                        coag.corpus.Error.Closed => 2u8,
+                        coag.corpus.Error.Io { .. } => 2u8,
+                        coag.corpus.Error.Full => 2u8,
                     }
+                    assert outcome != 2u8
+                    let encoded: bool = outcome == 1u8
                     assert encoded == want_fit
                     if encoded { accepted += 1u64 } else { refused += 1u64 }
                     seen += 1u64
