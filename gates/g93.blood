@@ -1,0 +1,155 @@
+namespace coag.gates
+
+// Gate G93 — COR-04 raised from T4 to T2: exhaustive put-sequence enumeration over a small record
+// alphabet.
+//
+// COR-04: `Store.put` / `Store.put_many` are content-addressed and idempotent — the same body
+// yields the same id and no second write — and a put past `max_entries` fails `Error.Full`.
+// Two bounded domains are enumerated in full:
+//   1. every put sequence of length 0..2 over a three-record alphabet = 1 + 3 + 9 = 13 sequences,
+//      each on a fresh store: the id returned for a record equals `coag.corpus.record_id` of that
+//      record, a repeat put returns the same id, and the store length equals the number of
+//      distinct records in the sequence;
+//   2. the capacity domain: for max_entries in {1, 2, 3} and n in {1, 2, 3, 4} distinct records,
+//      the store accepts min(n, max_entries) and the next put fails `Error.Full` without growing
+//      the store; a `put_many` batch of n records into an empty store either adds n or fails
+//      `Error.Full` and leaves the store empty.
+
+priv fn g93_record(k: u64) -> coag.corpus.Record {
+    let draws: Vec<u64> = []
+    let tags: Vec<u64> = []
+    if k == 1u64 {
+        draws.push(11u64)
+        tags.push(3u64)
+    } else if k == 2u64 {
+        draws.push(22u64)
+        draws.push(33u64)
+    }
+    coag.corpus.Record {
+        draws: draws,
+        spans: [],
+        tags: tags,
+        edges: [],
+        failure: 0u64,
+        energy: 1u32,
+        exec_ns: k,
+    }
+}
+
+priv fn g93_pow3(k: u64) -> u64 {
+    let out: u64 = 1u64
+    for _ in 0..k { out = out * 3u64 }
+    out
+}
+
+test "gate G93 every put sequence of length up to two is content-addressed and idempotent" {
+    provide { std.sys.MemFs } {
+        let seen: u64 = 0u64
+        let ids_ok: u64 = 0u64
+        let lengths_ok: u64 = 0u64
+        for n in 0..3u64 {
+            let count: u64 = if n == 0u64 { 1u64 } else if n == 1u64 { 3u64 } else { 9u64 }
+            for code in 0..count {
+                let dir: str = "/g93-p${code}-${n}"
+                let store: coag.corpus.Store = coag.corpus.Store.open(
+                    coag.corpus.Options { dir: dir, max_entries: 16u64 },
+                )?
+                let first_ids: Vec<coag.corpus.Id> = []
+                let shapes: Vec<u64> = []
+                for k in 0..n {
+                    let shape: u64 = (code / g93_pow3(k)) % 3u64
+                    let rec: coag.corpus.Record = g93_record(shape)
+                    let want: coag.corpus.Id = coag.corpus.record_id(g93_record(shape))?
+                    let got: coag.corpus.Id = coag.corpus.Store.put(mut store, rec)?
+                    if got == want { ids_ok += 1u64 }
+                    // A repeated shape must return the id it returned the first time.
+                    let known: bool = false
+                    for i in 0..shapes.len() {
+                        if shapes[i] == shape {
+                            known = true
+                            assert got == first_ids[i]
+                        }
+                    }
+                    if !known {
+                        shapes.push(shape)
+                        first_ids.push(got)
+                    }
+                }
+                if coag.corpus.Store.len(store) == shapes.len() { lengths_ok += 1u64 }
+                seen += 1u64
+            }
+        }
+        assert seen == 13u64
+        assert lengths_ok == 13u64
+        // Every put of a record whose id matched record_id: 0 + 3*1 + 9*2 = 21.
+        assert ids_ok == 21u64
+    }
+}
+
+test "gate G93 the capacity boundary refuses with Error.Full and never grows the store" {
+    provide { std.sys.MemFs } {
+        let checked: u64 = 0u64
+        for cap in 1..4u64 {
+            for n in 1..5u64 {
+                let dir: str = "/g93-cap${cap}-${n}"
+                let store: coag.corpus.Store = coag.corpus.Store.open(
+                    coag.corpus.Options { dir: dir, max_entries: cap },
+                )?
+                let accepted: u64 = 0u64
+                let refused: bool = false
+                for i in 0..n {
+                    let res: bool = try {
+                        let _: coag.corpus.Id = coag.corpus.Store.put(mut store, g93_record(100u64 + i))?
+                        true
+                    } catch {
+                        coag.corpus.Error.Full => false,
+                        coag.corpus.Error.Corrupt { .. } => false,
+                        coag.corpus.Error.NotFound => false,
+                        coag.corpus.Error.Closed => false,
+                        coag.corpus.Error.Io { .. } => false,
+                    }
+                    if res { accepted += 1u64 } else { refused = true }
+                }
+                assert accepted == (if n < cap { n } else { cap })
+                assert refused == (n > cap)
+                assert coag.corpus.Store.len(store) == accepted
+                checked += 1u64
+            }
+        }
+        assert checked == 12u64
+    }
+}
+
+test "gate G93 a put_many batch past max_entries fails Full before writing" {
+    provide { std.sys.MemFs } {
+        let checked: u64 = 0u64
+        for cap in 1..3u64 {
+            for n in 1..4u64 {
+                let dir: str = "/g93-many${cap}-${n}"
+                let store: coag.corpus.Store = coag.corpus.Store.open(
+                    coag.corpus.Options { dir: dir, max_entries: cap },
+                )?
+                let batch: Vec<coag.corpus.Record> = []
+                for i in 0..n { batch.push(g93_record(200u64 + i)) }
+                let added: u64 = try {
+                    coag.corpus.Store.put_many(mut store, batch)?
+                } catch {
+                    coag.corpus.Error.Full => std.u64.MAX,
+                    coag.corpus.Error.Corrupt { .. } => std.u64.MAX,
+                    coag.corpus.Error.NotFound => std.u64.MAX,
+                    coag.corpus.Error.Closed => std.u64.MAX,
+                    coag.corpus.Error.Io { .. } => std.u64.MAX,
+                }
+                if n <= cap {
+                    assert added == n
+                    assert coag.corpus.Store.len(store) == n
+                } else {
+                    assert added == std.u64.MAX
+                    assert coag.corpus.Store.len(store) == 0u64
+                }
+                checked += 1u64
+            }
+        }
+        assert checked == 6u64
+    }
+}

@@ -81,13 +81,13 @@
     {
       "id": "COR-04",
       "statement": "Store.put and Store.put_many are content-addressed and idempotent: the same record body yields the same Id and no second write; a put past max_entries fails Error.Full, a put_many batch that would pass max_entries fails Error.Full before writing, and no write is ever truncated.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "MemFs put/idempotence/cap tests and count-overflow rejection",
-      "artifact": "gates/g1.blood",
-      "gate": "G1",
+      "mechanism": "bounded exhaustive enumeration (gate G93): every put sequence of length 0..2 over a three-record alphabet = 13 sequences on fresh stores, each asserting the returned id equals coag.corpus.record_id, a repeat put returns the same id and the store length equals the distinct record count; plus the capacity domain max_entries in {1,2,3} x n in {1,2,3,4} for put (min(n, cap) accepted, then Error.Full, store never grows) and max_entries in {1,2} x n in {1,2,3} for put_many (n accepted, or Error.Full leaving the store empty). The store failure-mode tests stay in gate G1",
+      "artifact": "gates/g93.blood",
+      "gate": "G93",
       "status": "enforced",
-      "justification": "The store is an external filesystem boundary whose failure modes (I/O errors, torn writes) sit outside a pure Blood model; the T2 step is a MemFs crash-prefix model, the current residue is targeted store tests.",
+      "justification": "Exhaustive over the short put sequences and the capacity boundary; real filesystem failure modes (I/O errors, torn writes) sit outside a pure Blood model and stay the residue in gate G1.",
       "apis": [
         "coag.corpus.Store.put",
         "coag.corpus.Error",

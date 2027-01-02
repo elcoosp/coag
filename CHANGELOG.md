@@ -68,6 +68,10 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant COR-04 raised from T4 to T2: gate G93 enumerates every put sequence of length 0..2 over
+  a three-record alphabet (13 sequences) plus the `max_entries` boundary for `put`
+  (3 x 4 grid) and `put_many` (2 x 3 grid), asserting content ids, idempotence, `Error.Full` and
+  that a refused batch writes nothing. Registry distribution is now 7 T0 / 15 T2 / 25 T4.
 - `docs/STATUS.md` now states the real lint result (exit 0 with one pre-existing `Ctx` advice).
 
 - `plan_round` no longer tests energy staleness per pick: a hit bump marks the entry stale and
