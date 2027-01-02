@@ -68,6 +68,12 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant SCH-03 raised from T4 to T2: gate G102 explores a two-task lost-update body over the
+  plan grid steps {12..16} x depth {0,1} (10 points) under both `.Pct` and `.Dpor`, asserting the
+  counter bounds (complete + truncated <= runs, steps <= runs * steps, races <= runs, pruned <=
+  steps), that DPOR completes strictly fewer complete interleavings than PCT at the 9 points where
+  PCT completes, and that every DPOR execution reads the same fresh-tape draws. Registry
+  distribution is now 7 T0 / 24 T2 / 16 T4.
 - Invariant GRM-02 raised from T4 to T2: gate G101 sweeps every reader resource bound over its
   boundary values (rule count, nesting depth, literal length, alternation size) and pins the exact
   error variant — `Error.Limit` just past each documented cap, `Error.Empty` for an empty source,

@@ -1,0 +1,110 @@
+namespace coag.gates
+
+// Gate G102 — SCH-03 raised from T4 to T2: DPOR vs PCT over a small interleaving space, with the
+// counter bounds and the fresh data tape pinned on a bounded plan grid.
+//
+// SCH-03: DPOR explores strictly fewer complete interleavings than PCT at equal bug-finding,
+// reports bounded complete/truncated/pruned/races/runs/steps counters, and uses a fresh data tape
+// per execution.
+//
+// The body is two tasks that each read a shared cell, draw a delay and write the cell back — the
+// classic lost-update shape, small enough to enumerate. Domain A is the plan grid steps in
+// {12, 13, 14, 15, 16} x depth in {0, 1} = 10 points, each explored under `.Pct` (visit budget 64
+// complete interleavings) and `.Dpor`. Domain B is one seeded DPOR exploration that records every
+// visited report's draws.
+
+priv fn g102_worker(s: coag.sched.Sched, mut cell: coag.sched.Cell<u64>) {
+    let v: u64 = coag.sched.Cell.get(mut cell, s)
+    let d: u64 = s.draw(2u64)
+    if d == 0u64 { s.yield_point() }
+    coag.sched.Cell.set(mut cell, s, v + 1u64)
+}
+
+priv fn g102_explore(steps: u32, depth: u32, dpor: bool) -> coag.sched.Dpor {
+    let cell = coag.sched.Cell.new<u64>(0u64)
+    let plan: coag.sched.Plan = coag.sched.Plan {
+        threads: 2u32,
+        steps: steps,
+        depth: depth,
+        mode: if dpor { coag.sched.Mode.Dpor } else { coag.sched.Mode.Pct },
+    }
+    let seen: u64 = 0u64
+    coag.sched.explore(plan, |s: coag.sched.Sched| -> u64 {
+        let s1 = s
+        let s2 = s
+        let _t1 = s.fork(|| -> () { g102_worker(s1, mut cell) })
+        let _t2 = s.fork(|| -> () { g102_worker(s2, mut cell) })
+        s.yield_point()
+        0u64
+    }, |_sch: Vec<u64>, _v: u64| -> bool {
+        seen += 1u64
+        seen < 64u64
+    })
+}
+
+test "gate G102 every plan in the small grid reports bounded counters and DPOR explores fewer complete interleavings" {
+    let points: u64 = 0u64
+    let compared: u64 = 0u64
+    for code in 0..10u64 {
+        let steps: u32 = (12u64 + code / 2u64).to_u32()
+        let depth: u32 = (code % 2u64).to_u32()
+        let pct: coag.sched.Dpor = g102_explore(steps, depth, false)
+        let dpor: coag.sched.Dpor = g102_explore(steps, depth, true)
+        points += 1u64
+        assert pct.complete + pct.truncated <= pct.runs
+        assert dpor.complete + dpor.truncated <= dpor.runs
+        assert pct.steps <= pct.runs * steps.to_u64()
+        assert dpor.steps <= dpor.runs * steps.to_u64()
+        assert pct.races <= pct.runs
+        assert dpor.races <= dpor.runs
+        assert dpor.pruned <= dpor.steps
+        assert pct.pruned <= pct.steps
+        if pct.complete > 0u64 {
+            assert dpor.complete < pct.complete
+            compared += 1u64
+        }
+    }
+    assert points == 10u64
+    assert compared == 9u64
+}
+
+test "gate G102 every DPOR execution reads its data from a fresh tape with the same draws" {
+    let cell = coag.sched.Cell.new<u64>(0u64)
+    let plan: coag.sched.Plan = coag.sched.Plan {
+        threads: 2u32,
+        steps: 14u32,
+        depth: 0u32,
+        mode: coag.sched.Mode.Dpor,
+    }
+    let first: Vec<u64> = []
+    let seen: u64 = 0u64
+    let bad: u64 = 0u64
+    let stats: coag.sched.Dpor = coag.sched.explore_seeded(5u64, plan,
+        |s: coag.sched.Sched| -> u64 {
+            let s1 = s
+            let s2 = s
+            let _t1 = s.fork(|| -> () { g102_worker(s1, mut cell) })
+            let _t2 = s.fork(|| -> () { g102_worker(s2, mut cell) })
+            s.yield_point()
+            0u64
+        },
+        |_sch: Vec<u64>, _v: u64, rep: coag.sched.Report| -> bool {
+            if first.len() == 0u64 {
+                for i in 0..rep.draws.len() { first.push(rep.draws[i]) }
+            } else {
+                let equal: bool = rep.draws.len() == first.len()
+                if equal {
+                    for i in 0..first.len() {
+                        if rep.draws[i] != first[i] { bad += 1u64 }
+                    }
+                } else {
+                    bad += 1u64
+                }
+            }
+            seen += 1u64
+            true
+        })
+    assert seen > 1u64
+    assert bad == 0u64
+    assert stats.complete + stats.truncated > 1u64
+}
