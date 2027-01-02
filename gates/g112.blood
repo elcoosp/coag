@@ -88,11 +88,9 @@ test "gate G112 the replay subcommand returns the recorded FailureId for every w
                 provide { std.tasks.Tasks = std.tasks.PoolTasks } {
                     let checked: u64 = 0u64
                     let replayed: u64 = 0u64
-                    let failed_runs: Vec<u64> = []
                     for si in 0..2u64 {
                         for wi in 0..2u64 {
                             let run: coag.campaign.Run = coag.cli.api.run_example(1u64 + si, 32u64, 1u64 + wi, "", "/g112-rep-${si}-${wi}")?
-                            failed_runs.push(if run.failures.len() > 0u64 { 1u64 } else { 0u64 })
                             if run.failures.len() > 0u64 {
                                 let w: coag.campaign.Witness = run.failures[0u64]
                                 let back: coag.campaign.Run = coag.cli.api.replay_token(w.token)
@@ -115,7 +113,7 @@ test "gate G112 the replay subcommand returns the recorded FailureId for every w
                     assert passed.proof is .Sampled
                     assert coag.cli.api.replay_text(passed) == "passes\n"
                     assert checked == 4u64
-                    assert replayed > 0u64
+                    assert replayed == 2u64
                     let _ = dbg("G112 domain B replays=${replayed} runs=${checked}")
                 }
             }
@@ -150,7 +148,7 @@ test "gate G112 corpus cmin minimises every matrix corpus and renders the before
                         }
                     }
                     assert checked == 4u64
-                    assert reduced > 0u64
+                    assert reduced == 4u64
                     let _ = dbg("G112 domain C corpora=${checked} reduced=${reduced}")
                 }
             }
@@ -173,7 +171,7 @@ test "gate G112 the ratchet matrix exits 1 exactly on a coverage drop" {
                         let c: u64 = currents[ci]
                         let base: str = "g112-ledger/b-${bi}.jsonl"
                         let cur: str = "g112-ledger/c-${bi}-${ci}.jsonl"
-                        if bi == 0u64 || ci == 0u64 { coag.report.append(base, g112_entry(b))? }
+                        if ci == 0u64 { coag.report.append(base, g112_entry(b))? }
                         coag.report.append(cur, g112_entry(c))?
                         let v: coag.report.Verdict = coag.cli.api.ratchet(base, cur)?
                         let dropped: bool = c < b
@@ -212,7 +210,10 @@ test "gate G112 the demo subcommand finds, shrinks and strictly replays its witn
                         assert d.run.failures.len() > 0u64
                         let sh: coag.examples.DemoSighting = match d.sighting {
                             .Some(s) => s,
-                            .None => return,
+                            .None => {
+                                assert false
+                                return
+                            },
                         }
                         assert sh.replayed
                         assert sh.length_after <= sh.length_before
