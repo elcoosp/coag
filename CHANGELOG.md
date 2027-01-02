@@ -68,6 +68,13 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant CAM-07 raised from T4 to T2: gate G110 replays all 64 draw vectors over the alphabet
+  0..7 of a narrow two-lane target, asserting replay agrees with the direct strict run (56
+  out-of-width vectors refused as DriftedReplay, the 8 in-width ones identical), that all 80
+  single-position out-of-width mutations are refused while their zeroed vector replays to the
+  same FailureId, and that 8 seeds x 64 execs record zero drifts and strict-replay every witness
+  from its decoded token. The unbounded soak stays in gate G31. Registry distribution is now
+  7 T0 / 31 T2 / 9 T4.
 - Invariant CAM-05 raised from T4 to T2: gate G109 enumerates the zero-deadline matrix
   max_execs {1,2,8,32} (exact exec budget, no budget_exceeded) and the one-second deadline
   boundary on a spinning target (budget_exceeded, BudgetExceeded proof, elapsed in 0.9-12 s).

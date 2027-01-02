@@ -269,13 +269,13 @@
     {
       "id": "CAM-07",
       "statement": "A long seeded soak keeps zero drifts and every recorded witness strict-replays to the same FailureId; narrow-width mutation witnesses never drift across seeds.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "32-seed and 64-seed soak campaigns with strict replay checks; TLA+ model specs/coag_campaign.tla (gate tools/tla/gate.sh, mutant-drop-failing and mutant-skip-last-merge) checks MergeSeesFailure: a failing result dropped before the merge, or a worker slice the merge skips, leaves the witnessed failure unrecorded — the regression pin for a lost witness in the merge",
-      "artifact": "gates/g31.blood",
-      "gate": "G31",
+      "mechanism": "bounded exhaustive model (gate G110) over a narrow two-lane target (widths 2 and 4): all 64 draw vectors over the alphabet 0..7 are replayed from their bt1_ token and must agree with the direct strict run (56 out-of-width vectors refused as DriftedReplay with no witness, the 8 in-width vectors identical); every canonical vector mutated at one position to each out-of-width value (80 mutations) is refused, and the vector with that position zeroed — what the clamping read sees — replays to that run's FailureId (28 failing); 8 seeds x 64 execs record zero drifts, replayed == failures, and each witness token decodes to its in-width draws and strict-replays to its FailureId. The unbounded seeded soak stays in gate G31, and TLA+ specs/coag_campaign.tla (gate tools/tla/gate.sh, mutant-drop-failing and mutant-skip-last-merge) checks MergeSeesFailure: a failing result dropped before the merge, or a worker slice the merge skips, leaves the witnessed failure unrecorded",
+      "artifact": "gates/g110.blood",
+      "gate": "G110",
       "status": "enforced",
-      "justification": "The soak is seeded sampling over an unbounded target and draw space; T2 requires a bounded exhaustive model of the mutation widths and tape.",
+      "justification": "Exhaustive over the bounded tape alphabet, the mutation values and the bounded seed/exec budget; the long seeded soak over an unbounded target and draw space stays the residue in gate G31.",
       "apis": [
         "coag.campaign.replay",
         "coag.campaign.Witness",
