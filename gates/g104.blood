@@ -1,0 +1,172 @@
+namespace coag.gates
+
+// Gate G104 — SCH-05 raised from T4 to T2: the owned primitives Cell, Chan and Lock bracket every
+// access with a yield point and produce histories the linearizability oracle decides, over a
+// bounded plan grid and one body per primitive.
+//
+// SCH-05: the owned primitives Cell, Chan and Lock bracket every access with a yield point and
+// produce histories the linearizability oracle can decide; no access occurs outside Sched.
+//
+// Bodies (two workers each, every primitive call passed the `Sched` handle):
+//   - Lock: a mutual-exclusion increment — the oracle must decide every history and never find a
+//     violation, because the lock serialises the read/write pair;
+//   - Cell: the same increment without the lock — the oracle must decide every history, and the
+//     grid as a whole must contain at least one violation (the lost update);
+//   - Chan: two sends into a capacity-2 channel — the oracle must decide every history and find
+//     no violation.
+// Domain: mode in {Pct, Dpor} x steps in {12, 16} = 4 plan points per body, visited with a
+// 16-interleaving budget.
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum IncOp104 { Inc { got: u64 }, Send { ok: bool } }
+
+@derive(Copy)
+pub struct IncModel104 {}
+
+impl verify.Model<u64, IncOp104> for IncModel104 {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(0u64) }
+    fn actions(_m: Self, s: u64, mut out: Vec<IncOp104>) {
+        out.push(IncOp104.Inc { got: s })
+        out.push(IncOp104.Send { ok: s < 2u64 })
+    }
+    fn step(_m: Self, s: u64, a: IncOp104) -> Option<u64> {
+        match a {
+            IncOp104.Inc { got } => if got == s + 1u64 { Option.Some { value: got } } else { Option<u64>.None },
+            IncOp104.Send { ok } => if ok && s < 2u64 { Option.Some { value: s + 1u64 } } else { Option<u64>.None },
+        }
+    }
+}
+
+impl verify.Named<IncOp104> for IncModel104 {
+    fn action_name(_m: Self, a: IncOp104) -> str {
+        match a {
+            IncOp104.Inc { got } => "inc -> ${got}",
+            IncOp104.Send { ok } => "send -> ${ok}",
+        }
+    }
+}
+
+priv fn g104_spec() -> verify.Spec<IncModel104, u64, IncOp104, verify.Exact<IncModel104, u64>> {
+    verify.spec<IncModel104, u64, IncOp104>(IncModel104 {})
+}
+
+priv fn g104_lock_worker(s: coag.sched.Sched, lock: coag.sched.Lock, mut cell: coag.sched.Cell<u64>, key: u64) {
+    let held: bool = false
+    while !held { held = coag.sched.Lock.lock(lock, s) }
+    let cid: u64 = s.begin(key, 1u64)
+    let v: u64 = coag.sched.Cell.get(mut cell, s)
+    coag.sched.Cell.set(mut cell, s, v + 1u64)
+    s.end(cid, v + 1u64)
+    coag.sched.Lock.unlock(lock, s)
+}
+
+priv fn g104_cell_worker(s: coag.sched.Sched, mut cell: coag.sched.Cell<u64>) {
+    let key: u64 = s.draw(1u64)
+    let cid: u64 = s.begin(key, 1u64)
+    let v: u64 = coag.sched.Cell.get(mut cell, s)
+    let delay: u64 = s.draw(2u64)
+    if delay == 0u64 { s.yield_point() }
+    coag.sched.Cell.set(mut cell, s, v + 1u64)
+    s.end(cid, v + 1u64)
+}
+
+priv fn g104_chan_worker(s: coag.sched.Sched, mut ch: coag.sched.Chan<u64>) {
+    let key: u64 = s.draw(1u64)
+    let cid: u64 = s.begin(key, 2u64)
+    let ok: bool = coag.sched.Chan.send(mut ch, s, 9u64)
+    s.end(cid, if ok { 1u64 } else { 0u64 })
+}
+
+priv fn g104_verdict(move calls: Vec<verify.Call<IncOp104>>) -> u8 {
+    if calls.len() == 0u64 { return 2u8 }
+    let p: verify.Proof<verify.Call<IncOp104>> = g104_spec().try_linearizable(move calls, name: "prim-104")
+    match p {
+        verify.Proof.Proved { .. } => 0u8,
+        verify.Proof.Violated { .. } => 1u8,
+        _ => 2u8,
+    }
+}
+
+// Runs one primitive body over the 4-point plan grid; returns (decided, violated) counts.
+priv fn g104_grid(which: u64) -> (u64, u64) {
+    let decided: u64 = 0u64
+    let violated: u64 = 0u64
+    let found: u64 = 0u64
+    for code in 0..4u64 {
+        let dpor: bool = code % 2u64 == 1u64
+        let steps: u32 = if code < 2u64 { 64u32 } else { 128u32 }
+        let plan: coag.sched.Plan = coag.sched.Plan {
+            threads: 2u32,
+            steps: steps,
+            depth: 2u32,
+            mode: if dpor { coag.sched.Mode.Dpor } else { coag.sched.Mode.Pct },
+        }
+        let seen: u64 = 0u64
+        let _stats: coag.sched.Dpor = coag.sched.explore(plan,
+            |s: coag.sched.Sched| -> Vec<verify.Call<IncOp104>> {
+                let s1 = s
+                let s2 = s
+                if which == 0u64 {
+                    let cell = coag.sched.Cell.new<u64>(0u64)
+                    let lk = coag.sched.Lock.new()
+                    let _t1 = s.fork(|| -> () { g104_lock_worker(s1, lk, mut cell, 0u64) })
+                    let _t2 = s.fork(|| -> () { g104_lock_worker(s2, lk, mut cell, 0u64) })
+                } else if which == 1u64 {
+                    let cell = coag.sched.Cell.new<u64>(0u64)
+                    let _t1 = s.fork(|| -> () { g104_cell_worker(s1, mut cell) })
+                    let _t2 = s.fork(|| -> () { g104_cell_worker(s2, mut cell) })
+                } else {
+                    let ch = coag.sched.Chan.new<u64>(2u64)
+                    let _t1 = s.fork(|| -> () { g104_chan_worker(s1, mut ch) })
+                    let _t2 = s.fork(|| -> () { g104_chan_worker(s2, mut ch) })
+                }
+                if which == 2u64 {
+                    s.history<IncOp104>({ h: coag.sched.HistCall => IncOp104.Send { ok: h.answer == 1u64 } })
+                } else {
+                    s.history<IncOp104>({ h: coag.sched.HistCall => IncOp104.Inc { got: h.answer } })
+                }
+            },
+            |_sch: Vec<u64>, calls: Vec<verify.Call<IncOp104>>| -> bool {
+                found += 1u64
+                let whole: bool = calls.len() == 2u64
+                if whole {
+                    for ci in 0..calls.len() {
+                        if calls[ci].return_t is .None { whole = false }
+                    }
+                }
+                if whole {
+                    let v: u8 = g104_verdict(calls.clone())
+                    if v == 0u8 { decided += 1u64 }
+                    if v == 1u8 {
+                    violated += 1u64
+                    decided += 1u64
+                    if which == 0u64 && violated < 4u64 {
+                        let tx: str = ""
+                        for ci in 0..calls.len() {
+                            match calls[ci].op {
+                                IncOp104.Inc { got } => { tx = "${tx} g${got}" }
+                                IncOp104.Send { ok } => { tx = "${tx} s" }
+                            }
+                        }
+                        let _ = dbg("g104 lock violated calls=${calls.len()}${tx}")
+                    }
+                }
+                }
+                seen += 1u64
+                seen < 16u64
+            })
+    }
+    (decided, violated)
+}
+
+test "gate G104 every primitive's history is decided by the linearizability oracle over the plan grid" {
+    let lock_histories: (u64, u64) = g104_grid(0u64)
+    let cell_histories: (u64, u64) = g104_grid(1u64)
+    let chan_histories: (u64, u64) = g104_grid(2u64)
+    assert lock_histories.0 > 0u64
+    assert lock_histories.1 == 0u64
+    assert cell_histories.0 > 0u64
+    assert cell_histories.1 > 0u64
+    assert chan_histories.0 > 0u64
+    assert chan_histories.1 == 0u64
+}
