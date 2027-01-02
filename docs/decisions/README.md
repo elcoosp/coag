@@ -33,3 +33,4 @@ never by renaming a file.
 | [ADR-026](ADR-026-encode-into-fails-full.md) | `encode_into` fails `Error.Full` on a short buffer and carries `@budget(max_heap_allocs: 0)` on its public body | accepted | R113 (corpus) |
 | [ADR-027](ADR-027-cor-09-target-t2.md) | COR-09 target corrected from T0 to T2; bounded-count newtype recorded as planned R116 | accepted | R115 (corpus) |
 | [ADR-028](ADR-028-context-rename.md) | `coag.campaign.Ctx` renamed to `coag.campaign.Context` | accepted | R116 (campaign) |
+| [ADR-029](ADR-029-width-witness.md) | COG1 count widths enforced by a `WidthOk` witness on the private writer | accepted | R117 (corpus) |

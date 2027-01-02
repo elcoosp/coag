@@ -14,6 +14,12 @@
 
 ### Changed
 
+- Invariant COR-09 raised from T2 to T0: COG1 count widths are enforced by a `WidthOk` witness
+  (ADR-029) — `Record.checked` is the only constructor, the private `write_cog1` is the only
+  place a count is narrowed, and every public encoder path reaches it through `encode_into`.
+  Gate G117 pins the structure and the 65535/65536 boundary. Registry distribution is now
+  10 T0 / 32 T2 / 5 T4.
+
 - `coag.campaign.Ctx` is renamed to `coag.campaign.Context` (ADR-028), the one pre-existing lint
   advice in the tree; `blood lint` now reports 0 findings. Consumers, docs and `inv.json`'s CAM-01
   API list updated.

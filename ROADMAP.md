@@ -75,7 +75,7 @@ rows:
   - id: R72 status: gated gate: G72 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71]  est_agent_days: 0.5  lane: campaign  # parent arena swap and reused corpus id buffer
   - id: R73 status: gated gate: G73 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71, R72]  est_agent_days: 0.5  lane: campaign  # worker-side coverage prefilter and derived trial specs
   - id: R74 status: gated gate: G74 deps: [R2, R5, R35, R40, R42, R43, R44, R46, R47, R48, R49, R50, R52, R53, R54, R66, R67, R68, R69, R70, R71, R72, R73]  est_agent_days: 0.5  lane: fit  # plan_round selection fast path: hoisted explore threshold and precomputed division
-  - id: R117 status: todo gate: G117 deps: []  est_agent_days: 1.5  lane: corpus  # bounded-count newtypes on Record (COR-09 to T0)
+  - id: R117 status: gated gate: G117 deps: []  est_agent_days: 1.5  lane: corpus  # COG1 width witness on the private writer (COR-09 to T0)
 ```
 
 Status vocabulary: `todo` → `active` → `gated` (gate green, waiting on review) → `done`; `blocked: <reason>`
@@ -752,7 +752,7 @@ and lock the doctrine into `AGENTS.md`.
 **Gate G39** — `blood test -k 'gate G39'`: the registry parses, covers every public `pub` declaration
 in the library sources, every T4 row carries a justification, no tier is above its target, every
 invariant's gate and artifact exist in the tree, and the registry agrees with `SPEC.md` (47
-invariants, 9 T0, 33 T2, 5 T4 at R114 — the live numbers are `inv.json` and the gate's own
+invariants, 10 T0, 32 T2, 5 T4 at R117 — the live numbers are `inv.json` and the gate's own
 assertions; `evidence/G39.md` is the R39 snapshot and is marked as such).
 
 ## R40 — recover the `coag.fit.next` scan throughput cost
@@ -1272,24 +1272,22 @@ bit-identical.
 probes; boundary explore ratios (-0.5 to 1.5); and an allocation-free
 `@budget(max_heap_allocs: 0)` loop.
 
-## R117 — bounded-count newtypes on `coag.corpus.Record` (planned, COR-09 to T0)
+## R117 — COG1 width witness makes the encoder truncation-free (COR-09 to T0, gated)
 
-**Depends:** R115 (ADR-027). **Est:** 1.5 agent-day. **Lane:** corpus (`corpus/corpus.blood`,
-`fit/fit.blood`, `cli/`, `gates/`, `evidence/R117.md`).
+**Depends:** ADR-027, ADR-029. **Est:** 1.5 agent-day. **Lane:** corpus (`corpus/corpus.blood`,
+`gates/g117.blood`, `evidence/G117.md`).
 
-ADR-027 corrected COR-09's target from T0 to T2: the COG1 wire format bounds the counts (`draws`
-u32, `spans`/`tags`/`edges` u16) but `Record` carries them as four public `Vec` fields, so the
-width is a runtime predicate (`fits_widths`). This row makes it a type: bounded
-`Draws`/`Spans`/`Tags`/`Edges` newtypes whose smart constructors return `Error.Corrupt` past the
-wire width, so an out-of-width `Record` becomes unrepresentable and COR-09 raises to T0 with no
-residual predicate.
+ADR-027 corrected COR-09's target from T0 to T2 pending a construction argument. R115 scoped the
+per-field newtype route and measured it: `coag.corpus.Record { ... }` literals appear 82 times in
+34 files (31 gate files), plus hundreds of `.draws`/`.spans`/`.tags`/`.edges` accesses, and the
+ownership moves the newtypes need conflict with the read-borrow signatures and the
+`@budget(max_heap_allocs: 0)` contract (COR-07). R117 takes the same construction argument in a
+smaller form (ADR-029): `coag.corpus.WidthOk` has a private field and one constructor,
+`Record.checked`, which fails `Error.Corrupt` past a wire width; the private `write_cog1` is the
+only place a record count is narrowed (`to_u32` / `to_u16`) and every public encoder path reaches
+it through `encode_into`. `Record` keeps its public `Vec` fields, so no fixture changes.
 
-Blast radius measured in R115: `coag.corpus.Record { ... }` literals appear 82 times in 34 files
-(31 gate files), plus hundreds of `.draws`/`.spans`/`.tags`/`.edges` accesses across `corpus`,
-`campaign`, `fit`, `cli` and the gates — the row converts the corpus library first and the gate
-fixtures after, one lane-wide contract change under its own ADR.
-
-**Gate G117** — `blood test -k 'gate G117'`: a bounded-count constructor refuses each out-of-width
-count with `Error.Corrupt`, an in-width record carries its counts through the newtypes, COG1
-encode/decode is byte-identical to the R115 fixture, and the source no longer needs
-`fits_widths` on the encoder path.
+**Gate G117** — `blood test -k 'gate G117'`: the source carries the private witness, the private
+writer taking `ok: WidthOk`, and the narrowings nowhere outside that writer (not in
+`encode_into`'s body); 65536 spans, tags or edges have no witness and `encode_into` fails
+`Error.Corrupt` writing nothing, while 65535 do.

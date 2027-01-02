@@ -125,18 +125,37 @@ pub fn coag.corpus.encode(r: Record) -> Vec<u8> fails { Error } {
     std.bytes.Bytes.into_vec(move out)
 }
 
+/// The COG1 width witness: only `coag.corpus.Record.checked` produces one (it fails
+/// `Error.Corrupt` past a wire width), and the private writer `write_cog1` requires it, so a count
+/// is never narrowed past its wire width.
+@derive(Copy)
+pub struct WidthOk {
+    priv ok: bool,
+}
+
+/// Checks `r` against the COG1 wire widths and returns the witness the writer requires.
+pub fn coag.corpus.Record.checked(r: view Record) -> WidthOk fails { Error } {
+    if !coag.corpus.fits_widths(r) {
+        fail Error.Corrupt { at: 0u64, why: "record exceeds COG1 field width" }
+    }
+    WidthOk { ok: true }
+}
+
 /// Appends the COG1 encoding of `r` to the caller-provided buffer and returns the bytes written.
 /// Allocation-free by contract (`@budget(max_heap_allocs: 0)`): `out` must have `encoded_len(r)`
 /// spare bytes of capacity, otherwise the call fails `Error.Full`, writing nothing. Fails closed
 /// with `Error.Corrupt` on an out-of-width count, writing nothing.
 @budget(max_heap_allocs: 0)
 pub fn coag.corpus.encode_into(r: Record, mut out: std.bytes.Bytes) -> u64 fails { Error } {
-    if !coag.corpus.fits_widths(r) {
-        fail Error.Corrupt { at: 0u64, why: "record exceeds COG1 field width" }
-    }
+    let ok: WidthOk = coag.corpus.Record.checked(r)?
     if out.cap() - out.len() < coag.corpus.encoded_len(r) {
         fail Error.Full
     }
+    write_cog1(r, ok, mut out)
+}
+
+priv fn write_cog1(r: view Record, ok: WidthOk, mut out: std.bytes.Bytes) -> u64 {
+    let _ = ok
     let start: u64 = out.len()
     out.push_byte('C')
     out.push_byte('O')

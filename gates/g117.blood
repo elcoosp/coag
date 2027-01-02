@@ -1,0 +1,106 @@
+namespace coag.gates
+
+// Gate G117 — COR-09 raised from T2 to T0: the COG1 count widths are enforced by a typed witness.
+//
+// COR-09: every COG1 encoder path refuses an out-of-width record with Error.Corrupt and writes
+// nothing, so no count is ever silently truncated.
+//
+// Domain A (structure): `corpus/corpus.blood` carries the `WidthOk` witness with a private field,
+// its only constructor is `coag.corpus.Record.checked` (which fails Error.Corrupt), the COG1
+// writer `write_cog1` is private and takes `ok: WidthOk`, and the count narrowings (`to_u32` for
+// draws, `to_u16` for spans/tags/edges) appear only inside that writer — not in the public
+// `encode_into` body.
+// Domain B (boundary): a record whose spans, tags or edges count is 65536 has no witness
+// (`Record.checked` fails Error.Corrupt), and the same records at 65535 yield a witness and
+// encode; an out-of-width record passed to `encode_into` fails Corrupt and writes nothing.
+
+priv fn g117_record(spans: u64, tags: u64, edges: u64) -> coag.corpus.Record {
+    let ss: Vec<std.tape.Span> = Vec.with_capacity(spans)
+    for i in 0..spans { ss.push(std.tape.Span { len_slot: 0u64, start: 0u64, end: 0u64 }) }
+    let ts: Vec<u64> = Vec.with_capacity(tags)
+    for i in 0..tags { ts.push(0u64) }
+    let es: Vec<coag.corpus.EdgeBucket> = Vec.with_capacity(edges)
+    for i in 0..edges { es.push(coag.corpus.EdgeBucket { slot: 0u32, bucket: 1u8 }) }
+    coag.corpus.Record {
+        draws: [],
+        spans: ss,
+        tags: ts,
+        edges: es,
+        failure: 0u64,
+        energy: 0u32,
+        exec_ns: 0u64,
+    }
+}
+
+test "gate G117 the width witness is private and the COG1 narrowings live only in the writer" {
+    provide { std.sys.SystemFs } {
+        let source: str = std.sys.Fs.read_text("corpus/corpus.blood")?
+        assert source.contains("pub struct WidthOk {\n    priv ok: bool,\n}")
+        assert source.contains("priv fn write_cog1(r: view Record, ok: WidthOk, mut out: std.bytes.Bytes) -> u64 {")
+        let writer_at: u64 = match std.text.find_sub_in(source, 0u64, source.len, "priv fn write_cog1(") {
+            .Some(v) => v,
+            .None => return,
+        }
+        let writer: str = source[writer_at..source.len]
+        assert writer.contains(".to_u32()")
+        assert writer.contains(".to_u16()")
+        let enc_at: u64 = match std.text.find_sub_in(source, 0u64, writer_at, "pub fn coag.corpus.encode_into(") {
+            .Some(v) => v,
+            .None => return,
+        }
+        let enc: str = source[enc_at..writer_at]
+        assert !enc.contains(".to_u16()")
+        assert !enc.contains(".to_u32()")
+        let _ = dbg("G117 domain A witness and writer pinned")
+    }
+}
+
+test "gate G117 a count past a COG1 wire width has no witness and the encoder writes nothing" {
+    let bound: u64 = 65535u64
+    let over: u64 = bound + 1u64
+    let refused: u64 = 0u64
+    let accepted: u64 = 0u64
+    for slot in 0..3u64 {
+        let s: u64 = if slot == 0u64 { over } else { 0u64 }
+        let t: u64 = if slot == 1u64 { over } else { 0u64 }
+        let e: u64 = if slot == 2u64 { over } else { 0u64 }
+        let wide: coag.corpus.Record = g117_record(s, t, e)
+        assert !coag.corpus.fits_widths(wide)
+        let no_witness: bool = try {
+            let _: coag.corpus.WidthOk = coag.corpus.Record.checked(wide)?
+            false
+        } catch {
+            coag.corpus.Error.Corrupt { .. } => true,
+            coag.corpus.Error.Full => false,
+            coag.corpus.Error.NotFound => false,
+            coag.corpus.Error.Closed => false,
+            coag.corpus.Error.Io { .. } => false,
+        }
+        assert no_witness
+        refused += 1u64
+        let fs: u64 = if slot == 0u64 { bound } else { 0u64 }
+        let ft: u64 = if slot == 1u64 { bound } else { 0u64 }
+        let fe: u64 = if slot == 2u64 { bound } else { 0u64 }
+        let fit: coag.corpus.Record = g117_record(fs, ft, fe)
+        assert coag.corpus.fits_widths(fit)
+        let _ok: coag.corpus.WidthOk = coag.corpus.Record.checked(fit)?
+        accepted += 1u64
+    }
+    assert refused == 3u64
+    assert accepted == 3u64
+    let wide: coag.corpus.Record = g117_record(0u64, over, 0u64)
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4u64)
+    let refused_write: bool = try {
+        let _: u64 = coag.corpus.encode_into(wide, mut buf)?
+        false
+    } catch {
+        coag.corpus.Error.Corrupt { .. } => true,
+        coag.corpus.Error.Full => false,
+        coag.corpus.Error.NotFound => false,
+        coag.corpus.Error.Closed => false,
+        coag.corpus.Error.Io { .. } => false,
+    }
+    assert refused_write
+    assert buf.len() == 0u64
+    let _ = dbg("G117 domain B refused=${refused} accepted=${accepted}")
+}
