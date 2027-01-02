@@ -186,7 +186,7 @@ Consequences, enforced by gates G2/G9 and meta-gate M2:
    `worker_seed = splitmix_word(S, w + 1)`, iteration `i` gets
    `trial_seed = splitmix_word(worker_seed, i + 1)` (`coag.campaign.worker_seed`, `trial_seed`).
    The integrated campaign (ADR-011) drives fixed coordinator-selected rounds where **global trial
-   index `i`** uses `trial_seed(S, 0, i)` and `Ctx { worker: 0, iteration: i, seed: S }`, with a tape
+   index `i`** uses `trial_seed(S, 0, i)` and `Context { worker: 0, iteration: i, seed: S }`, with a tape
    from `std.tape.fresh(trial_seed)`. Physical worker ids are never exposed, so worker count changes
    only where an iteration executes, never the trial-seed sequence, corpus trajectory, or ledger
    counts (with `stop_on_failure: false`).
@@ -346,12 +346,12 @@ pub struct coag.campaign.PooledCoverage {
 }
 pub trait coag.campaign.Target {                                   // ADR-008 static dispatch
     fn name() -> str;
-    fn run(mut tape: std.Tape, mut ctx: Ctx) -> Coverage;
+    fn run(mut tape: std.Tape, mut ctx: Context) -> Coverage;
     fn sim_host() -> bool { false }                                // ADR-012
-    fn run_pooled(mut tape: std.Tape, mut ctx: Ctx, mut pool: ExecPool) -> PooledCoverage;
+    fn run_pooled(mut tape: std.Tape, mut ctx: Context, mut pool: ExecPool) -> PooledCoverage;
                                                                     // default: calls run, moves edges + failure (ADR-021)
 }
-pub struct coag.campaign.Ctx { pub worker: u64, pub iteration: u64, pub seed: u64 }
+pub struct coag.campaign.Context { pub worker: u64, pub iteration: u64, pub seed: u64 }
 pub struct coag.campaign.Coverage {
     pub edges: Vec<coag.corpus.EdgeBucket>, pub failure: Option<Failure>, pub rejected: bool,
 }
@@ -380,7 +380,7 @@ Shape (ADR-007, ADR-011):
   pooled target writes its edges into a reusable caller-owned buffer instead of allocating a fresh
   `Coverage` edge vector per execution. The default `run_pooled` delegates to `run`, so existing targets
   and the `sim_host` path are unchanged (ADR-021).
-- `Ctx` is derived from the global trial index (`worker: 0`, `iteration: i`, `seed: S`); physical worker ids
+- `Context` is derived from the global trial index (`worker: 0`, `iteration: i`, `seed: S`); physical worker ids
   are not exposed. Workers execute through `std.tasks.run_workers` (`Tasks` provided by the caller).
 - Stopping: a `CancelSource` per run; when `stop_on_failure` is set, a worker cancels it on first observed
   failure and every worker polls its token once per iteration. Cancellation is cooperative and racy by
