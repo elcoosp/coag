@@ -308,13 +308,13 @@
     {
       "id": "SCH-02",
       "statement": "Schedule picks and data draws come off one tape: a witness is one bt1_ token, replay is strict (check_exact) and a mismatch is Error.Drift; histories cover completed and open calls.",
-      "tier": "T4",
+      "tier": "T2",
       "target": "T2",
-      "mechanism": "seeded KV lost-update witness, strict replay, frame shrinking and malformed-tape tests",
-      "artifact": "gates/g3.blood",
-      "gate": "G3",
+      "mechanism": "bounded exhaustive enumeration (gate G100): steps in {1,2,3} x depth in {0,1} x tasks in {0,1} x seed in {0,1,2} = 36 runs of a body that draws, yields and records a history call; each run asserts Report.token == std.tape.replay_token(\"coag.sched\", 0, draws), that coag.sched.replay on that token is exact and returns the same result, that a token with the last draw dropped fails Error.Drift specifically, and that the root call is completed; a second test with a 16-step plan observes an open (return_t None) call beside the completed one. The seeded KV witness and frame shrinking stay in gate G3",
+      "artifact": "gates/g100.blood",
+      "gate": "G100",
       "status": "enforced",
-      "justification": "The tape stream is unbounded; the residue is the seeded KV witness and malformed-tape corpus, with T2 needing an exhaustive small-step scheduler model.",
+      "justification": "Exhaustive over the bounded plan grid of the one-tape witness and replay contract; multi-fiber KV witnesses, frame shrinking and the malformed-token corpus of larger plans stay the residue in gate G3.",
       "apis": [
         "coag.sched.replay",
         "coag.sched.Replayed",

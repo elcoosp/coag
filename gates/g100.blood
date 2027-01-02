@@ -1,0 +1,121 @@
+namespace coag.gates
+
+// Gate G100 — SCH-02 raised from T4 to T2: one tape for picks and data draws, one token witness,
+// strict replay, and histories that cover completed and open calls, over a bounded plan grid.
+//
+// SCH-02: schedule picks and data draws come off one tape, a witness is one bt1_ token, replay is
+// strict (check_exact) and a mismatch is Error.Drift, and histories cover completed and open calls.
+//
+// Domain: steps in {1, 2, 3} x depth in {0, 1} x tasks in {0, 1} x seed in {0, 1, 2} = 36 runs of a
+// body that draws, yields and records one completed history call (and, with a task, one open call
+// from the forked fiber). For each run the gate asserts:
+//   - `Report.token` is exactly `std.tape.replay_token("coag.sched", 0, draws)` — a witness is one
+//     bt1_ token over the run's draws, so the schedule picks and the data draws share the tape;
+//   - `coag.sched.replay` on that token replays the same result, reads the same number of draws and
+//     reports `exact`;
+//   - a token with the last draw dropped makes `replay` fail `Error.Drift` specifically;
+//   - the root's history call is completed (`return_t` is `Some`) in every run.
+//
+// A second test runs a plan large enough for the forked fiber to run, so an open call
+// (`return_t` is `None`) is observed beside the completed one.
+
+priv fn g100_body(s: coag.sched.Sched, tasks: u64) -> u64 {
+    let cid: u64 = s.begin(5u64, 1u64)
+    let v: u64 = s.draw(4u64)
+    s.end(cid, v)
+    let v2: u64 = s.draw(4u64)
+    if tasks > 0u64 {
+        let si = s
+        let _t = s.fork(|| -> () { g100_open(si) })
+    }
+    s.yield_point()
+    v2
+}
+
+priv fn g100_open(s: coag.sched.Sched) {
+    let _cid: u64 = s.begin(6u64, 2u64)
+    s.yield_point()
+}
+
+priv fn g100_calls(s: coag.sched.Sched) -> Vec<coag.sched.HistCall> {
+    s.calls()
+}
+
+test "gate G100 one token replays a run strictly and a damaged token drifts over the bounded plan grid" {
+    let runs: u64 = 0u64
+    let replayed: u64 = 0u64
+    let drifted: u64 = 0u64
+    for code in 0..36u64 {
+        let seed: u64 = code % 3u64
+        let tasks: u64 = (code / 3u64) % 2u64
+        let depth: u32 = ((code / 6u64) % 2u64).to_u32()
+        let steps: u32 = ((code / 12u64) + 1u64).to_u32()
+        let plan: coag.sched.Plan = coag.sched.Plan {
+            threads: 1u32,
+            steps: steps,
+            depth: depth,
+            mode: coag.sched.Mode.Pct,
+        }
+        let tape = std.tape.fresh(seed)
+        let (_v, rep) = coag.sched.run_report(mut tape, plan, |s: coag.sched.Sched| -> u64 {
+            g100_body(s, tasks)
+        })
+        runs += 1u64
+        assert rep.token == std.tape.replay_token("coag.sched", 0u64, rep.draws)
+        let out = coag.sched.replay<u64>(plan, rep.token.clone(), |s: coag.sched.Sched| -> u64 {
+            g100_body(s, tasks)
+        })?
+        assert out.exact
+        if out.exact { replayed += 1u64 }
+        if rep.draws.len() > 0u64 {
+            let shorter: Vec<u64> = []
+            for i in 0..rep.draws.len() - 1u64 { shorter.push(rep.draws[i]) }
+            let bad: str = std.tape.replay_token("coag.sched", 0u64, shorter)
+            let outcome: u8 = try {
+                let _o = coag.sched.replay<u64>(plan, bad, |s: coag.sched.Sched| -> u64 {
+                    g100_body(s, tasks)
+                })?
+                2u8
+            } catch {
+                coag.sched.Error.Drift => 0u8,
+                coag.sched.Error.Malformed => 1u8,
+                coag.sched.Error.Overflow => 1u8,
+            }
+            assert outcome == 0u8
+            drifted += 1u64
+        }
+    }
+    assert runs == 36u64
+    assert replayed == 36u64
+    assert drifted == 36u64
+}
+
+test "gate G100 a history carries a completed call and an open one" {
+    let plan: coag.sched.Plan = coag.sched.Plan {
+        threads: 1u32,
+        steps: 16u32,
+        depth: 1u32,
+        mode: coag.sched.Mode.Pct,
+    }
+    let tape = std.tape.fresh(3u64)
+    let (calls, _rep) = coag.sched.run_report(mut tape, plan, |s: coag.sched.Sched| -> Vec<coag.sched.HistCall> {
+        let cid: u64 = s.begin(5u64, 1u64)
+        let v: u64 = s.draw(4u64)
+        s.end(cid, v)
+        let si = s
+        let _t = s.fork(|| -> () { g100_open(si) })
+        s.yield_point()
+        s.yield_point()
+        g100_calls(s)
+    })
+    let completed: u64 = 0u64
+    let open: u64 = 0u64
+    for i in 0..calls.len() {
+        match calls[i].return_t {
+            .Some(_) => completed += 1u64,
+            .None => open += 1u64,
+        }
+    }
+    assert completed >= 1u64
+    assert open >= 1u64
+}

@@ -68,6 +68,11 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant SCH-02 raised from T4 to T2: gate G100 runs a bounded plan grid (steps {1,2,3} x depth
+  {0,1} x tasks {0,1} x seed {0,1,2} = 36 runs) asserting the report token equals
+  `std.tape.replay_token("coag.sched", 0, draws)`, that replay on that token is exact, that a token
+  with the last draw dropped fails `Error.Drift`, and that histories carry a completed call and an
+  open one. Registry distribution is now 7 T0 / 22 T2 / 18 T4.
 - Invariant GRM-03 raised from T4 to T2: gate G99 enumerates every draw sequence of length 0..2
   over {0,1,2} at max_depth 0..2 on the grammar `S = "a" | "b" S | "x" "c"?` (39 derivations),
   asserting the output is in the language by an independent recognizer, that two fresh tapes with
