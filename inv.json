@@ -34,7 +34,7 @@
       "artifact": "gates/g88.blood",
       "gate": "G88",
       "status": "enforced",
-      "justification": "Exhaustive over the u16 boundary domain; the u32 draws width is not enumerated (a 4-billion-element record cannot be materialised) and stays the residue in gate G76. Target corrected from T0 to T2 (ADR-027): a T0 needs a bounded-count type on Record, and its four count fields are public Vecs referenced by 82 Record literals across 34 files; that data-model row is R116.",
+      "justification": "Exhaustive over the u16 boundary domain; the u32 draws width is not enumerated (a 4-billion-element record cannot be materialised) and stays the residue in gate G76. Target corrected from T0 to T2 (ADR-027): a T0 needs a bounded-count type on Record, and its four count fields are public Vecs referenced by 82 Record literals across 34 files; that data-model row is R117.",
       "apis": [
         "coag.corpus.fits_widths",
         "coag.corpus.encode",

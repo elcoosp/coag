@@ -3,7 +3,7 @@
 - Status: accepted (R115)
 - Date: 2027-01-02
 - Invariant: COR-09 (tier T2, target T2)
-- Follow-up: R116 (bounded-count newtypes on `coag.corpus.Record`) in `ROADMAP.md`
+- Follow-up: R117 (bounded-count newtypes on `coag.corpus.Record`) in `ROADMAP.md`
 
 ## Context
 
@@ -32,12 +32,12 @@ code:
 
 COR-09's target is corrected to **T2**, the tier it is actually enforced at: no row may sit
 below its own target, and the registry must not claim a tier the data model cannot yet reach. The
-type-level guarantee is not dropped: the bounded-count newtype is recorded as planned row **R116**
+type-level guarantee is not dropped: the bounded-count newtype is recorded as planned row **R117**
 in `ROADMAP.md`, with the blast-radius measurement above.
 
 ## Consequences
 
 - The registry has no row below its target: 9 T0 / 33 T2 / 5 T4 of 47.
 - COR-09 stays T2 with gate G88 as its artifact and gate G76 keeping the refusal-path pins.
-- R116, if scheduled, moves the width into the construction of the count types; the invariant then
+- R117, if scheduled, moves the width into the construction of the count types; the invariant then
   moves to T0 and this ADR is superseded.
