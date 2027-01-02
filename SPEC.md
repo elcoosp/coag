@@ -285,7 +285,7 @@ kinds `1` and `3` remain reserved wire values.
 ## 11. Invariant registry
 
 `inv.json` is the registry (Blood has no TOML reader in the toolchain, `std.json` is the readable
-equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 31 T2, 9 T4, 0 T1/T3). Every
+equivalent; see `PROOF_HOLES.md`). Registry: 47 invariants (7 T0, 32 T2, 8 T4, 0 T1/T3). Every
 invariant carries `id`, `statement`, `tier`, `target`, `mechanism`, `artifact`, `gate`, `status`,
 `justification` (required and non-empty iff `tier == "T4"`), and the list of public APIs it covers.
 Gate G39 enforces: the registry parses; every public `pub` declaration in the library sources is
@@ -337,7 +337,7 @@ match.
 | RPT-04 | ratchet compare and exit codes | T2 | T2 |
 | RPT-05 | 16-row frame matches golden | T2 | T2 |
 | CLI-01 | typed aorte command tree | T0 | T0 |
-| CLI-02 | titled thrombin diagnostics, hostile detail bounded | T4 | T2 |
+| CLI-02 | titled thrombin diagnostics, hostile detail bounded | T2 | T2 |
 | CLI-03 | subcommand outputs and exit codes | T4 | T2 |
 | CLI-04 | hostile argv never traps, help stable | T2 | T2 |
 | CLI-05 | benchmark harness table matches evidence | T4 | T4 |

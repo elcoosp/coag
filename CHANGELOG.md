@@ -68,6 +68,11 @@
   (117 combinations) and asserts the regression line carries exactly the `std.tape.replay_token`
   token, that it decodes back to the same suite/seed/draws, and that 117 appends leave 117 lines.
   Registry distribution is now 7 T0 / 14 T2 / 26 T4.
+- Invariant CLI-02 raised from T4 to T2: gate G111 renders every string of length 0..2 over the
+  8-character hostile alphabet as the detail of all three error variants (219 combinations) in both
+  styles, asserting exit code 2, the COAG-CLI-001..003 code prefix, printable plain bytes, colour
+  stripping to the plain text and the length bound, plus the 8-case NO_COLOR matrix and all five
+  subcommands with and without --color. Registry distribution is now 7 T0 / 32 T2 / 8 T4.
 - Invariant CAM-07 raised from T4 to T2: gate G110 replays all 64 draw vectors over the alphabet
   0..7 of a narrow two-lane target, asserting replay agrees with the direct strict run (56
   out-of-width vectors refused as DriftedReplay, the 8 in-width ones identical), that all 80

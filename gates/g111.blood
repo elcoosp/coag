@@ -1,0 +1,140 @@
+namespace coag.gates
+
+// Gate G111 — CLI-02 raised from T4 to T2: the bounded hostile-diagnostic model.
+//
+// CLI-02: CLI errors render as bounded thrombin diagnostics with COAG-CLI-001..003 codes,
+// severity critical = exit 2, hostile detail text stays printable, and colour is forced plain by
+// NO_COLOR.
+//
+// Domain A (exhaustive hostile detail): all 73 strings of length 0..2 over the 8-character hostile
+// alphabet {a, space, ESC, LF, CR, BEL, TAB, DEL} as the detail of each of the three error
+// variants (219 combinations), rendered plain and coloured: exit code 2, the variant's code
+// prefix, every byte printable (0x20..=0x7e or LF), colour stripping back to the plain text, and a
+// length bound of the empty-detail render plus 6 bytes per detail byte (the widest escape).
+// Domain B (NO_COLOR matrix): wants_color in {false, true} x NO_COLOR in {unset, "", "0", "1"}.
+// Domain C (subcommand matrix): every one of the five subcommands parsed with and without
+// --color reports exactly that flag through wants_color.
+
+priv fn g111_ext() -> aorte.Ext {
+    aorte.Ext.new("coag")
+        .about("Persistent coverage-guided campaign engine for Blood")
+        .version("0.4.0")
+        .with_explain()
+}
+
+priv fn g111_detail(chars: Vec<str>, code: u64) -> str {
+    let out: str = ""
+    if code >= chars.len() { return out }
+    out.push(chars[code])
+    out
+}
+
+priv fn g111_string(alphabet: Vec<str>, index: u64) -> str {
+    let base: u64 = alphabet.len()
+    if index == 0u64 { return "" }
+    let i: u64 = index - 1u64
+    if i < base { return g111_detail(alphabet, i) }
+    let j: u64 = i - base
+    let a: str = alphabet[j / base]
+    let b: str = alphabet[j % base]
+    "${a}${b}"
+}
+
+priv fn g111_error(variant: u64, detail: str) -> coag.cli.api.Error {
+    if variant == 0u64 { return coag.cli.api.Error.Campaign { why: detail.clone() } }
+    if variant == 1u64 { return coag.cli.api.Error.Corpus { why: detail.clone() } }
+    coag.cli.api.Error.Ratchet { why: detail.clone() }
+}
+
+priv fn g111_code(variant: u64) -> str {
+    if variant == 0u64 { return "COAG-CLI-001" }
+    if variant == 1u64 { return "COAG-CLI-002" }
+    "COAG-CLI-003"
+}
+
+priv fn g111_printable(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..s.len {
+        let c: u8 = b[i]
+        if c < 32u8 && c != 10u8 { return false }
+        if c == 127u8 { return false }
+    }
+    true
+}
+
+test "gate G111 every hostile detail renders a bounded printable critical diagnostic at exit 2" {
+    let alphabet: Vec<str> = ["a", " ", "\x1b", "\n", "\r", "\x07", "\t", "\x7f"]
+    let strings: u64 = 1u64 + 8u64 + 8u64 * 8u64
+    let checked: u64 = 0u64
+    let escaped: u64 = 0u64
+    for v in 0..3u64 {
+        let baseline: u64 = coag.cli.api.render_error(g111_error(v, ""), coag.cli.api.Style.Plain).text.len
+        for si in 0..strings {
+            let detail: str = g111_string(alphabet, si)
+            let e: coag.cli.api.Error = g111_error(v, detail)
+            let plain: coag.cli.api.ErrorReport = coag.cli.api.render_error(e, coag.cli.api.Style.Plain)
+            let colour: coag.cli.api.ErrorReport = coag.cli.api.render_error(g111_error(v, detail), coag.cli.api.Style.Color)
+            assert plain.code == 2u8
+            assert colour.code == 2u8
+            assert plain.text.starts_with("critical[${g111_code(v)}]: ")
+            assert g111_printable(plain.text)
+            assert !plain.text.contains("\x1b")
+            assert coag.cli.api.strip_ansi(colour.text) == plain.text
+            assert plain.text.len >= baseline
+            assert plain.text.len <= baseline + 6u64 * detail.len
+            if detail.contains("\x1b") || detail.contains("\n") || detail.contains("\r") || detail.contains("\x07") || detail.contains("\t") || detail.contains("\x7f") {
+                escaped += 1u64
+            }
+            checked += 1u64
+        }
+    }
+    assert checked == 3u64 * strings
+    assert checked == 219u64
+    assert escaped > 0u64
+    let _ = dbg("G111 domain A combinations=${checked} escaped=${escaped}")
+}
+
+test "gate G111 NO_COLOR forces plain over the full wants-color x environment matrix" {
+    provide { std.sys.Env.Test } {
+        let checked: u64 = 0u64
+        for wants in 0..2u64 {
+            let color: bool = wants == 1u64
+            std.sys.Env.Test.unset("NO_COLOR")
+            assert (coag.cli.api.style_for(color) is coag.cli.api.Style.Color) == color
+            std.sys.Env.Test.set("NO_COLOR", "")
+            assert (coag.cli.api.style_for(color) is coag.cli.api.Style.Color) == color
+            std.sys.Env.Test.set("NO_COLOR", "0")
+            assert coag.cli.api.style_for(color) is coag.cli.api.Style.Plain
+            std.sys.Env.Test.set("NO_COLOR", "1")
+            assert coag.cli.api.style_for(color) is coag.cli.api.Style.Plain
+            std.sys.Env.Test.unset("NO_COLOR")
+            checked += 4u64
+        }
+        assert checked == 8u64
+        let _ = dbg("G111 domain B environment cases=${checked}")
+    }
+}
+
+test "gate G111 every subcommand reports its --color flag through wants_color" {
+    let bases: Vec<Vec<str>> = [
+        ["run", "--seed", "9", "--execs", "12"],
+        ["demo", "--seed", "7", "--execs", "64", "--workers", "3"],
+        ["replay", "bt1_12_s_1_2"],
+        ["corpus", "cmin", "--dir", "/c"],
+        ["ratchet", "--baseline", "a", "--current", "b"],
+    ]
+    let checked: u64 = 0u64
+    for i in 0..bases.len() {
+        let base: Vec<str> = bases[i]
+        let plain_cmd: coag.cli.api.Command = aorte.parse<coag.cli.api.Command>(g111_ext(), base)?
+        assert !coag.cli.api.wants_color(plain_cmd)
+        let with_flag: Vec<str> = []
+        for j in 0..base.len() { with_flag.push(base[j].clone()) }
+        with_flag.push("--color")
+        let color_cmd: coag.cli.api.Command = aorte.parse<coag.cli.api.Command>(g111_ext(), with_flag)?
+        assert coag.cli.api.wants_color(color_cmd)
+        checked += 2u64
+    }
+    assert checked == 10u64
+    let _ = dbg("G111 domain C subcommand parses=${checked}")
+}
