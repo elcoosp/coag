@@ -227,8 +227,8 @@ kinds `1` and `3` remain reserved wire values.
 - `score`, `width_mask` and `mutate_plan` are allocation-free by contract
   (`@budget(max_heap_allocs: 0)` on their public bodies). `mutate_draws` appends into a caller
   vector and is allocation-free too: `out` must have `base.len() + 1` spare slots
-  (`requires`), otherwise the call traps the heap budget while `mutate` pre-reserves the buffer it
-  returns.
+  (`requires`, runtime-checked: a violating call traps `requires_violation`), while `mutate`
+  pre-reserves the buffer it returns.
 
 ---
 

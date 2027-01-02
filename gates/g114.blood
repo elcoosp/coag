@@ -7,8 +7,8 @@ namespace coag.gates
 // public definitions — `score`, `width_mask`, `mutate_plan`, `mutate_draws`.
 // Domain B: `score`, `width_mask` and `mutate_plan` over the bounded matrix (schedule weights
 // {0,1,2} x edges {0,1,7} x milestones {0,2} = 18 scores; widths {0,1,8,u64::MAX} x idx {0,1,4} =
-// 12 masks; bases of length {0,1,3} with `roll` classes) never allocate — the annotation traps if
-// they do.
+// 12 masks; base length {1..5} x has_tape {false,true} x state {1,2,3} = 30 plans) never allocate
+// — the annotation traps if they do.
 // Domain C: `mutate_draws` into a buffer with exactly `base.len() + 1` spare slots produces the
 // same sequence as the `mutate` wrapper over the same bounded matrix (base lengths {1,3,5} x
 // widths {unmasked, 8} x has_tape {false,true} x states {1,2,3} = 36 calls).
