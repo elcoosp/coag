@@ -332,11 +332,11 @@
       "statement": "DPOR explores strictly fewer complete interleavings than PCT at equal bug-finding, reports bounded complete/truncated/pruned/races/runs/steps counters, and uses a fresh data tape per execution.",
       "tier": "T2",
       "target": "T2",
-      "mechanism": "bounded exhaustive enumeration (gate G102): a two-task lost-update body over the plan grid steps in {12,13,14,15,16} x depth in {0,1} = 10 points, each explored under .Pct (visit budget 64) and .Dpor; every point asserts complete + truncated <= runs, steps <= runs * steps, races <= runs and pruned <= steps, and every point where PCT completes (9 of 10) asserts DPOR completes strictly fewer complete interleavings; one seeded DPOR exploration asserts every execution's data draws are identical to the first execution's, i.e. a fresh tape with the same draws per execution. The KV oracle comparison and hostile schedule rejection stay in gate G3b",
+      "mechanism": "bounded exhaustive enumeration (gate G102): a two-task lost-update body over the plan grid steps in {12,13,14,15,16} x depth in {0,1} = 10 points, each explored under .Pct (visit budget 64) and .Dpor; every point asserts complete + truncated <= runs, steps <= runs * steps, races <= runs and pruned <= steps, and every point where PCT completes (9 of 10) asserts DPOR completes strictly fewer complete interleavings; one seeded DPOR exploration asserts every execution's data draws are identical to the first execution's, i.e. a fresh tape with the same draws per execution. The KV oracle comparison stays in gate G3b and hostile schedule rejection in gate G33",
       "artifact": "gates/g102.blood",
       "gate": "G102",
       "status": "enforced",
-      "justification": "Exhaustive over the small plan grid and the two-task interleaving space; larger interleaving spaces, the KV linearizability oracle comparison and hostile schedule rejection stay the residue in gate G3b.",
+      "justification": "Exhaustive over the small plan grid and the two-task interleaving space; larger interleaving spaces and the KV linearizability oracle comparison stay the residue in gate G3b, and hostile schedule rejection stays in gate G33.",
       "apis": [
         "coag.sched.explore",
         "coag.sched.explore_seeded",

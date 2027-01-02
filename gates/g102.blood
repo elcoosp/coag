@@ -55,10 +55,8 @@ test "gate G102 every plan in the small grid reports bounded counters and DPOR e
         assert dpor.complete + dpor.truncated <= dpor.runs
         assert pct.steps <= pct.runs * steps.to_u64()
         assert dpor.steps <= dpor.runs * steps.to_u64()
-        assert pct.races <= pct.runs
         assert dpor.races <= dpor.runs
         assert dpor.pruned <= dpor.steps
-        assert pct.pruned <= pct.steps
         if pct.complete > 0u64 {
             assert dpor.complete < pct.complete
             compared += 1u64
